@@ -1,13 +1,8 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { enforceAiGuard } from "../_shared/aiGuard.ts";
+import { getCorsHeaders } from "../_shared/cors.ts";
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -15,69 +10,102 @@ Deno.serve(async (req: Request) => {
   try {
     const { ingredients } = await req.json().catch(() => ({}));
 
-    if (!ingredients || !Array.isArray(ingredients) || ingredients.length === 0) {
+    if (!ingredients || !Array.isArray(ingredients) || ingredients.length === 0 || ingredients.length > 250) {
       return Response.json(
         { error: "Invalid or empty ingredients array provided." },
         { status: 400, headers: corsHeaders }
       );
     }
 
+    const guard = await enforceAiGuard({ req, corsHeaders, feature: "shopping_optimiser" });
+    if (!guard.allowed && guard.response) return guard.response;
+
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) {
       return Response.json(
-        { error: "GEMINI_API_KEY environment variable is not configured." },
-        { status: 400, headers: corsHeaders }
+        { error: "Grocery optimiser service is temporarily unavailable." },
+        { status: 503, headers: corsHeaders }
       );
     }
 
-    const systemInstruction = `Group these ingredients by supermarket aisle. Convert quantities into standard UK supermarket pack sizes to minimize waste. OUTPUT STRICTLY AS A JSON ARRAY of objects with 'aisle' and 'items' (array of strings). DO NOT output any conversational text or markdown formatting. ONLY output the JSON list.`;
+    const systemInstruction =
+      "You are a UK supermarket grocery optimiser. Group the provided ingredients by UK supermarket aisle (e.g. 'Produce & Fresh', 'Meat, Fish & Poultry', 'Dairy & Eggs', 'Tins, Grains & Pantry', 'Bakery & Other'). Combine duplicates and convert quantities into standard UK supermarket pack sizes (g, kg, ml, litres, 400g tins, 6-pack eggs) using UK English spelling (courgette, aubergine, mince, flavour). Return ONLY a JSON array of objects with 'aisle' and 'items' (array of strings).";
 
-    const userContent = `Weekly Protocol Raw Ingredients:\n${JSON.stringify(ingredients, null, 2)}`;
+    const userContent = `Weekly Protocol Raw Ingredients:\n${JSON.stringify(ingredients)}`;
 
     let response: Response;
     try {
       response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`,
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
         {
           method: "POST",
+          signal: AbortSignal.timeout(20000),
           headers: {
             "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
           },
           body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemInstruction }],
+            },
             contents: [
               {
                 role: "user",
-                parts: [{ text: `${systemInstruction}\n\n${userContent}` }],
+                parts: [{ text: userContent }],
               },
             ],
             generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 2048,
               responseMimeType: "application/json",
+              responseSchema: {
+                type: "ARRAY",
+                items: {
+                  type: "OBJECT",
+                  properties: {
+                    aisle: { type: "STRING" },
+                    items: {
+                      type: "ARRAY",
+                      items: { type: "STRING" },
+                    },
+                  },
+                  required: ["aisle", "items"],
+                },
+              },
             },
           }),
         }
       );
-    } catch (fetchErr: any) {
+    } catch {
       return Response.json(
-        { error: `Gemini Network Error: ${fetchErr.message}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Grocery optimiser timed out. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await response.text().catch(() => "");
+      console.error(`[supply-chain] Upstream error (${response.status}):`, errorText);
       return Response.json(
-        { error: `Gemini API error: ${response.status} - ${errorText}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Grocery optimiser is temporarily unavailable." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
     const data = await response.json();
-    const outputText = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+    const parts = Array.isArray(data.candidates?.[0]?.content?.parts)
+      ? data.candidates[0].content.parts
+      : [];
+    const outputText = parts
+      .filter((p: any) => !p.thought && typeof p.text === "string")
+      .map((p: any) => p.text)
+      .join("")
+      .trim();
 
     if (!outputText) {
       return Response.json(
-        { error: "Gemini returned empty supply chain data." },
-        { status: 400, headers: corsHeaders }
+        { error: "Unable to organise grocery list right now." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
@@ -90,6 +118,10 @@ Deno.serve(async (req: Request) => {
     const parsed = JSON.parse(cleaned);
     const items = Array.isArray(parsed)
       ? parsed
+      : Array.isArray(parsed?.aisles)
+      ? parsed.aisles
+      : Array.isArray(parsed?.sections)
+      ? parsed.sections
       : Array.isArray(parsed?.items)
       ? parsed.items
       : [];
@@ -99,9 +131,10 @@ Deno.serve(async (req: Request) => {
       status: 200,
     });
   } catch (error: any) {
+    console.error("[supply-chain] Unhandled error:", error?.message || error);
     return Response.json(
-      { error: error.message || "Failed to optimize grocery list." },
-      { headers: corsHeaders, status: 400 }
+      { error: error?.message || "Failed to optimize grocery list." },
+      { headers: corsHeaders, status: 500 }
     );
   }
 });

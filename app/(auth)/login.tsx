@@ -13,8 +13,10 @@ import { router } from 'expo-router';
 import Toast from 'react-native-toast-message';
 import { supabase } from '../../lib/supabase';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTheme } from '../../ctx/ThemeContext';
 
 export default function LoginScreen() {
+  const { colors } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -35,7 +37,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
@@ -46,24 +48,39 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.content}>
-            <Text style={styles.title}>Welcome Back</Text>
-            <Text style={styles.subtitle}>Sign in to your account</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Welcome Back</Text>
+            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Sign in to your account</Text>
 
             <TextInput
-              className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={styles.input}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  color: colors.text,
+                },
+              ]}
               placeholder="Email"
-              placeholderTextColor="#64748b"
+              placeholderTextColor={colors.textMuted}
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
               keyboardType="email-address"
             />
             <TextInput
-              className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={styles.input}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  color: colors.text,
+                },
+              ]}
               placeholder="Password"
-              placeholderTextColor="#64748b"
+              placeholderTextColor={colors.textMuted}
               value={password}
               onChangeText={setPassword}
+              autoCapitalize="none"
               secureTextEntry
             />
 
@@ -71,17 +88,22 @@ export default function LoginScreen() {
               style={styles.forgotBtn}
               onPress={() => router.push('/(auth)/forgot-password')}
             >
-              <Text style={styles.forgotText}>Forgot password?</Text>
+              <Text style={[styles.forgotText, { color: colors.primary }]}>Forgot password?</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={loading}>
+            <TouchableOpacity
+              style={[styles.button, { backgroundColor: colors.primary }]}
+              onPress={handleLogin}
+              disabled={loading}
+              activeOpacity={0.8}
+            >
               <Text style={styles.buttonText}>{loading ? 'Signing In...' : 'Sign In'}</Text>
             </TouchableOpacity>
 
             <View style={styles.footer}>
-              <Text style={styles.footerText}>Don&apos;t have an account? </Text>
+              <Text style={[styles.footerText, { color: colors.textSecondary }]}>Don&apos;t have an account? </Text>
               <TouchableOpacity onPress={() => router.push('/(auth)/signup')}>
-                <Text style={styles.linkText}>Register</Text>
+                <Text style={[styles.linkText, { color: colors.primary }]}>Register</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -92,19 +114,17 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0a0a' },
+  container: { flex: 1 },
   scrollContent: { flexGrow: 1, justifyContent: 'center' },
   content: { padding: 24 },
-  title: { fontSize: 28, fontWeight: 'bold', color: '#f8fafc', marginBottom: 8 },
-  subtitle: { fontSize: 16, color: '#94a3b8', marginBottom: 32 },
+  title: { fontSize: 28, fontWeight: 'bold', marginBottom: 8 },
+  subtitle: { fontSize: 16, marginBottom: 32 },
   input: {
-    backgroundColor: '#18181b',
-    borderColor: '#27272a',
     borderWidth: 1,
-    borderRadius: 8,
-    color: '#f8fafc',
+    borderRadius: 12,
     padding: 16,
     marginBottom: 16,
+    fontSize: 16,
   },
   forgotBtn: {
     alignSelf: 'flex-end',
@@ -112,12 +132,10 @@ const styles = StyleSheet.create({
     marginTop: -4,
   },
   forgotText: {
-    color: '#4ade80',
     fontSize: 14,
     fontWeight: '500',
   },
   button: {
-    backgroundColor: '#4ade80',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -131,11 +149,9 @@ const styles = StyleSheet.create({
     marginTop: 24,
   },
   footerText: {
-    color: '#94a3b8',
     fontSize: 14,
   },
   linkText: {
-    color: '#4ade80',
     fontSize: 14,
     fontWeight: '600',
   },

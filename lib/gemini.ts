@@ -1,4 +1,5 @@
 import { supabase } from "./supabase";
+import { EdgeFunctionError, parseEdgeFunctionError } from "../utils/edgeFunctionError";
 
 export interface ImageSafetyResult {
   isSafe: boolean;
@@ -32,10 +33,15 @@ export async function validateImageSafety(
     });
 
     if (error) {
-      console.error("Supabase Edge Function image-safety returned error:", error);
+      const parsed = await parseEdgeFunctionError(error);
+      if (parsed.isExpectedGuard) {
+        console.warn("[image-safety] Guardrail:", parsed.status, parsed.message);
+      } else {
+        console.error("Image safety check returned error:", error);
+      }
       return {
         isSafe: false,
-        reason: error.message || "Image moderation service is unavailable.",
+        reason: parsed.message,
       };
     }
 
@@ -69,28 +75,44 @@ export async function validateImageSafety(
  * @param input - The meal description provided by the user.
  * @returns Markdown-formatted nutritionist breakdown.
  */
-export async function fixMyMeal(input: string): Promise<string> {
+export async function fixMyMeal(
+  input: string,
+  imageBase64?: string | null,
+  mimeType: string = "image/jpeg"
+): Promise<string> {
   const trimmed = input?.trim();
-  if (!trimmed) {
-    throw new Error("Please enter a meal idea to fix.");
+  if (!trimmed && !imageBase64) {
+    throw new Error("Please enter a meal idea or attach a shop meal photo to fix.");
   }
 
   try {
     const { data, error } = await supabase.functions.invoke("fix-meal", {
-      body: { meal: trimmed },
+      body: {
+        meal: trimmed || "Analyse this meal or nutrition label photo and provide a high-protein swap.",
+        ...(imageBase64 ? { imageBase64, mimeType } : {}),
+      },
     });
 
     if (error) {
-      throw new Error(error.message || "Failed to re-engineer meal.");
+      const parsed = await parseEdgeFunctionError(error);
+      if (parsed.isExpectedGuard) {
+        console.warn("[fix-meal] Guardrail:", parsed.status, parsed.message);
+      } else {
+        console.error("fixMyMeal error:", error);
+      }
+      throw new EdgeFunctionError(parsed);
     }
 
     const output = data?.markdown?.trim();
     if (!output) {
-      throw new Error("Edge Function returned an empty response. Please try again.");
+      throw new Error("No response received. Please try again.");
     }
 
     return output;
   } catch (err: any) {
+    if (err instanceof EdgeFunctionError) {
+      throw err;
+    }
     console.error("fixMyMeal failed:", err);
     throw new Error(
       err?.message || "Failed to re-engineer meal. Please try again."
@@ -119,12 +141,22 @@ export async function optimizeShoppingList(
   }
 
   try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData?.session?.access_token;
+
     const { data, error } = await supabase.functions.invoke("supply-chain", {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: { ingredients: rawIngredients },
     });
 
     if (error) {
-      throw new Error(error.message || "Failed to organize grocery list items.");
+      const parsed = await parseEdgeFunctionError(error);
+      if (parsed.isExpectedGuard) {
+        console.warn("[supply-chain] Guardrail:", parsed.status, parsed.message);
+      } else {
+        console.error("[supply-chain] error:", parsed.status, parsed.message);
+      }
+      throw new EdgeFunctionError(parsed);
     }
 
     if (Array.isArray(data)) {
@@ -150,11 +182,46 @@ export async function optimizeShoppingList(
 
     throw new Error("Invalid format received from grocery optimizer.");
   } catch (err: any) {
-    console.error("Supabase Edge Function optimizeShoppingList failed:", err);
+    if (err instanceof EdgeFunctionError) {
+      throw err;
+    }
+    console.error("optimizeShoppingList failed:", err);
     throw new Error(
-      err?.message || "Failed to organize grocery list items.",
+      err?.message || "Failed to organise grocery list items.",
     );
   }
+}
+
+/**
+ * Queries the lightweight MacroStack Help & Support assistant.
+ * Strictly app-usage guidance, zero medical advice.
+ */
+export async function askHelpAssistant(question: string): Promise<string> {
+  const trimmed = question?.trim();
+  if (!trimmed) {
+    throw new Error("Please enter a question.");
+  }
+
+  const { data, error } = await supabase.functions.invoke("help-assistant", {
+    body: { question: trimmed },
+  });
+
+  if (error) {
+    const parsed = await parseEdgeFunctionError(error);
+    if (parsed.isExpectedGuard) {
+      console.warn("[help-assistant] Guardrail:", parsed.status, parsed.message);
+    } else {
+      console.error("[help-assistant] error:", error);
+    }
+    throw new EdgeFunctionError(parsed);
+  }
+
+  const reply = data?.reply?.trim();
+  if (!reply) {
+    throw new Error("No response received. Please try again.");
+  }
+
+  return reply;
 }
 
 /**

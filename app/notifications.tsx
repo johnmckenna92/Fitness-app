@@ -1,0 +1,311 @@
+import { Ionicons } from "@expo/vector-icons";
+import { router, useFocusEffect } from "expo-router";
+import { ArrowLeft, Bell, CheckCheck, ChevronRight, Trash2 } from "lucide-react-native";
+import React, { useCallback, useState } from "react";
+import {
+  ActivityIndicator,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { showAppAlert } from "../components/CustomAlert";
+import { FONT_FAMILY } from "../constants/Typography";
+import { useAuth } from "../ctx/AuthContext";
+import { useTheme } from "../ctx/ThemeContext";
+import {
+  clearAllNotifications,
+  fetchNotifications,
+  markAllAsRead,
+  markAsRead,
+} from "../services/notificationService";
+import { Notification } from "../types/database";
+
+export default function NotificationsScreen() {
+  const insets = useSafeAreaInsets();
+  const { profile } = useAuth();
+  const { colors, isDark } = useTheme();
+  const userId = profile?.id;
+
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadData = useCallback(async (showSpinner = false) => {
+    if (!userId) {
+      setNotifications([]);
+      setIsLoading(false);
+      return;
+    }
+    if (showSpinner) setIsLoading(true);
+    try {
+      const data = await fetchNotifications(userId);
+      setNotifications(data);
+    } catch (err) {
+      console.warn("[notifications] Failed to load notifications:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [userId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadData(notifications.length === 0);
+    }, [loadData, notifications.length])
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    await loadData(false);
+    setRefreshing(false);
+  };
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  const resolveDeepLink = (item: Notification): string | null => {
+    const candidate =
+      item.deep_link ||
+      (item.action_payload &&
+      typeof item.action_payload === "object" &&
+      typeof item.action_payload.deep_link === "string"
+        ? item.action_payload.deep_link
+        : null);
+    return candidate && candidate.startsWith("/") ? candidate : null;
+  };
+
+  const handleMarkRead = async (item: Notification) => {
+    if (item.is_read || !userId) return;
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === item.id ? { ...n, is_read: true } : n))
+    );
+    try {
+      await markAsRead(userId, item.id);
+    } catch (err) {
+      console.warn("[notifications] Failed to mark as read:", err);
+    }
+  };
+
+  const handleItemPress = (item: Notification) => {
+    if (!item.is_read) void handleMarkRead(item);
+    const target = resolveDeepLink(item);
+    if (target) router.push(target as any);
+  };
+
+  const handleMarkAllAsRead = async () => {
+    if (!userId || unreadCount === 0) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    try {
+      await markAllAsRead(userId);
+    } catch (err) {
+      console.warn("[notifications] Failed to mark all as read:", err);
+    }
+  };
+
+  const handleConfirmClearAll = () => {
+    if (!userId || notifications.length === 0) return;
+    showAppAlert("Clear Notifications", "Remove all notifications from your inbox?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Clear All",
+        style: "destructive",
+        onPress: async () => {
+          setNotifications([]);
+          try {
+            await clearAllNotifications(userId);
+          } catch (err) {
+            console.warn("[notifications] Failed to clear notifications:", err);
+          }
+        },
+      },
+    ]);
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+      <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          activeOpacity={0.75}
+          style={[styles.backBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+          accessibilityLabel="Go back"
+        >
+          <ArrowLeft size={18} color={colors.text} />
+        </TouchableOpacity>
+        <View style={styles.titleGroup}>
+          <View
+            style={[
+              styles.iconBadge,
+              { backgroundColor: isDark ? "rgba(74, 222, 128, 0.14)" : "rgba(16, 185, 129, 0.12)" },
+            ]}
+          >
+            <Bell size={15} color={colors.primaryText} />
+          </View>
+          <Text style={[styles.title, { color: colors.text }]}>Notifications</Text>
+          {unreadCount > 0 && (
+            <View style={[styles.unreadBadge, { backgroundColor: colors.destructiveBg }]}>
+              <Text style={[styles.unreadBadgeText, { color: colors.destructive }]}>{unreadCount} new</Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.headerSpacer} />
+      </View>
+      {notifications.length > 0 && (
+        <View style={styles.actionsRow}>
+          {unreadCount > 0 ? (
+            <TouchableOpacity
+              onPress={handleMarkAllAsRead}
+              activeOpacity={0.75}
+              style={[styles.actionChip, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+            >
+              <CheckCheck size={14} color={colors.primaryText} />
+              <Text style={[styles.actionChipText, { color: colors.primaryText }]}>Mark all as read</Text>
+            </TouchableOpacity>
+          ) : (
+            <View />
+          )}
+          <TouchableOpacity
+            onPress={handleConfirmClearAll}
+            activeOpacity={0.75}
+            style={[styles.actionChip, { backgroundColor: colors.destructiveBg, borderColor: colors.borderSubtle }]}
+          >
+            <Trash2 size={14} color={colors.destructive} />
+            <Text style={[styles.actionChipText, { color: colors.destructive }]}>Clear all</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {isLoading ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 16 }]}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
+        >
+          {notifications.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Ionicons name="notifications-off-outline" size={40} color={colors.textMuted} />
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>All caught up</Text>
+              <Text style={[styles.emptySub, { color: colors.textMuted }]}>
+                Updates from your coach and protocol reminders will appear here.
+              </Text>
+            </View>
+          ) : (
+            notifications.map((item) => {
+              const deepLink = resolveDeepLink(item);
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  activeOpacity={0.75}
+                  onPress={() => handleItemPress(item)}
+                  style={[
+                    styles.card,
+                    {
+                      backgroundColor: item.is_read ? colors.surfaceSubtle : colors.card,
+                      borderColor: item.is_read ? colors.borderSubtle : colors.primary,
+                    },
+                  ]}
+                >
+                  <View style={styles.cardTopRow}>
+                    <View style={styles.cardTitleWrap}>
+                      {!item.is_read && <View style={[styles.unreadDot, { backgroundColor: colors.destructive }]} />}
+                      <Text
+                        style={[
+                          styles.cardTitle,
+                          { color: colors.text, fontFamily: item.is_read ? FONT_FAMILY.semibold : FONT_FAMILY.bold },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {item.title}
+                      </Text>
+                    </View>
+                    <Text style={[styles.cardDate, { color: colors.textMuted }]}>
+                      {new Date(item.created_at).toLocaleDateString("en-GB", { month: "short", day: "numeric" })}
+                    </Text>
+                  </View>
+                  <Text style={[styles.cardMessage, { color: colors.textSecondary }]}>{item.message}</Text>
+                  {(deepLink || !item.is_read) && (
+                    <View style={styles.cardFooter}>
+                      <Text style={[styles.cardFooterText, { color: colors.primaryText }]}>
+                        {deepLink ? "Open" : "Tap to mark as read"}
+                      </Text>
+                      {deepLink && <ChevronRight size={14} color={colors.primaryText} />}
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })
+          )}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  titleGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
+  iconBadge: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  title: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18 },
+  unreadBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  unreadBadgeText: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
+  headerSpacer: { width: 38 },
+  actionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  actionChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  actionChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  listContent: { paddingHorizontal: 16, paddingTop: 12, gap: 10, flexGrow: 1 },
+  emptyState: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 64, gap: 8 },
+  emptyTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 16, marginTop: 4 },
+  emptySub: {
+    fontFamily: FONT_FAMILY.regular,
+    fontSize: 13,
+    textAlign: "center",
+    paddingHorizontal: 28,
+    lineHeight: 19,
+  },
+  card: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 6 },
+  cardTopRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  cardTitleWrap: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
+  unreadDot: { width: 7, height: 7, borderRadius: 4 },
+  cardTitle: { fontSize: 14, flex: 1 },
+  cardDate: { fontFamily: FONT_FAMILY.medium, fontSize: 11 },
+  cardMessage: { fontFamily: FONT_FAMILY.regular, fontSize: 13, lineHeight: 18 },
+  cardFooter: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
+  cardFooterText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+});

@@ -27,7 +27,7 @@ export default function ModalScreen() {
           <Ionicons
             name="information-circle-outline"
             size={32}
-            color="#4ade80"
+            color="#10b981"
           />
         </View>
         <Text style={styles.title}>System Notice</Text>
@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     backgroundColor: "rgba(74, 222, 128, 0.1)",
     borderWidth: 1,
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 16,
@@ -91,7 +91,7 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   button: {
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
     width: "100%",
     paddingVertical: 14,
     borderRadius: 12,

@@ -198,8 +198,8 @@ export function RecipeSwipeCard({
                 </Text>
               </View>
               <View style={styles.macroPillHeader} className="bg-black/60 border border-white/20">
-                <Ionicons name="nutrition-outline" size={14} color="#4ade80" />
-                <Text style={[styles.cookTimeText, { color: "#4ade80", fontWeight: "700" }]}>
+                <Ionicons name="nutrition-outline" size={14} color={colors.primary} />
+                <Text style={[styles.cookTimeText, { color: colors.primary, fontWeight: "700" }]}>
                   {rawIngredients.length} Ings
                 </Text>
               </View>
@@ -351,7 +351,7 @@ const styles = StyleSheet.create({
     height: 160,
     backgroundColor: "#1A1A1A",
     borderBottomWidth: 1,
-    borderBottomColor: "#1e293b",
+    borderBottomColor: "#262626",
     position: "relative",
     overflow: "hidden",
   },
@@ -390,7 +390,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     gap: 4,
   },
   cookTimeText: {
@@ -504,14 +504,14 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1.5,
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
   },
   addToListText: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 0.5,

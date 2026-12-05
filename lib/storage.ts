@@ -176,10 +176,52 @@ export async function uploadPTNote(
       return null;
     }
 
+    const { data, error: signError } = await supabase.storage
+      .from("pt-notes")
+      .createSignedUrl(filePath, 60 * 60 * 24 * 7);
+
+    if (signError || !data?.signedUrl) {
+      console.warn("Could not generate signed URL for PT note:", signError);
+      return filePath;
+    }
+
+    return data.signedUrl;
+  } catch (err) {
+    console.error("Failed to upload PT note to Supabase:", err);
+    return null;
+  }
+}
+
+/**
+ * Uploads a custom recipe cover photo to the 'pt-notes' storage bucket
+ * under the user's recipes subfolder and returns its HTTPS public URL.
+ */
+export async function uploadRecipeImage(
+  userId: string,
+  base64: string,
+  mimeType: string = "image/jpeg",
+): Promise<string | null> {
+  try {
+    const ext = (mimeType || "image/jpeg").includes("png") ? "png" : "jpg";
+    const filePath = `${userId}/recipes/recipe_${Date.now()}.${ext}`;
+    const arrayBuffer = base64ToArrayBuffer(base64);
+
+    const { error: uploadError } = await supabase.storage
+      .from("pt-notes")
+      .upload(filePath, arrayBuffer, {
+        contentType: mimeType || "image/jpeg",
+        upsert: true,
+      });
+
+    if (uploadError) {
+      console.error("Error uploading recipe photo to storage:", uploadError);
+      return null;
+    }
+
     const { data } = supabase.storage.from("pt-notes").getPublicUrl(filePath);
     return data?.publicUrl || null;
   } catch (err) {
-    console.error("Failed to upload PT note to Supabase:", err);
+    console.error("Failed to upload recipe photo:", err);
     return null;
   }
 }

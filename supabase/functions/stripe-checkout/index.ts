@@ -1,0 +1,112 @@
+import { createClient } from "jsr:@supabase/supabase-js@^2";
+import Stripe from "npm:stripe@^14.25.0";
+import { getCorsHeaders } from "../_shared/cors.ts";
+
+const ALLOWED_ORIGINS = new Set([
+  "https://macrostack.co.uk",
+  "https://www.macrostack.co.uk",
+  "https://app.macrostack.co.uk",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
+
+const ALLOWED_RETURN_PATHS = new Set(["/client-dashboard", "/add-ons", "/roster"]);
+
+const PRICE_CONFIG: Record<string, { purchase_type: "tier" | "addon" | "seats"; tier?: string; addon_key?: string }> = {
+  price_1UafjLKWNmTjTb7F2pdeCWv8: { purchase_type: "tier", tier: "pro" },
+  price_pro_monthly: { purchase_type: "tier", tier: "pro" },
+  price_1UafkgKWNmTjTb7FaeO07EHX: { purchase_type: "tier", tier: "athlete" },
+  price_athlete_monthly: { purchase_type: "tier", tier: "athlete" },
+  price_adaptive_training_blueprint: { purchase_type: "addon", addon_key: "adaptive_training_blueprint" },
+  price_dynamic_activity_level: { purchase_type: "addon", addon_key: "dynamic_activity_level" },
+  price_smart_label_scanner: { purchase_type: "addon", addon_key: "smart_label_scanner" },
+  price_intelligent_coach_chat: { purchase_type: "addon", addon_key: "intelligent_coach_chat" },
+  price_web_recipe_importer: { purchase_type: "addon", addon_key: "web_recipe_importer" },
+  price_cooking_mode: { purchase_type: "addon", addon_key: "cooking_mode" },
+  price_ai_meal_planner: { purchase_type: "addon", addon_key: "ai_meal_planner" },
+  price_grocery_analytics: { purchase_type: "addon", addon_key: "grocery_analytics" },
+  price_bespoke_tile_editor: { purchase_type: "addon", addon_key: "bespoke_tile_editor" },
+  price_telemetry_flags: { purchase_type: "addon", addon_key: "telemetry_flags" },
+  price_push_triggers: { purchase_type: "addon", addon_key: "push_triggers" },
+  price_client_seats_5: { purchase_type: "seats", addon_key: "client_seats_5" },
+  price_client_seats_10: { purchase_type: "seats", addon_key: "client_seats_10" },
+  price_client_seats_unlimited: { purchase_type: "seats", addon_key: "client_seats_unlimited" },
+};
+
+Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  const jsonResponse = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return jsonResponse({ error: "Method not allowed" }, 405);
+
+  try {
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) return jsonResponse({ error: "Missing Authorization header" }, 401);
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey || !stripeSecretKey) {
+      return jsonResponse({ error: "Server configuration error" }, 500);
+    }
+
+    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
+    const { data: { user }, error: authError } = await userClient.auth.getUser(token);
+    if (authError || !user) return jsonResponse({ error: "Unauthorized: Invalid token" }, 401);
+
+    const payload = await req.json().catch(() => null);
+    if (!payload || typeof payload !== "object") return jsonResponse({ error: "Invalid JSON request payload" }, 400);
+
+    const priceId = typeof payload.price_id === "string" ? payload.price_id.trim() : "";
+    const config = PRICE_CONFIG[priceId];
+    if (!config) return jsonResponse({ error: "Invalid or unsupported price_id" }, 400);
+
+    const safeReturnPath =
+      typeof payload.return_path === "string" && ALLOWED_RETURN_PATHS.has(payload.return_path)
+        ? payload.return_path
+        : "/client-dashboard";
+
+    const reqOrigin = req.headers.get("origin") ?? "";
+    const safeOrigin = ALLOWED_ORIGINS.has(reqOrigin) ? reqOrigin : "https://macrostack.co.uk";
+
+    const adminDb = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } });
+    const { data: profile } = await adminDb.from("profiles").select("stripe_customer_id").eq("id", user.id).maybeSingle();
+
+    const stripe = new Stripe(stripeSecretKey, { apiVersion: "2025-03-31.basil", httpClient: Stripe.createFetchHttpClient() });
+
+    const sharedMetadata: Record<string, string> = { userId: user.id, purchase_type: config.purchase_type, price_id: priceId };
+    if (config.tier) sharedMetadata.tier = config.tier;
+    if (config.addon_key) sharedMetadata.addon_key = config.addon_key;
+
+    const sessionParams: Stripe.Checkout.SessionCreateParams = {
+      mode: "subscription",
+      line_items: [{ price: priceId, quantity: 1 }],
+      client_reference_id: user.id,
+      success_url: `${safeOrigin}${safeReturnPath}?payment=success`,
+      cancel_url: `${safeOrigin}${safeReturnPath}`,
+      metadata: sharedMetadata,
+      subscription_data: { metadata: sharedMetadata },
+    };
+
+    if (profile?.stripe_customer_id && String(profile.stripe_customer_id).startsWith("cus_")) {
+      sessionParams.customer = String(profile.stripe_customer_id);
+    } else if (user.email) {
+      sessionParams.customer_email = user.email;
+    }
+
+    const session = await stripe.checkout.sessions.create(sessionParams);
+    if (!session.url) return jsonResponse({ error: "Failed to generate checkout URL" }, 500);
+
+    return jsonResponse({ checkout_url: session.url, session_id: session.id }, 200);
+  } catch (err: unknown) {
+    console.error("[stripe-checkout] Error creating checkout session:", err);
+    return jsonResponse({ error: "Unable to initiate checkout. Please try again." }, 500);
+  }
+});

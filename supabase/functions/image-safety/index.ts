@@ -1,13 +1,10 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { enforceAiGuard } from "../_shared/aiGuard.ts";
+import { getCorsHeaders } from "../_shared/cors.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -22,11 +19,21 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    if (base64Image.length > MAX_IMAGE_BASE64_BYTES) {
+      return Response.json(
+        { error: "Image payload exceeds maximum size limit." },
+        { status: 413, headers: corsHeaders }
+      );
+    }
+
+    const guard = await enforceAiGuard({ req, corsHeaders, feature: "moderation" });
+    if (!guard.allowed && guard.response) return guard.response;
+
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) {
       return Response.json(
         { error: "Moderation service configuration missing." },
-        { status: 400, headers: corsHeaders }
+        { status: 503, headers: corsHeaders }
       );
     }
 
@@ -35,13 +42,14 @@ Deno.serve(async (req: Request) => {
     const prompt =
       "You are a strict App Store UGC moderator. Analyze this image for nudity, sexually explicit content, extreme violence, gore, or hate symbols. If any are present, isSafe is false and provide a brief reason. Otherwise, isSafe is true.";
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
+    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
 
     let response: Response;
     try {
       response = await fetch(geminiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15000),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [
             {
@@ -57,18 +65,19 @@ Deno.serve(async (req: Request) => {
           },
         }),
       });
-    } catch (fetchErr: any) {
+    } catch {
       return Response.json(
-        { error: `Safety check network error: ${fetchErr.message}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Safety check timed out. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await response.text().catch(() => "");
+      console.error("[image-safety] Upstream error:", response.status, errorText);
       return Response.json(
-        { error: `Safety check error: ${errorText}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Safety verification could not be completed. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 

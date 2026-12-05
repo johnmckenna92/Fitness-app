@@ -1,61 +1,83 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { enforceAiGuard } from "../_shared/aiGuard.ts";
+import { getCorsHeaders } from "../_shared/cors.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   try {
-    const { meal } = await req.json().catch(() => ({}));
-    const trimmed = meal?.trim();
+    const { meal, imageBase64, mimeType } = await req.json().catch(() => ({}));
+    const trimmed = typeof meal === "string" ? meal.trim() : "";
+    const hasImage = typeof imageBase64 === "string" && imageBase64.trim().length > 0;
 
-    if (!trimmed) {
+    if (!trimmed && !hasImage) {
       return Response.json(
-        { error: "Please enter a meal idea to fix." },
+        { error: "Please enter a meal idea or attach a photo to fix." },
         { status: 400, headers: corsHeaders }
       );
     }
+
+    if (hasImage && imageBase64.length > MAX_IMAGE_BASE64_BYTES) {
+      return Response.json(
+        { error: "Image payload exceeds maximum size limit." },
+        { status: 413, headers: corsHeaders }
+      );
+    }
+
+    const guard = await enforceAiGuard({ req, corsHeaders, feature: "vision_meal" });
+    if (!guard.allowed && guard.response) return guard.response;
 
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) {
       return Response.json(
-        { error: "GEMINI_API_KEY environment variable is not configured." },
-        { status: 400, headers: corsHeaders }
+        { error: "Meal optimisation service is temporarily unavailable." },
+        { status: 503, headers: corsHeaders }
       );
     }
 
-    const prompt = `You are an elite sports nutritionist. The user wants to eat: ${trimmed}. Re-engineer this meal to maximize protein and optimize macros for body recomposition. Keep prep time under 20 minutes. Output strictly in Markdown with headers: ## The Problem, ## The Fix, ## Upgraded Macros, ## Quick Instructions.`;
+    const userMealContext = trimmed || "the meal or supermarket nutrition label shown in the photo";
+    const prompt = `You are an elite UK sports nutritionist. The user wants to eat: ${userMealContext}. ${hasImage ? "Use the attached supermarket meal / nutrition label photo to identify the item and its current macros. " : ""}Re-engineer this meal to maximise protein and optimise macros for body recomposition, using UK supermarket ingredients and UK English spelling. Keep prep time under 20 minutes. Output strictly in Markdown with headers: ## The Problem, ## The Fix, ## Upgraded Macros, ## Quick Instructions.`;
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
+    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+
+    const parts: any[] = [{ text: prompt }];
+    if (hasImage) {
+      const cleanBase64 = imageBase64.includes(",") ? imageBase64.split(",")[1] : imageBase64;
+      parts.push({
+        inlineData: {
+          mimeType: typeof mimeType === "string" && mimeType.startsWith("image/") ? mimeType : "image/jpeg",
+          data: cleanBase64,
+        },
+      });
+    }
 
     let response: Response;
     try {
       response = await fetch(geminiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(25000),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          contents: [{ role: "user", parts }],
         }),
       });
-    } catch (fetchErr: any) {
+    } catch {
       return Response.json(
-        { error: `Gemini Network Error: ${fetchErr.message}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Meal optimisation timed out. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
+      const errorText = await response.text().catch(() => "");
+      console.error("[fix-meal] Upstream error:", response.status, errorText);
       return Response.json(
-        { error: `AI provider error: ${errorText}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Unable to optimise meal right now. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
@@ -64,8 +86,8 @@ Deno.serve(async (req: Request) => {
 
     if (!output) {
       return Response.json(
-        { error: "Gemini returned an empty response." },
-        { status: 400, headers: corsHeaders }
+        { error: "No response received. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
@@ -74,9 +96,10 @@ Deno.serve(async (req: Request) => {
       { status: 200, headers: corsHeaders }
     );
   } catch (err: any) {
+    console.error("[fix-meal] Unexpected error:", err);
     return Response.json(
-      { error: err?.message || "Failed to fix meal." },
-      { status: 400, headers: corsHeaders }
+      { error: "Failed to fix meal." },
+      { status: 500, headers: corsHeaders }
     );
   }
 });

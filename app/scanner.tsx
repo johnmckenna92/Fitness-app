@@ -1,11 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { supabase } from "../lib/supabase";
-import * as ImageManipulator from "expo-image-manipulator";
+import { prepareImageForUpload } from "../utils/mediaUpload";
 import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
 import { useState } from "react";
-import { SafeAreaView } from "react-native-safe-area-context";
 import {
   ActivityIndicator,
   ScrollView,
@@ -15,23 +13,29 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useAuth, getDailyTargets } from "../ctx/AuthContext";
-import { useTheme } from "../ctx/ThemeContext";
-import { FormattedMarkdown } from "../components/FormattedMarkdown";
-import { setIsIntentionalBackground } from "./_layout";
+import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
+import { showAppAlert } from "../components/CustomAlert";
+import { FormattedMarkdown } from "../components/FormattedMarkdown";
+import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
+import { useAuth } from "../ctx/AuthContext";
+import { useTheme } from "../ctx/ThemeContext";
+import { useDailyBlueprint } from "../hooks/useDailyBlueprint";
+import { supabase } from "../lib/supabase";
 import { syncToFatSecretPipeline } from "../services/recipeOcrService";
-
+import { EdgeFunctionError, parseEdgeFunctionError } from "../utils/edgeFunctionError";
+import { setIsIntentionalBackground } from "./_layout";
 
 export default function ScannerScreen() {
   const auth = useAuth();
   const { colors } = useTheme();
-  const { suppressLockForPicker, profile, isPro, isTrainingDay = true } = auth;
+  const { suppressLockForPicker, profile, isPro } = auth;
   const userProfile = profile ?? { goals: [] as string[] };
+  const { effectiveTargets, isTrainingDay } = useDailyBlueprint();
   const dailyTargets =
     "dailyTargets" in auth && (auth as any).dailyTargets
       ? (auth as any).dailyTargets
-      : getDailyTargets(profile, isTrainingDay);
+      : effectiveTargets;
   const [image, setImage] = useState<string | null>(null);
   const [base64Data, setBase64Data] = useState<string | null>(null);
   const [mimeType, setMimeType] = useState<string>("image/jpeg");
@@ -45,7 +49,9 @@ export default function ScannerScreen() {
     if (!profile?.id) return;
     setIsLoggingToFatSecret(true);
     try {
-      const matchName = analysis?.match(/(?:Food|Recipe|Item):\s*([^\n\r]+)/i)?.[1] || "Scanned Recipe";
+      const matchName =
+        analysis?.match(/(?:Food|Recipe|Item):\s*([^\n\r]+)/i)?.[1] ||
+        "Scanned Recipe";
       const calMatch = analysis?.match(/(\d+)\s*kcal/i)?.[1] || "420";
       const pMatch = analysis?.match(/(\d+)\s*g\s*protein/i)?.[1] || "32";
       const cMatch = analysis?.match(/(\d+)\s*g\s*carbs/i)?.[1] || "38";
@@ -64,11 +70,7 @@ export default function ScannerScreen() {
 
       if (res.success) {
         setIsLogged(true);
-        Toast.show({
-          type: "success",
-          text1: "Meal Logged!",
-          text2: `Successfully synced via ${res.source === "proxy" ? "FatSecret Proxy (34.63.211.58:7777)" : "KineticLab Database"}`,
-        });
+        triggerSaveTick();
       }
     } catch (err: any) {
       Toast.show({
@@ -81,11 +83,10 @@ export default function ScannerScreen() {
     }
   };
 
-
   const handleToggleDeepDive = (value: boolean) => {
     if (!isPro) {
       setIsDeepDive(false);
-      router.push("/pricing");
+      router.push("/subscription" as any);
       return;
     }
     setIsDeepDive(value);
@@ -113,22 +114,22 @@ export default function ScannerScreen() {
     if (!result.canceled && result.assets && result.assets[0]) {
       const asset = result.assets[0];
       try {
-        const manipResult = await ImageManipulator.manipulateAsync(
-          asset.uri,
-          [{ resize: { width: 1200 } }],
-          {
-            compress: 0.7,
-            format: ImageManipulator.SaveFormat.JPEG,
-            base64: true,
-          }
-        );
+        const prepared = await prepareImageForUpload(asset.uri, {
+          maxWidth: 1600,
+          compress: 0.75,
+          reportedSize: asset.fileSize,
+        });
 
-        setImage(manipResult.uri);
-        setBase64Data(manipResult.base64 || null);
-        setMimeType("image/jpeg");
+        setImage(prepared.uri);
+        setBase64Data(prepared.base64);
+        setMimeType(prepared.mimeType);
         setAnalysis(null);
-      } catch (manipErr) {
-        console.error("Scanner image manipulation failed:", manipErr);
+      } catch (manipErr: any) {
+        Toast.show({
+          type: "error",
+          text1: "Upload Limit",
+          text2: manipErr?.message || "Image exceeds the 5 MB limit.",
+        });
       }
     }
   };
@@ -145,220 +146,273 @@ export default function ScannerScreen() {
 
     try {
       const isDeepDiveActive = isDeepDive && isPro;
-      const { data, error } = await supabase.functions.invoke("ingredient-scanner", {
-        body: {
-          imageBase64: base64Data,
-          query: base64Data,
-          mimeType,
-          scanType: isDeepDiveActive ? "deep-dive" : "standard",
-          profile: userProfile,
-          telemetry: {
-            goals: userProfile.goals,
-            target_calories: profile?.target_calories || 0,
-            target_protein: profile?.target_protein || 0,
-            target_carbs: profile?.target_carbs || 0,
-            target_fats: profile?.target_fats || 0,
-            dailyTargets,
-            isTrainingDay,
-            isDeepDive,
-            isPro,
-            ptNotesSection: profile?.pt_notes?.trim() || "",
-            pt_notes: profile?.pt_notes || "",
+      const { data, error } = await supabase.functions.invoke(
+        "ingredient-scanner",
+        {
+          body: {
+            imageBase64: base64Data,
+            query: base64Data,
+            mimeType,
+            scanType: isDeepDiveActive ? "deep-dive" : "standard",
+            profile: userProfile,
+            telemetry: {
+              goals: userProfile.goals,
+              target_calories: profile?.target_calories || 0,
+              target_protein: profile?.target_protein || 0,
+              target_carbs: profile?.target_carbs || 0,
+              target_fats: profile?.target_fats || 0,
+              dailyTargets,
+              isTrainingDay,
+              isDeepDive,
+              isPro,
+              ptNotesSection: profile?.pt_notes?.trim() || "",
+              pt_notes: profile?.pt_notes || "",
+            },
           },
         },
-      });
+      );
 
       if (error) {
-        throw new Error(error.message || "Failed to analyze food");
+        const parsed = await parseEdgeFunctionError(error);
+        throw new EdgeFunctionError(parsed);
+      }
+
+      if (data?.error) {
+        showAppAlert("API Error", data.error + "\n" + (data.details || ""));
+        return;
       }
 
       const resultText =
         typeof data?.analysis === "string"
           ? data.analysis
           : typeof data?.markdown === "string"
-          ? data.markdown
-          : typeof data === "string"
-          ? data
-          : null;
+            ? data.markdown
+            : typeof data === "string"
+              ? data
+              : null;
 
       setAnalysis(
-        resultText || "Unable to generate analysis. Please try again."
+        resultText || "Unable to generate analysis. Please try again.",
       );
-    } catch (error) {
-      console.error("Analysis Error:", error);
-      setAnalysis("Failed to analyze the image. Please try again.");
+    } catch (error: any) {
+      if (error?.isExpectedGuard) {
+        console.warn("[scanner] Guardrail:", error?.status, error?.message);
+        setAnalysis(error.message);
+      } else {
+        console.error("Analysis Error:", error);
+        setAnalysis(
+          error instanceof EdgeFunctionError
+            ? error.message
+            : "Failed to analyse the image. Please try again.",
+        );
+      }
     } finally {
       setIsScanning(false);
     }
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={["bottom"]}>
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      edges={["bottom"]}
+    >
       <ScrollView
         style={[styles.container, { backgroundColor: colors.background }]}
         contentContainerStyle={styles.content}
       >
-      <Text style={[styles.title, { color: colors.text }]}>AI Diet Scanner</Text>
-      <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-        Upload a food photo or nutrition label to check macros against your
-        targets.
-      </Text>
+        <Text style={[styles.title, { color: colors.text }]}>
+          Smart Diet Scanner
+        </Text>
+        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+          Upload a food photo or nutrition label to check macros against your
+          targets.
+        </Text>
 
-      {/* Deep Dive Audit (Pro) Toggle */}
-      <View
-        style={[
-          styles.deepDiveRow,
-          {
-            backgroundColor: colors.card,
-            borderColor: colors.cardBorder,
-          },
-        ]}
-      >
-        <View style={styles.deepDiveTextContainer}>
-          <Text style={[styles.deepDiveLabel, { color: colors.text }]}>Deep Dive Audit (Pro)</Text>
-          <Text style={[styles.deepDiveDescription, { color: colors.textSecondary }]}>
-            Audit additives, emulsifiers, seed oils & protein quality
-          </Text>
-        </View>
-        <Switch
-          value={isDeepDive}
-          onValueChange={handleToggleDeepDive}
-          trackColor={{ false: colors.borderSubtle, true: colors.primary }}
-          thumbColor={isDeepDive ? "#ffffff" : colors.textMuted}
-          ios_backgroundColor={colors.borderSubtle}
-          accessibilityLabel="Deep Dive Audit (Pro)"
-        />
-      </View>
-
-      <View style={styles.buttonRow}>
-        <TouchableOpacity
-          style={[styles.actionButton, { backgroundColor: colors.primary }]}
-          onPress={() => pickImage(true)}
-        >
-          <Ionicons name="camera" size={24} color="#ffffff" />
-          <Text style={[styles.actionButtonText, { color: "#ffffff" }]}>Camera</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.actionButtonSecondary,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.cardBorder,
-            },
-          ]}
-          onPress={() => pickImage(false)}
-        >
-          <Ionicons name="images" size={24} color={colors.primary} />
-          <Text style={[styles.actionButtonTextSecondary, { color: colors.text }]}>Gallery</Text>
-        </TouchableOpacity>
-      </View>
-
-      {image && (
+        {/* Deep Dive Audit (Pro) Toggle */}
         <View
           style={[
-            styles.imageContainer,
+            styles.deepDiveRow,
             {
               backgroundColor: colors.card,
               borderColor: colors.cardBorder,
             },
           ]}
         >
-          <Image source={{ uri: image }} style={styles.image} />
+          <View style={styles.deepDiveTextContainer}>
+            <Text style={[styles.deepDiveLabel, { color: colors.text }]}>
+              Deep Dive Audit (Pro)
+            </Text>
+            <Text
+              style={[
+                styles.deepDiveDescription,
+                { color: colors.textSecondary },
+              ]}
+            >
+              Audit additives, emulsifiers, seed oils & protein quality
+            </Text>
+          </View>
+          <Switch
+            value={isDeepDive}
+            onValueChange={handleToggleDeepDive}
+            trackColor={{ false: colors.borderSubtle, true: colors.primary }}
+            thumbColor={isDeepDive ? "#ffffff" : colors.textMuted}
+            ios_backgroundColor={colors.borderSubtle}
+            accessibilityLabel="Deep Dive Audit (Pro)"
+          />
+        </View>
+
+        <View style={styles.buttonRow}>
+          <TouchableOpacity
+            style={[styles.actionButton, { backgroundColor: colors.primary }]}
+            onPress={() => pickImage(true)}
+          >
+            <Ionicons name="camera" size={24} color="#ffffff" />
+            <Text style={[styles.actionButtonText, { color: "#ffffff" }]}>
+              Camera
+            </Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.analyzeButton, { backgroundColor: colors.primary }]}
-            onPress={analyzeFood}
-            disabled={isScanning}
+            style={[
+              styles.actionButtonSecondary,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.cardBorder,
+              },
+            ]}
+            onPress={() => pickImage(false)}
           >
-            {isScanning ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <>
-                <Ionicons
-                  name="scan"
-                  size={20}
-                  color="#ffffff"
-                  style={{ marginRight: 8 }}
-                />
-                <Text style={[styles.analyzeButtonText, { color: "#ffffff" }]}>Analyze Macros</Text>
-              </>
-            )}
+            <Ionicons name="images" size={24} color={colors.primary} />
+            <Text
+              style={[styles.actionButtonTextSecondary, { color: colors.text }]}
+            >
+              Gallery
+            </Text>
           </TouchableOpacity>
         </View>
-      )}
 
-      {analysis && (
-        <>
+        {image && (
           <View
             style={[
-              styles.resultsContainer,
+              styles.imageContainer,
               {
                 backgroundColor: colors.card,
                 borderColor: colors.cardBorder,
               },
             ]}
           >
-            <Text style={[styles.resultsTitle, { color: colors.text }]}>Analysis Results</Text>
-            <ScrollView
-              style={styles.markdownScroll}
-              nestedScrollEnabled={true}
-              showsVerticalScrollIndicator={false}
+            <Image source={{ uri: image }} style={styles.image} />
+
+            <TouchableOpacity
+              style={[
+                styles.analyzeButton,
+                { backgroundColor: colors.primary },
+              ]}
+              onPress={analyzeFood}
+              disabled={isScanning}
             >
-              <FormattedMarkdown>{analysis}</FormattedMarkdown>
-            </ScrollView>
+              {isScanning ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <>
+                  <Ionicons
+                    name="scan"
+                    size={20}
+                    color="#ffffff"
+                    style={{ marginRight: 8 }}
+                  />
+                  <Text
+                    style={[styles.analyzeButtonText, { color: "#ffffff" }]}
+                  >
+                    Analyse Macros
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
           </View>
+        )}
 
-          <TouchableOpacity
-            style={[
-              styles.analyzeButton,
-              {
-                backgroundColor: isLogged ? "#10b981" : colors.primary,
-                marginTop: 14,
-              },
-            ]}
-            onPress={handleLogViaFatSecretPipeline}
-            disabled={isLoggingToFatSecret || isLogged}
-            activeOpacity={0.8}
-          >
-            {isLoggingToFatSecret ? (
-              <ActivityIndicator color="#000000" />
-            ) : (
-              <>
-                <Ionicons
-                  name={isLogged ? "checkmark-circle" : "cloud-upload"}
-                  size={20}
-                  color="#000000"
-                  style={{ marginRight: 8 }}
-                />
-                <Text style={[styles.analyzeButtonText, { color: "#000000" }]}>
-                  {isLogged ? "Logged to FatSecret Pipeline" : "Log via FatSecret Pipeline"}
-                </Text>
-              </>
-            )}
-          </TouchableOpacity>
+        {analysis && (
+          <>
+            <View
+              style={[
+                styles.resultsContainer,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.cardBorder,
+                },
+              ]}
+            >
+              <Text style={[styles.resultsTitle, { color: colors.text }]}>
+                Analysis Results
+              </Text>
+              <ScrollView
+                style={styles.markdownScroll}
+                nestedScrollEnabled={true}
+                showsVerticalScrollIndicator={false}
+              >
+                <FormattedMarkdown>{analysis}</FormattedMarkdown>
+              </ScrollView>
+            </View>
 
-          <TouchableOpacity
-            style={[
-              styles.secondaryButton,
-              {
-                backgroundColor: colors.surfaceSubtle,
-                borderColor: colors.cardBorder,
-              },
-            ]}
-            onPress={handleClear}
-            activeOpacity={0.7}
-          >
-            <Ionicons
-              name="refresh-outline"
-              size={20}
-              color={colors.text}
-              style={{ marginRight: 8 }}
-            />
-            <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Clear & Scan Another</Text>
-          </TouchableOpacity>
-        </>
-      )}
+            <TouchableOpacity
+              style={[
+                styles.analyzeButton,
+                {
+                  backgroundColor: isLogged ? "#10b981" : colors.primary,
+                  marginTop: 14,
+                },
+              ]}
+              onPress={handleLogViaFatSecretPipeline}
+              disabled={isLoggingToFatSecret || isLogged}
+              activeOpacity={0.8}
+            >
+              {isLoggingToFatSecret ? (
+                <ActivityIndicator color="#000000" />
+              ) : (
+                <>
+                  <Ionicons
+                    name={isLogged ? "checkmark-circle" : "cloud-upload"}
+                    size={20}
+                    color="#000000"
+                    style={{ marginRight: 8 }}
+                  />
+                  <Text
+                    style={[styles.analyzeButtonText, { color: "#000000" }]}
+                  >
+                    {isLogged
+                      ? "Logged to Daily Targets"
+                      : "Log to Daily Targets"}
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.secondaryButton,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.cardBorder,
+                },
+              ]}
+              onPress={handleClear}
+              activeOpacity={0.7}
+            >
+              <Ionicons
+                name="refresh-outline"
+                size={20}
+                color={colors.text}
+                style={{ marginRight: 8 }}
+              />
+              <Text
+                style={[styles.secondaryButtonText, { color: colors.text }]}
+              >
+                Clear & Scan Another
+              </Text>
+            </TouchableOpacity>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -367,7 +421,7 @@ export default function ScannerScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
   },
   content: {
     padding: 20,
@@ -389,11 +443,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     marginBottom: 16,
   },
   deepDiveTextContainer: {
@@ -418,7 +472,7 @@ const styles = StyleSheet.create({
   actionButton: {
     flex: 1,
     flexDirection: "row",
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
     padding: 16,
     borderRadius: 12,
     alignItems: "center",
@@ -434,8 +488,8 @@ const styles = StyleSheet.create({
   actionButtonSecondary: {
     flex: 1,
     flexDirection: "row",
-    backgroundColor: "#0f172a",
-    borderColor: "#1e293b",
+    backgroundColor: "#171717",
+    borderColor: "#262626",
     borderWidth: 1,
     padding: 16,
     borderRadius: 12,
@@ -450,11 +504,11 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   imageContainer: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 16,
     padding: 16,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     alignItems: "center",
     marginBottom: 24,
   },
@@ -475,16 +529,16 @@ const styles = StyleSheet.create({
     width: "100%",
   },
   analyzeButtonText: {
-    color: "#020617",
+    color: "#0a0a0a",
     fontSize: 16,
     fontWeight: "bold",
   },
   resultsContainer: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 16,
     padding: 20,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
   },
   resultsTitle: {
     fontSize: 18,
@@ -502,8 +556,8 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     flexDirection: "row",
-    backgroundColor: "#0f172a",
-    borderColor: "#1e293b",
+    backgroundColor: "#171717",
+    borderColor: "#262626",
     borderWidth: 1,
     padding: 16,
     borderRadius: 12,
@@ -519,13 +573,13 @@ const styles = StyleSheet.create({
   },
   loadingContainer: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
     justifyContent: "center",
     alignItems: "center",
   },
   lockedContainer: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
   },
   lockedContent: {
     flexGrow: 1,
@@ -534,10 +588,10 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   lockedCard: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     padding: 28,
     alignItems: "center",
     width: "100%",
@@ -549,7 +603,7 @@ const styles = StyleSheet.create({
     borderRadius: 40,
     backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 20,
@@ -560,11 +614,11 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
     marginBottom: 16,
   },
   proBadgeText: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 1,
@@ -585,7 +639,7 @@ const styles = StyleSheet.create({
   },
   unlockButton: {
     flexDirection: "row",
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
     paddingVertical: 16,
     paddingHorizontal: 24,
     borderRadius: 12,

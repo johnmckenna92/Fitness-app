@@ -1,20 +1,43 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { FeatureKey, useEntitlements } from "../../hooks/useEntitlements";
 import { UIWidgetConfig, useAppStore } from "../../store/useAppStore";
+import ActiveShopWidget from "./ActiveShopWidget";
+import CoachInsightWidget from "./CoachInsightWidget";
 import CookingModeBanner from "./CookingModeBanner";
+import DaySelectorWidget from "./DaySelectorWidget";
 import MacrosWidget from "./MacrosWidget";
+import MealBreakdownWidget from "./MealBreakdownWidget";
 import MeetCoachWidget from "./MeetCoachWidget";
-import NotesFromCoachWidget from "./NotesFromCoachWidget"; // <-- Add this exact line
+import NotesFromCoachWidget from "./NotesFromCoachWidget";
 import RecentMealsWidget from "./RecentMealsWidget";
 import StepsRAGWidget from "./StepsRAGWidget";
+import WeeklyReviewWidget from "./WeeklyReviewWidget";
+import WeightProgressWidget from "./WeightProgressWidget";
 
 const WIDGET_REGISTRY: Record<string, React.FC<any>> = {
+  ActiveShopWidget,
+  DaySelectorWidget,
   MacrosWidget,
+  CoachInsightWidget,
+  MealBreakdownWidget,
+  WeightProgressWidget,
   StepsRAGWidget,
+  WeeklyReviewWidget,
   CookingModeBanner,
   RecentMealsWidget,
   MeetCoachWidget,
   NotesFromCoachWidget,
+};
+
+const ADDON_ALIAS_MAP: Record<string, FeatureKey> = {
+  cooking_mode: "cooking_mode",
+  intelligent_coach_chat: "intelligent_coach_chat",
+  adaptive_training_blueprint: "adaptive_training_blueprint",
+  dynamic_activity_level: "dynamic_activity_level",
+  smart_label_scanner: "smart_label_scanner",
+  recipe_ocr: "smart_label_scanner",
+  web_recipe_importer: "web_recipe_importer",
 };
 
 interface ErrorBoundaryProps {
@@ -62,53 +85,94 @@ class WidgetErrorBoundary extends React.Component<
 
 export default function WidgetRenderer() {
   const { homeLayout, trainerAddOns, isLoadingConfig } = useAppStore();
+  const { hasFeature, isActiveTrainerLinked } = useEntitlements();
 
   if (isLoadingConfig && (!homeLayout || homeLayout.length === 0)) {
     return (
       <View style={styles.centerContainer}>
         <Text className="text-xs text-zinc-400 font-medium">
-          Loading command center...
+          Loading command centre...
         </Text>
       </View>
     );
   }
 
-  const sortedWidgets = (homeLayout || [])
-    .filter((w: UIWidgetConfig) => w.visible)
+  const visibleWidgets = (homeLayout || [])
+    .filter((w: UIWidgetConfig) => {
+      if (!w.visible) return false;
+      if (w.type === "CookingModeBanner") return true;
+      if (w.requiredAddon) {
+        const mappedFeature = ADDON_ALIAS_MAP[w.requiredAddon];
+        return mappedFeature
+          ? hasFeature(mappedFeature)
+          : isActiveTrainerLinked && trainerAddOns.includes(w.requiredAddon);
+      }
+      return true;
+    })
     .sort((a: UIWidgetConfig, b: UIWidgetConfig) => a.order - b.order);
 
-  return (
-    <View style={styles.container}>
-      {sortedWidgets.map((widget: UIWidgetConfig) => {
-        // Modular License Gating
-        if (
-          widget.requiredAddon &&
-          !trainerAddOns.includes(widget.requiredAddon)
-        ) {
-          return null;
-        }
+  const renderedElements: React.ReactNode[] = [];
+  for (let i = 0; i < visibleWidgets.length; i++) {
+    const widget = visibleWidgets[i];
+    const nextWidget = visibleWidgets[i + 1];
 
-        const WidgetComponent = WIDGET_REGISTRY[widget.type];
-        if (!WidgetComponent) {
-          console.warn(`[WidgetRenderer] Unknown widget type: ${widget.type}`);
-          return null;
-        }
+    const isQuickStatsPair =
+      (widget.type === "StepsRAGWidget" && nextWidget?.type === "WeightProgressWidget") ||
+      (widget.type === "WeightProgressWidget" && nextWidget?.type === "StepsRAGWidget");
 
-        return (
-          <WidgetErrorBoundary key={widget.id} widgetId={widget.id}>
-            <View style={styles.widgetWrapper}>
-              <WidgetComponent {...(widget.props || {})} />
+    if (isQuickStatsPair && nextWidget) {
+      const LeftComp = WIDGET_REGISTRY[widget.type];
+      const RightComp = WIDGET_REGISTRY[nextWidget.type];
+      if (LeftComp && RightComp) {
+        renderedElements.push(
+          <View key={`row-${widget.id}-${nextWidget.id}`} style={styles.twoColRow}>
+            <View style={styles.twoColItem}>
+              <WidgetErrorBoundary widgetId={widget.id}>
+                <LeftComp {...(widget.props || {})} compact />
+              </WidgetErrorBoundary>
             </View>
-          </WidgetErrorBoundary>
+            <View style={styles.twoColItem}>
+              <WidgetErrorBoundary widgetId={nextWidget.id}>
+                <RightComp {...(nextWidget.props || {})} compact />
+              </WidgetErrorBoundary>
+            </View>
+          </View>
         );
-      })}
-    </View>
-  );
+        i++; // Skip nextWidget as it was paired
+        continue;
+      }
+    }
+
+    const WidgetComponent = WIDGET_REGISTRY[widget.type];
+    if (!WidgetComponent) {
+      console.warn(`[WidgetRenderer] Unknown widget type: ${widget.type}`);
+      continue;
+    }
+
+    renderedElements.push(
+      <WidgetErrorBoundary key={widget.id} widgetId={widget.id}>
+        <View style={styles.widgetWrapper}>
+          <WidgetComponent {...(widget.props || {})} />
+        </View>
+      </WidgetErrorBoundary>
+    );
+  }
+
+  return <View style={styles.container}>{renderedElements}</View>;
 }
 
 const styles = StyleSheet.create({
   container: {
     gap: 16,
+  },
+  twoColRow: {
+    flexDirection: "row",
+    gap: 12,
+    width: "100%",
+    alignItems: "stretch",
+  },
+  twoColItem: {
+    flex: 1,
   },
   widgetWrapper: {
     width: "100%",

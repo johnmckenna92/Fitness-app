@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 
 interface CustomToggleProps {
@@ -29,54 +30,61 @@ interface PermissionsAndAlertsCardProps {
   pushEnabled: boolean;
   mealRemindersEnabled: boolean;
   coachAlertsEnabled: boolean;
+  isTrainerLinked?: boolean;
   onTogglePush: (val: boolean) => void;
   onToggleMeals: (val: boolean) => void;
   onToggleCoach: (val: boolean) => void;
   isSyncingHealth?: boolean;
   stepsRAG?: string | null;
   healthSyncError?: string | null;
+  healthSyncStatus?: string | null;
   onSyncHealth?: () => void;
+  onOpenSettings?: () => void;
 }
 
 export function PermissionsAndAlertsCard({
   pushEnabled,
   mealRemindersEnabled,
   coachAlertsEnabled,
+  isTrainerLinked = false,
   onTogglePush,
   onToggleMeals,
   onToggleCoach,
   isSyncingHealth = false,
   stepsRAG,
   healthSyncError,
+  healthSyncStatus,
   onSyncHealth,
+  onOpenSettings,
 }: PermissionsAndAlertsCardProps) {
   const { colors, isDark } = useTheme();
-  const isWearableConnected = Boolean(stepsRAG) && !healthSyncError;
+  const [techExpanded, setTechExpanded] = useState(false);
+  const isWearableConnected =
+    Boolean(stepsRAG) && !healthSyncError && healthSyncStatus !== "permission_required";
   const wearablePlatformName = Platform.OS === "ios" ? "Apple Health" : "Health Connect";
 
   return (
     <View
       style={[
         styles.card,
-        { backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7" },
+        { backgroundColor: colors.card, borderColor: colors.cardBorder },
       ]}
-      className="bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-5 shadow-sm"
     >
       <View style={styles.header}>
         <View style={styles.titleGroup}>
           <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(16, 185, 129, 0.12)" }]}>
-            <Ionicons name="shield-checkmark-outline" size={18} color="#10b981" />
+            <Ionicons name="shield-checkmark-outline" size={18} color={colors.primary} />
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Permissions & Alerts</Text>
         </View>
       </View>
 
       <Text style={[styles.label, { color: colors.textSecondary }]}>WEARABLE HEALTH SYNC</Text>
-      <View style={[styles.wearableBox, { backgroundColor: isDark ? "#09090b" : "#ffffff", borderColor: isDark ? "#27272a" : "#e4e4e7" }]}>
+      <View style={[styles.wearableBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
         <View style={styles.wearableTopRow}>
           <View style={styles.wearableInfo}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Ionicons name={Platform.OS === "ios" ? "heart-outline" : "fitness-outline"} size={16} color="#10b981" />
+              <Ionicons name={Platform.OS === "ios" ? "heart-outline" : "fitness-outline"} size={17} color={colors.primary} />
               <Text style={[styles.wearableTitle, { color: colors.text }]}>{wearablePlatformName}</Text>
             </View>
             <Text style={[styles.wearableSub, { color: colors.textMuted }]}>Daily step count & adherence tracking</Text>
@@ -88,16 +96,16 @@ export function PermissionsAndAlertsCard({
               : (isDark ? "rgba(245, 158, 11, 0.15)" : "rgba(245, 158, 11, 0.12)"),
             borderColor: isWearableConnected ? "rgba(16, 185, 129, 0.3)" : "rgba(245, 158, 11, 0.3)",
           }]}>
-            <View style={[styles.statusDot, { backgroundColor: isWearableConnected ? "#10b981" : "#f59e0b" }]} />
-            <Text style={[styles.statusBadgeText, { color: isWearableConnected ? "#10b981" : "#f59e0b" }]}>
-              {isWearableConnected ? "Connected" : "Permissions Required"}
+            <View style={[styles.statusDot, { backgroundColor: isWearableConnected ? colors.success : colors.warning }]} />
+            <Text style={[styles.statusBadgeText, { color: isWearableConnected ? colors.success : colors.warning }]}>
+              {isWearableConnected ? "Connected" : "Action Needed"}
             </Text>
           </View>
         </View>
 
         <View style={styles.wearableActionRow}>
           <TouchableOpacity
-            style={[styles.syncBtn, { backgroundColor: "#10b981", opacity: isSyncingHealth ? 0.7 : 1 }]}
+            style={[styles.syncBtn, { backgroundColor: colors.primary, opacity: isSyncingHealth ? 0.7 : 1 }]}
             onPress={onSyncHealth}
             disabled={isSyncingHealth}
             activeOpacity={0.8}
@@ -107,17 +115,16 @@ export function PermissionsAndAlertsCard({
             {isSyncingHealth ? (
               <ActivityIndicator size="small" color="#0a0a0a" />
             ) : (
-              <Ionicons name="sync" size={14} color="#0a0a0a" />
+              <Ionicons name="sync" size={15} color="#0a0a0a" />
             )}
-            <Text style={styles.syncBtnText}>{isSyncingHealth ? "Syncing..." : "Sync Now"}</Text>
+            <Text style={styles.syncBtnText}>
+              {isSyncingHealth
+                ? "Syncing..."
+                : isWearableConnected
+                ? "Sync Now"
+                : `Connect ${wearablePlatformName}`}
+            </Text>
           </TouchableOpacity>
-        </View>
-
-        <View style={styles.zeroDataBox}>
-          <Ionicons name="lock-closed-outline" size={12} color={colors.textSecondary} />
-          <Text style={[styles.zeroDataText, { color: colors.textSecondary }]}>
-            Zero-Medical-Data: Raw metrics remain on-device. Only private RAG adherence status is synced to Supabase.
-          </Text>
         </View>
       </View>
 
@@ -132,7 +139,7 @@ export function PermissionsAndAlertsCard({
         <CustomToggle value={pushEnabled} onValueChange={onTogglePush} accessibilityLabel="Toggle Push Notifications" />
       </View>
 
-      <View style={styles.toggleRow}>
+      <View style={[styles.toggleRow, !isTrainerLinked && { marginBottom: 0 }]}>
         <View style={styles.toggleInfo}>
           <Text style={[styles.toggleTitle, { color: colors.text }]}>Meal Log Reminders</Text>
           <Text style={[styles.toggleSub, { color: colors.textMuted }]}>Breakfast, lunch, and dinner prompts</Text>
@@ -140,151 +147,93 @@ export function PermissionsAndAlertsCard({
         <CustomToggle value={mealRemindersEnabled} onValueChange={onToggleMeals} accessibilityLabel="Toggle Meal Log Reminders" />
       </View>
 
-      <View style={[styles.toggleRow, { marginBottom: 0 }]}>
-        <View style={styles.toggleInfo}>
-          <Text style={[styles.toggleTitle, { color: colors.text }]}>Coach Updates</Text>
-          <Text style={[styles.toggleSub, { color: colors.textMuted }]}>Direct feedback and target adjustments from trainer</Text>
+      {isTrainerLinked && (
+        <View style={[styles.toggleRow, { marginBottom: 0 }]}>
+          <View style={styles.toggleInfo}>
+            <Text style={[styles.toggleTitle, { color: colors.text }]}>Coach Updates</Text>
+            <Text style={[styles.toggleSub, { color: colors.textMuted }]}>Direct feedback and target adjustments from trainer</Text>
+          </View>
+          <CustomToggle value={coachAlertsEnabled} onValueChange={onToggleCoach} accessibilityLabel="Toggle Coach Updates" />
         </View>
-        <CustomToggle value={coachAlertsEnabled} onValueChange={onToggleCoach} accessibilityLabel="Toggle Coach Updates" />
-      </View>
+      )}
+
+      <View style={styles.divider} />
+
+      <TouchableOpacity
+        onPress={() => setTechExpanded((prev) => !prev)}
+        activeOpacity={0.75}
+        style={styles.techHeader}
+      >
+        <Text style={[styles.techHeaderText, { color: colors.textSecondary }]}>
+          Technical Details
+        </Text>
+        <Ionicons
+          name={techExpanded ? "chevron-up" : "chevron-down"}
+          size={16}
+          color={colors.textMuted}
+        />
+      </TouchableOpacity>
+
+      {techExpanded && (
+        <View style={[styles.techBody, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+          <Text style={[styles.techLine, { color: colors.textSecondary }]}>
+            Privacy Mode: On-device step evaluation (raw health metrics never leave your device).
+          </Text>
+          <Text style={[styles.techLine, { color: colors.textMuted }]}>
+            Sync State: {healthSyncStatus || "idle"} {stepsRAG ? `· RAG: ${stepsRAG.toUpperCase()}` : ""}
+          </Text>
+          {healthSyncError ? (
+            <Text style={[styles.techLine, { color: colors.warning }]}>
+              Notice: {healthSyncError}
+            </Text>
+          ) : null}
+          {onOpenSettings && (
+            <TouchableOpacity
+              onPress={onOpenSettings}
+              activeOpacity={0.8}
+              style={[styles.osSettingsBtn, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}
+            >
+              <Ionicons name="settings-outline" size={15} color={colors.text} />
+              <Text style={[styles.osSettingsText, { color: colors.text }]}>
+                Open {wearablePlatformName} OS Settings
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 18,
-    elevation: 3,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 16,
-  },
-  titleGroup: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  iconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: "800",
-    letterSpacing: -0.2,
-  },
-  label: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.6,
-    marginBottom: 8,
-  },
-  wearableBox: {
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 6,
-  },
-  wearableTopRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    marginBottom: 12,
-  },
-  wearableInfo: {
-    flex: 1,
-    marginRight: 10,
-  },
-  wearableTitle: {
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  wearableSub: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  statusBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  statusDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  statusBadgeText: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.2,
-  },
-  wearableActionRow: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    marginBottom: 10,
-  },
-  syncBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-  },
-  syncBtnText: {
-    color: "#0a0a0a",
-    fontSize: 12,
-    fontWeight: "800",
-    letterSpacing: 0.2,
-  },
-  zeroDataBox: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(148, 163, 184, 0.15)",
-  },
-  zeroDataText: {
-    fontSize: 11,
-    flex: 1,
-    lineHeight: 15,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: "rgba(148, 163, 184, 0.15)",
-    marginVertical: 14,
-  },
-  toggleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 14,
-  },
-  toggleInfo: {
-    flex: 1,
-    marginRight: 16,
-  },
-  toggleTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  toggleSub: {
-    fontSize: 12,
-    marginTop: 2,
-  },
+  card: { borderRadius: 24, borderWidth: 1, padding: 22, elevation: 3 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 },
+  titleGroup: { flexDirection: "row", alignItems: "center", gap: 12 },
+  iconCircle: { width: 36, height: 36, borderRadius: 18, justifyContent: "center", alignItems: "center" },
+  title: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17, letterSpacing: -0.2 },
+  label: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7, marginBottom: 10 },
+  wearableBox: { borderRadius: 16, borderWidth: 1, padding: 16, marginBottom: 6 },
+  wearableTopRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 14 },
+  wearableInfo: { flex: 1, marginRight: 10 },
+  wearableTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
+  wearableSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, marginTop: 2 },
+  statusBadge: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 12, borderWidth: 1 },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusBadgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.2 },
+  wearableActionRow: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center" },
+  syncBtn: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 14 },
+  syncBtnText: { color: "#0a0a0a", fontFamily: FONT_FAMILY.extrabold, fontSize: 13, letterSpacing: 0.2 },
+  divider: { height: 1, backgroundColor: "rgba(148, 163, 184, 0.15)", marginVertical: 16 },
+  toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 52, marginBottom: 12 },
+  toggleInfo: { flex: 1, marginRight: 16 },
+  toggleTitle: { fontFamily: FONT_FAMILY.semibold, fontSize: 15 },
+  toggleSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, marginTop: 2 },
+  techHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6 },
+  techHeaderText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  techBody: { marginTop: 10, borderRadius: 14, borderWidth: 1, padding: 14, gap: 8 },
+  techLine: { fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 17 },
+  osSettingsBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 42, borderRadius: 12, borderWidth: 1, marginTop: 4 },
+  osSettingsText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   customToggleTrack: {
     width: 46,
     height: 26,

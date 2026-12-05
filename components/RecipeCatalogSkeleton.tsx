@@ -104,6 +104,7 @@ export function RecipeCatalogSkeleton({ count = 4 }: { count?: number }) {
 }
 
 export function RecipeSwipeSkeleton() {
+  const { colors } = useTheme();
   const [opacity] = useState(() => new Animated.Value(0.3));
 
   useEffect(() => {
@@ -127,22 +128,105 @@ export function RecipeSwipeSkeleton() {
 
   return (
     <View style={styles.swipeContainer}>
-      <View style={styles.swipeCard}>
-        <Animated.View style={[styles.swipeHero, { opacity }]} />
+      <View
+        style={[
+          styles.swipeCard,
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.cardBorder || colors.surfaceSubtle,
+          },
+        ]}
+      >
+        <Animated.View
+          style={[
+            styles.swipeHero,
+            { backgroundColor: colors.surfaceSubtle, opacity },
+          ]}
+        />
         <View style={styles.swipeBody}>
-          <Animated.View style={[styles.swipeTitle, { opacity }]} />
-          <Animated.View style={[styles.swipeTitleShort, { opacity }]} />
+          <Animated.View
+            style={[
+              styles.swipeTitle,
+              { backgroundColor: colors.surfaceSubtle, opacity },
+            ]}
+          />
+          <Animated.View
+            style={[
+              styles.swipeTitleShort,
+              { backgroundColor: colors.surfaceSubtle, opacity },
+            ]}
+          />
           <View style={styles.swipeMacros}>
-            <Animated.View style={[styles.swipeMacroBox, { opacity }]} />
-            <Animated.View style={[styles.swipeMacroBox, { opacity }]} />
-            <Animated.View style={[styles.swipeMacroBox, { opacity }]} />
-            <Animated.View style={[styles.swipeMacroBox, { opacity }]} />
+            <Animated.View
+              style={[
+                styles.swipeMacroBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.cardBorder || colors.surfaceSubtle,
+                  opacity,
+                },
+              ]}
+            />
+            <Animated.View
+              style={[
+                styles.swipeMacroBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.cardBorder || colors.surfaceSubtle,
+                  opacity,
+                },
+              ]}
+            />
+            <Animated.View
+              style={[
+                styles.swipeMacroBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.cardBorder || colors.surfaceSubtle,
+                  opacity,
+                },
+              ]}
+            />
+            <Animated.View
+              style={[
+                styles.swipeMacroBox,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.cardBorder || colors.surfaceSubtle,
+                  opacity,
+                },
+              ]}
+            />
           </View>
-          <Animated.View style={[styles.swipeIngBox, { opacity }]} />
+          <Animated.View
+            style={[
+              styles.swipeIngBox,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.cardBorder || colors.surfaceSubtle,
+                opacity,
+              },
+            ]}
+          />
         </View>
-        <View style={styles.swipeActions}>
-          <Animated.View style={[styles.swipeActionBtn, { opacity }]} />
-          <Animated.View style={[styles.swipeActionBtn, { opacity }]} />
+        <View
+          style={[
+            styles.swipeActions,
+            { borderTopColor: colors.cardBorder || colors.surfaceSubtle },
+          ]}
+        >
+          <Animated.View
+            style={[
+              styles.swipeActionBtn,
+              { backgroundColor: colors.surfaceSubtle, opacity },
+            ]}
+          />
+          <Animated.View
+            style={[
+              styles.swipeActionBtn,
+              { backgroundColor: colors.surfaceSubtle, opacity },
+            ]}
+          />
         </View>
       </View>
     </View>
@@ -157,31 +241,31 @@ const styles = StyleSheet.create({
   },
   card: {
     width: ITEM_WIDTH,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     marginBottom: 16,
     overflow: "hidden",
   },
   imagePlaceholder: {
     width: "100%",
     height: 190,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
   },
   cardContent: {
     padding: 14,
   },
   titleLine: {
     height: 16,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     borderRadius: 4,
     width: "80%",
     marginBottom: 8,
   },
   titleLineShort: {
     height: 16,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     borderRadius: 4,
     width: "50%",
     marginBottom: 14,
@@ -200,15 +284,15 @@ const styles = StyleSheet.create({
   pill: {
     flex: 1,
     height: 38,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
   },
   button: {
     width: 110,
     height: 38,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     borderRadius: 10,
   },
   swipeContainer: {
@@ -222,16 +306,16 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 380,
     height: "92%",
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     overflow: "hidden",
     justifyContent: "space-between",
   },
   swipeHero: {
     height: 160,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
   },
   swipeBody: {
     padding: 16,
@@ -239,13 +323,13 @@ const styles = StyleSheet.create({
   },
   swipeTitle: {
     height: 22,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     borderRadius: 6,
     width: "80%",
   },
   swipeTitleShort: {
     height: 22,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     borderRadius: 6,
     width: "50%",
   },
@@ -257,14 +341,14 @@ const styles = StyleSheet.create({
   swipeMacroBox: {
     flex: 1,
     height: 48,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
   },
   swipeIngBox: {
     height: 50,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
     borderRadius: 10,
     marginTop: 8,
   },
@@ -274,12 +358,12 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 24,
     borderTopWidth: 1,
-    borderTopColor: "#1e293b",
+    borderTopColor: "#262626",
   },
   swipeActionBtn: {
     width: 54,
     height: 54,
     borderRadius: 27,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
   },
 });

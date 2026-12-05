@@ -3,33 +3,73 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { Database } from '../types/database.types';
 
+const SECURE_STORE_CHUNK_SIZE = 1800;
+
 const ExpoSecureStoreAdapter = {
-  getItem: (key: string) => {
+  getItem: async (key: string): Promise<string | null> => {
     if (Platform.OS === 'web') {
-      if (typeof localStorage === 'undefined') {
-        return null;
-      }
+      if (typeof localStorage === 'undefined') return null;
       return localStorage.getItem(key);
+    }
+    const chunkCountStr = await SecureStore.getItemAsync(`${key}_chunks`);
+    if (chunkCountStr) {
+      const count = parseInt(chunkCountStr, 10);
+      if (Number.isFinite(count) && count > 0) {
+        const parts: string[] = [];
+        for (let i = 0; i < count; i++) {
+          const part = await SecureStore.getItemAsync(`${key}_chunk_${i}`);
+          if (part === null) return null;
+          parts.push(part);
+        }
+        return parts.join('');
+      }
     }
     return SecureStore.getItemAsync(key);
   },
-  setItem: (key: string, value: string) => {
+  setItem: async (key: string, value: string): Promise<void> => {
     if (Platform.OS === 'web') {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(key, value);
       }
       return;
     }
-    return SecureStore.setItemAsync(key, value);
+    const prevCountStr = await SecureStore.getItemAsync(`${key}_chunks`);
+    const prevCount = prevCountStr ? parseInt(prevCountStr, 10) : 0;
+
+    if (value.length <= SECURE_STORE_CHUNK_SIZE) {
+      await SecureStore.setItemAsync(key, value);
+      await SecureStore.deleteItemAsync(`${key}_chunks`);
+      for (let i = 0; i < prevCount; i++) {
+        await SecureStore.deleteItemAsync(`${key}_chunk_${i}`);
+      }
+      return;
+    }
+
+    const totalChunks = Math.ceil(value.length / SECURE_STORE_CHUNK_SIZE);
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = value.slice(i * SECURE_STORE_CHUNK_SIZE, (i + 1) * SECURE_STORE_CHUNK_SIZE);
+      await SecureStore.setItemAsync(`${key}_chunk_${i}`, slice);
+    }
+    await SecureStore.setItemAsync(`${key}_chunks`, String(totalChunks));
+    await SecureStore.deleteItemAsync(key);
+    for (let i = totalChunks; i < prevCount; i++) {
+      await SecureStore.deleteItemAsync(`${key}_chunk_${i}`);
+    }
   },
-  removeItem: (key: string) => {
+  removeItem: async (key: string): Promise<void> => {
     if (Platform.OS === 'web') {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(key);
       }
       return;
     }
-    return SecureStore.deleteItemAsync(key);
+    const prevCountStr = await SecureStore.getItemAsync(`${key}_chunks`);
+    const prevCount = prevCountStr ? parseInt(prevCountStr, 10) : 0;
+    await SecureStore.deleteItemAsync(key);
+    await SecureStore.deleteItemAsync(`${key}_chunks`);
+    for (let i = 0; i < prevCount; i++) {
+      await SecureStore.deleteItemAsync(`${key}_chunk_${i}`);
+    }
   },
 };
 

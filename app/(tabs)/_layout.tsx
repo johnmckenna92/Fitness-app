@@ -20,7 +20,7 @@ export default function TabLayout() {
           Trainer Web Portal Access
         </Text>
         <Text style={{ fontSize: 14, color: colors.textSecondary ?? "#94a3b8", textAlign: "center", lineHeight: 20, marginBottom: 24 }}>
-          Trainers must access the KineticLab Web Admin Dashboard to manage clients and configure home layouts. The mobile dashboard is reserved for client accounts.
+          Trainers must access the MacroStack Web Admin Dashboard to manage clients and configure home layouts. The mobile dashboard is reserved for client accounts.
         </Text>
         <TouchableOpacity
           onPress={() => signOut()}
@@ -60,6 +60,31 @@ export default function TabLayout() {
                 },
               ]
             );
+            return;
+          }
+
+          if (targetKey.startsWith("profile")) {
+            if (getProfileDirtyState()) {
+              e.preventDefault();
+              showAppAlert(
+                "Discard unsaved changes?",
+                "You have unsaved changes on your profile. Are you sure you want to discard them?",
+                [
+                  { text: "Keep Editing", style: "cancel" },
+                  {
+                    text: "Discard & Leave",
+                    style: "destructive",
+                    onPress: () => {
+                      resetProfileDirtyState();
+                      router.replace("/(tabs)/profile" as any);
+                    },
+                  },
+                ]
+              );
+            } else {
+              e.preventDefault();
+              router.replace("/(tabs)/profile" as any);
+            }
           }
         },
       }}
@@ -74,8 +99,8 @@ export default function TabLayout() {
           paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 8,
         },
-        tabBarActiveTintColor: colors?.primary ?? "#4ade80",
-        tabBarInactiveTintColor: colors?.textMuted ?? "#64748b",
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: {
           fontSize: 10,
           fontWeight: "700",
@@ -120,22 +145,22 @@ export default function TabLayout() {
               style={{
                 position: "absolute",
                 top: -22,
-                backgroundColor: colors?.primary ?? "#4ade80",
+                backgroundColor: colors.primary,
                 width: 54,
                 height: 54,
                 borderRadius: 27,
                 justifyContent: "center",
                 alignItems: "center",
-                shadowColor: colors?.primary ?? "#4ade80",
+                shadowColor: colors.primary,
                 shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.4,
+                shadowOpacity: 0.35,
                 shadowRadius: 8,
                 elevation: 6,
                 borderWidth: 3,
-                borderColor: colors?.tabBar ?? "#0a0a0a",
+                borderColor: colors.tabBar,
               }}
             >
-              <Ionicons name="add" size={30} color="#0a0a0a" />
+              <Ionicons name="add" size={30} color="#ffffff" />
             </View>
           ),
         }}
@@ -143,10 +168,10 @@ export default function TabLayout() {
       <Tabs.Screen
         name="shopping-list"
         options={{
-          title: "Shopping List",
+          title: "Planner",
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
-              name={focused ? "cart" : "cart-outline"}
+              name={focused ? "calendar" : "calendar-outline"}
               size={22}
               color={color as string}
             />
@@ -157,6 +182,7 @@ export default function TabLayout() {
         name="profile"
         options={{
           title: "Profile",
+          popToTopOnBlur: true,
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
               name={focused ? "person" : "person-outline"}

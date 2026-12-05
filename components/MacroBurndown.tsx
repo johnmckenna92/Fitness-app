@@ -1,5 +1,6 @@
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
+import { useTheme } from "../ctx/ThemeContext";
 
 export interface BurndownMetrics {
   caloriesRemaining: number;
@@ -19,6 +20,7 @@ interface MacroBurndownProps {
 }
 
 export function MacroBurndown({ targets, consumed, burndown }: MacroBurndownProps) {
+  const { colors } = useTheme();
   return (
     <View style={styles.container}>
       <View style={styles.calorieCard}>
@@ -26,7 +28,7 @@ export function MacroBurndown({ targets, consumed, burndown }: MacroBurndownProp
           <View>
             <Text style={styles.label}>CALORIES REMAINING</Text>
             <Text style={styles.calorieVal}>
-              {burndown.caloriesRemaining} <Text style={styles.unit}>KCAL</Text>
+              {burndown.caloriesRemaining} <Text style={[styles.unit, { color: colors.primary }]}>KCAL</Text>
             </Text>
           </View>
           <View style={styles.alignRight}>
@@ -35,7 +37,7 @@ export function MacroBurndown({ targets, consumed, burndown }: MacroBurndownProp
           </View>
         </View>
         <View style={styles.barBg}>
-          <View style={[styles.barFill, { width: `${burndown.caloriesProgress}%` }]} />
+          <View style={[styles.barFill, { width: `${burndown.caloriesProgress}%`, backgroundColor: colors.primary }]} />
         </View>
         <View style={styles.rowBetween}>
           <Text style={styles.subLabel}>{burndown.caloriesProgress}% Consumed</Text>
@@ -49,10 +51,10 @@ export function MacroBurndown({ targets, consumed, burndown }: MacroBurndownProp
             <Text style={styles.macroKey}>PROTEIN</Text>
             <Text style={styles.subLabel}>{targets.protein}g</Text>
           </View>
-          <Text style={styles.macroVal}>{burndown.proteinRemaining}<Text style={styles.unit}>g</Text></Text>
+          <Text style={styles.macroVal}>{burndown.proteinRemaining}<Text style={[styles.unit, { color: colors.primary }]}>g</Text></Text>
           <Text style={styles.statusLabel}>REMAINING</Text>
           <View style={styles.miniBarBg}>
-            <View style={[styles.miniBarFill, { width: `${burndown.proteinProgress}%`, backgroundColor: "#4ade80" }]} />
+            <View style={[styles.miniBarFill, { width: `${burndown.proteinProgress}%`, backgroundColor: colors.primary }]} />
           </View>
           <Text style={styles.subLabel}>{consumed.protein}g Used</Text>
         </View>
@@ -62,10 +64,10 @@ export function MacroBurndown({ targets, consumed, burndown }: MacroBurndownProp
             <Text style={styles.macroKey}>FATS</Text>
             <Text style={styles.subLabel}>{targets.fats}g</Text>
           </View>
-          <Text style={styles.macroVal}>{burndown.fatsRemaining}<Text style={styles.unit}>g</Text></Text>
+          <Text style={styles.macroVal}>{burndown.fatsRemaining}<Text style={[styles.unit, { color: colors.primary }]}>g</Text></Text>
           <Text style={styles.statusLabel}>REMAINING</Text>
           <View style={styles.miniBarBg}>
-            <View style={[styles.miniBarFill, { width: `${burndown.fatsProgress}%`, backgroundColor: "#4ade80" }]} />
+            <View style={[styles.miniBarFill, { width: `${burndown.fatsProgress}%`, backgroundColor: colors.primary }]} />
           </View>
           <Text style={styles.subLabel}>{consumed.fats}g Used</Text>
         </View>
@@ -75,10 +77,10 @@ export function MacroBurndown({ targets, consumed, burndown }: MacroBurndownProp
             <Text style={styles.macroKey}>CARBS</Text>
             <Text style={styles.subLabel}>{targets.carbs}g</Text>
           </View>
-          <Text style={styles.macroVal}>{burndown.carbsRemaining}<Text style={styles.unit}>g</Text></Text>
+          <Text style={styles.macroVal}>{burndown.carbsRemaining}<Text style={[styles.unit, { color: colors.primary }]}>g</Text></Text>
           <Text style={styles.statusLabel}>REMAINING</Text>
           <View style={styles.miniBarBg}>
-            <View style={[styles.miniBarFill, { width: `${burndown.carbsProgress}%`, backgroundColor: "#4ade80" }]} />
+            <View style={[styles.miniBarFill, { width: `${burndown.carbsProgress}%`, backgroundColor: colors.primary }]} />
           </View>
           <Text style={styles.subLabel}>{consumed.carbs}g Used</Text>
         </View>
@@ -101,10 +103,10 @@ const styles = StyleSheet.create({
   alignRight: { alignItems: "flex-end" },
   label: { fontSize: 10, fontWeight: "700", color: "#94a3b8", letterSpacing: 0.8, marginBottom: 4 },
   calorieVal: { fontSize: 30, fontWeight: "900", color: "#f8fafc" },
-  unit: { fontSize: 13, fontWeight: "700", color: "#4ade80" },
+  unit: { fontSize: 13, fontWeight: "700", color: "#10b981" },
   subLabel: { fontSize: 10, fontWeight: "600", color: "#64748b" },
   barBg: { height: 8, backgroundColor: "#0a0a0a", borderRadius: 4, overflow: "hidden", marginVertical: 10 },
-  barFill: { height: "100%", backgroundColor: "#4ade80", borderRadius: 4 },
+  barFill: { height: "100%", backgroundColor: "#10b981", borderRadius: 4 },
   macroGrid: { flexDirection: "row", paddingHorizontal: 16, gap: 8, marginTop: 10 },
   macroCard: { flex: 1, backgroundColor: "#171717", borderRadius: 12, borderWidth: 1, borderColor: "#262626", padding: 12 },
   macroKey: { fontSize: 10, fontWeight: "800", color: "#94a3b8", letterSpacing: 0.5 },

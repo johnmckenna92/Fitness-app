@@ -3,7 +3,7 @@
  * 🏛️ B2B2C ARCHITECTURAL TRUTHS & STRICT PLATFORM RULES
  * ==============================================================================
  * 1. TRAINER LINKAGE & INVITES:
- *    Platform strictly uses Unique Invite Codes (e.g. KL-XXXXXX) stored in `public.trainer_invites`.
+ *    Platform strictly uses Unique Invite Codes (e.g. MS-XXXXXX) stored in `public.trainer_invites`.
  *    Email-based auth invites are deprecated. Registration MUST query the code, extract the trainer's
  *    UUID, inject it into `profiles.trainer_id`, and mark the code as `used`.
  * 
@@ -26,6 +26,8 @@
 export * from "./recipe";
 export * from "./database.types";
 
+export type TrainingDayMode = "manual" | "adaptive";
+
 export type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack";
 
 export interface DailyLog {
@@ -39,6 +41,7 @@ export interface DailyLog {
   carbs: number;
   fats: number;
   serving_size: number;
+  serving_unit?: "g" | "serving" | string | null;
   image_url?: string | null;
   logged_at: string;
 }
@@ -70,6 +73,8 @@ export interface UserPreferences {
   disliked_ingredients: string[];
   dietary_restrictions?: string[];
   favorite_ingredients?: string[];
+  preferred_tags?: Record<string, number>;
+  last_swipe_timestamp?: string | null;
   look_alike_dictionary: LookAlikeDictionary;
   updated_at?: string;
 }
@@ -94,6 +99,43 @@ export interface ShoppingListRecord {
   checked_items: number;
   adherence_rate: number;
   created_at?: string;
+  updated_at?: string;
+}
+
+export interface Notification {
+  id: string;
+  user_id: string;
+  type: string;
+  title: string;
+  message: string;
+  action_payload: Record<string, any> | null;
+  deep_link?: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface PlannedMealItem {
+  id: string;
+  recipeId: string;
+  title: string;
+  dayIndex: number; // 0 = Mon .. 6 = Sun
+  mealType: MealType;
+  servings: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  ingredients: string[];
+  image_url?: string | null;
+  addedAt: string;
+}
+
+export interface WeeklyMealPlan {
+  id?: string;
+  user_id: string;
+  week_start_date: string; // YYYY-MM-DD (Monday)
+  title: string;
+  meals: PlannedMealItem[];
   updated_at?: string;
 }
 

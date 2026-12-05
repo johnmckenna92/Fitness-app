@@ -5,30 +5,48 @@ import {
   ActivityIndicator,
   AppState,
   AppStateStatus,
-  Modal,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { Stack, router, useSegments, useRootNavigationState } from 'expo-router';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../ctx/AuthContext';
 import { ThemeProvider, useTheme } from '../ctx/ThemeContext';
 import { StatusBar } from 'expo-status-bar';
 import Toast, { BaseToast, ErrorToast, ToastConfig } from 'react-native-toast-message';
+import { BottomSheetModal } from '../components/BottomSheetModal';
 import { GlobalAlert } from '../components/CustomAlert';
+import { AppLockModal } from '../components/security/AppLockModal';
+import { SaveTickOverlay, triggerSaveTick } from '../components/ui/SaveTickOverlay';
 import { Ionicons } from '@expo/vector-icons';
+import { ShieldCheck } from 'lucide-react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SplashScreen from 'expo-splash-screen';
+import { useFonts } from 'expo-font';
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+} from '@expo-google-fonts/plus-jakarta-sans';
 import { supabase } from '../lib/supabase';
 
-export { ErrorBoundary } from 'expo-router';
+import { getIsIntentionalBackground, setIsIntentionalBackground } from '../utils/intentionalBackground';
+import { syncScreenCaptureSecurity } from '../utils/screenSecurity';
+import {
+  configureNotificationHandler,
+  getNotificationsModule,
+  registerDevicePushToken,
+} from '../services/pushNotificationService';
 
-export let isIntentionalBackground = false;
-export const setIsIntentionalBackground = (value: boolean) => {
-  isIntentionalBackground = value;
-};
+void SplashScreen.preventAutoHideAsync().catch(() => {});
+
+export { ErrorBoundary } from 'expo-router';
+export { setIsIntentionalBackground };
 
 const createToastConfig = (colors: any, isDark: boolean): ToastConfig => ({
   success: (props) => (
@@ -209,8 +227,10 @@ function RootLayoutNav() {
   const segments = useSegments();
   const rootNavigationState = useRootNavigationState();
   const appState = useRef(AppState.currentState);
+  const backgroundedAtRef = useRef<number | null>(null);
   const isAuthenticating = useRef(false);
   const [isAuthenticatingUi, setIsAuthenticatingUi] = useState(false);
+  const [showBiometricsPrompt, setShowBiometricsPrompt] = useState(false);
   const hasVerifiedSession = useRef(false);
 
   const authenticateBiometrics = useCallback(async () => {
@@ -218,26 +238,32 @@ function RootLayoutNav() {
     isAuthenticating.current = true;
     setIsAuthenticatingUi(true);
     try {
+      const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
+      if (enrolledLevel === LocalAuthentication.SecurityLevel.NONE) {
+        await unlock();
+        return;
+      }
+
       const biometricsPref = await AsyncStorage.getItem('@app_prefs_biometrics_enabled');
-      if (biometricsPref !== 'true') {
-        await unlock();
-        return;
-      }
+      const isBiometricsEnabled = biometricsPref === 'true';
 
-      const hasHardware = await LocalAuthentication.hasHardwareAsync();
-      const isEnrolled = await LocalAuthentication.isEnrolledAsync();
+      const authOptions: LocalAuthentication.LocalAuthenticationOptions = isBiometricsEnabled
+        ? {
+            promptMessage: 'Unlock with Biometrics or Device PIN',
+            fallbackLabel: 'Use Device PIN',
+            cancelLabel: 'Cancel',
+            disableDeviceFallback: false,
+          }
+        : {
+            promptMessage: 'Enter Device PIN to unlock',
+            promptSubtitle: 'Device PIN required',
+            fallbackLabel: 'Use Device PIN',
+            cancelLabel: 'Cancel',
+            disableDeviceFallback: false,
+            requireConfirmation: true,
+          };
 
-      if (!hasHardware || !isEnrolled) {
-        await unlock();
-        return;
-      }
-
-      const result = await LocalAuthentication.authenticateAsync({
-        promptMessage: 'Authenticate to access your plan',
-        fallbackLabel: 'Use Device Passcode',
-        cancelLabel: 'Cancel',
-        disableDeviceFallback: false,
-      });
+      const result = await LocalAuthentication.authenticateAsync(authOptions);
 
       if (result.success) {
         await unlock();
@@ -251,16 +277,118 @@ function RootLayoutNav() {
     }
   }, [unlock]);
 
-  // AppState listener: when active, trigger LocalAuthentication.authenticateAsync() unless suppressed
+  useEffect(() => {
+    let isMounted = true;
+    if (!session || !profile || isLoading || isProLoading || isLocked) {
+      return;
+    }
+
+    AsyncStorage.getItem('@app_prefs_biometrics_prompted')
+      .then((prompted) => {
+        if (isMounted && prompted !== 'true') {
+          setShowBiometricsPrompt(true);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isMounted = false;
+    };
+  }, [session, profile, isLoading, isProLoading, isLocked]);
+
+  const handleEnableBiometricsPrompt = useCallback(async () => {
+    try {
+      await AsyncStorage.setItem('@app_prefs_biometrics_enabled', 'true');
+      await AsyncStorage.setItem('@app_prefs_biometrics_prompted', 'true');
+      triggerSaveTick();
+    } catch (e) {
+      console.warn('[RootLayout] Failed saving biometrics prompt:', e);
+    } finally {
+      setShowBiometricsPrompt(false);
+    }
+  }, []);
+
+  const handleUseDevicePinOnlyPrompt = useCallback(async () => {
+    try {
+      await AsyncStorage.setItem('@app_prefs_biometrics_enabled', 'false');
+      await AsyncStorage.setItem('@app_prefs_biometrics_prompted', 'true');
+    } catch (e) {
+      console.warn('[RootLayout] Failed saving PIN-only prompt:', e);
+    } finally {
+      setShowBiometricsPrompt(false);
+    }
+  }, []);
+
+  // Sync Android FLAG_SECURE / screen capture privacy on mount & foreground resume
+  useEffect(() => {
+    void syncScreenCaptureSecurity();
+    void configureNotificationHandler();
+  }, []);
+
+  // Register device push token on sign-in & handle notification tap deep-linking safely
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    void registerDevicePushToken(session.user.id);
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    const Notifications = getNotificationsModule();
+    if (!Notifications) return;
+
+    const navigateFromNotificationData = (data: Record<string, any> | undefined) => {
+      try {
+        const route = typeof data?.route === 'string' ? data.route.trim() : '';
+        if (route && route.startsWith('/')) {
+          router.push(route as any);
+        }
+      } catch (err) {
+        console.warn('[RootLayout] Notification deep-link error:', err);
+      }
+    };
+
+    try {
+      void Notifications.getLastNotificationResponseAsync()
+        .then((response) => {
+          const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
+          if (data?.route) navigateFromNotificationData(data);
+        })
+        .catch(() => {});
+
+      const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+        const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
+        navigateFromNotificationData(data);
+      });
+
+      return () => {
+        try {
+          sub.remove();
+        } catch {}
+      };
+    } catch {
+      return;
+    }
+  }, []);
+
+  // AppState listener: 15s background grace period + picker suppression before triggering biometrics
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
-      if (
+      if (nextAppState.match(/inactive|background/)) {
+        if (backgroundedAtRef.current === null) {
+          backgroundedAtRef.current = Date.now();
+        }
+        void syncScreenCaptureSecurity();
+      } else if (
         appState.current?.match(/inactive|background/) &&
         nextAppState === 'active'
       ) {
-        if (isIntentionalBackground || isPickerSuppressed) {
+        void syncScreenCaptureSecurity();
+        const elapsedMs =
+          backgroundedAtRef.current !== null ? Date.now() - backgroundedAtRef.current : 0;
+        backgroundedAtRef.current = null;
+
+        if (getIsIntentionalBackground() || isPickerSuppressed) {
           setIsIntentionalBackground(false);
-        } else if (session) {
+        } else if (session && elapsedMs >= 15_000) {
           if (isAuthenticating.current) return;
           authenticateBiometrics();
         }
@@ -315,6 +443,19 @@ function RootLayoutNav() {
       }
 
       const userRole = role ?? profile?.role ?? 'client';
+
+      // 1b-bis. Ban Interceptor: If account is banned, redirect to suspended screen
+      const isBanned = Boolean(profile?.is_banned);
+      const inSuspendedScreen = rootSegment === 'suspended';
+      if (isBanned) {
+        if (!inSuspendedScreen) {
+          router.replace('/suspended' as any);
+        }
+        return;
+      } else if (inSuspendedScreen) {
+        router.replace('/(tabs)');
+        return;
+      }
 
       // 1c. Account Locking Interceptor: If account was revoked by trainer, lock out of main app
       const isLockedByTrainer =
@@ -412,6 +553,10 @@ function RootLayoutNav() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="(trainer-tabs)" />
         <Stack.Screen name="recipe/[id]" options={{ headerShown: false }} />
+        <Stack.Screen name="recipe/cooking-mode" options={{ presentation: 'fullScreenModal', headerShown: false }} />
+        <Stack.Screen name="recipe/import-url" options={{ presentation: 'modal', headerShown: false }} />
+        <Stack.Screen name="recipe/import-ocr" options={{ presentation: 'modal', headerShown: false }} />
+
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="update-password" />
         <Stack.Screen name="account-security" options={{ headerShown: false }} />
@@ -422,7 +567,11 @@ function RootLayoutNav() {
             headerShown: false,
           }} 
         />
-        <Stack.Screen name="pricing" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="upgrade" options={{ presentation: 'modal', headerShown: false }} />
+        <Stack.Screen name="subscription" options={{ headerShown: false }} />
+        <Stack.Screen name="daily-blueprint" options={{ headerShown: false }} />
+        <Stack.Screen name="weekly-report" options={{ headerShown: false }} />
+
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
         <Stack.Screen 
           name="scanner" 
@@ -448,14 +597,27 @@ function RootLayoutNav() {
           name="chat" 
           options={{ 
             headerShown: true, 
-            title: 'AI PT Coach',
+            title: 'Intelligent Coach',
             headerStyle: { backgroundColor: colors.surface },
             headerTintColor: colors.text,
             presentation: 'modal'
           }} 
         />
+        <Stack.Screen 
+          name="coach/chat" 
+          options={{ 
+            headerShown: false,
+          }} 
+        />
         <Stack.Screen
           name="lock"
+          options={{
+            headerShown: false,
+            gestureEnabled: false,
+          }}
+        />
+        <Stack.Screen
+          name="suspended"
           options={{
             headerShown: false,
             gestureEnabled: false,
@@ -467,144 +629,160 @@ function RootLayoutNav() {
             headerShown: false,
           }}
         />
+        <Stack.Screen
+          name="notifications"
+          options={{
+            headerShown: false,
+          }}
+        />
 
       </Stack>
 
-      {/* Root Biometric Lock Modal */}
-      <Modal
-        visible={Boolean(session && isLocked)}
-        animationType="fade"
-        transparent={false}
-        statusBarTranslucent
-        onRequestClose={() => {}}
+      {/* Post-Signup Biometrics Opt-In Bottom Sheet */}
+      <BottomSheetModal
+        visible={Boolean(session && showBiometricsPrompt && !isLocked)}
+        onClose={handleUseDevicePinOnlyPrompt}
       >
-        <View style={lockModalStyles.container}>
-          <StatusBar style="light" />
-          <View style={lockModalStyles.content}>
-            <View style={lockModalStyles.iconContainer}>
-              <Ionicons name="finger-print" size={56} color="#4ade80" />
-            </View>
-            <Text style={lockModalStyles.title}>App Locked</Text>
-            <Text style={lockModalStyles.subtitle}>
-              Verify your identity to access your workouts and nutritional blueprints.
-            </Text>
-
-            <TouchableOpacity
-              style={[
-                lockModalStyles.primaryButton,
-                isAuthenticatingUi && lockModalStyles.buttonDisabled,
-              ]}
-              onPress={authenticateBiometrics}
-              disabled={isAuthenticatingUi}
-              activeOpacity={0.8}
-            >
-              {isAuthenticatingUi ? (
-                <ActivityIndicator size="small" color="#0a0a0a" />
-              ) : (
-                <>
-                  <Ionicons name="scan" size={20} color="#0a0a0a" style={{ marginRight: 8 }} />
-                  <Text style={lockModalStyles.primaryButtonText}>Unlock Now</Text>
-                </>
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={lockModalStyles.secondaryButton}
-              onPress={signOut}
-              activeOpacity={0.7}
-            >
-              <Text style={lockModalStyles.secondaryButtonText}>Sign Out Instead</Text>
-            </TouchableOpacity>
+        <View
+          style={[
+            biometricPromptStyles.sheet,
+            { backgroundColor: colors.surface, borderColor: colors.cardBorder },
+          ]}
+        >
+          <View
+            style={[
+              biometricPromptStyles.iconCircle,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary },
+            ]}
+          >
+            <ShieldCheck size={30} color={colors.primary} />
           </View>
+          <Text style={[biometricPromptStyles.title, { color: colors.text }]}>
+            Enable Biometrics for Faster Unlock?
+          </Text>
+          <Text style={[biometricPromptStyles.subtitle, { color: colors.textSecondary }]}>
+            Your account is protected by your Device PIN by default. Enable Face ID or Fingerprint for instant access.
+          </Text>
+          <TouchableOpacity
+            style={[biometricPromptStyles.primaryBtn, { backgroundColor: colors.primary }]}
+            onPress={handleEnableBiometricsPrompt}
+            activeOpacity={0.8}
+          >
+            <Text style={biometricPromptStyles.primaryBtnText}>Enable Biometrics</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[biometricPromptStyles.secondaryBtn, { borderColor: colors.cardBorder }]}
+            onPress={handleUseDevicePinOnlyPrompt}
+            activeOpacity={0.75}
+          >
+            <Text style={[biometricPromptStyles.secondaryBtnText, { color: colors.textSecondary }]}>
+              Use Device PIN Only
+            </Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
+      </BottomSheetModal>
+
+      {/* Root Biometric / Device PIN Lock Modal */}
+      <AppLockModal
+        visible={Boolean(session && isLocked)}
+        isAuthenticating={isAuthenticatingUi}
+        onUnlock={authenticateBiometrics}
+        onSignOut={signOut}
+      />
     </>
   );
 }
 
-const lockModalStyles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#0a0a0a',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  content: {
-    width: '100%',
-    maxWidth: 380,
-    paddingHorizontal: 28,
-    alignItems: 'center',
-  },
-  iconContainer: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    backgroundColor: 'rgba(74, 222, 128, 0.1)',
+const biometricPromptStyles = StyleSheet.create({
+  sheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(74, 222, 128, 0.3)',
+    paddingHorizontal: 24,
+    paddingTop: 26,
+    paddingBottom: 34,
+    alignItems: 'center',
+  },
+  iconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: 16,
   },
   title: {
-    fontSize: 26,
+    fontSize: 20,
     fontWeight: '800',
-    color: '#f8fafc',
-    marginBottom: 10,
-    letterSpacing: -0.5,
+    textAlign: 'center',
+    marginBottom: 8,
   },
   subtitle: {
-    fontSize: 15,
-    color: '#94a3b8',
+    fontSize: 14,
     textAlign: 'center',
-    lineHeight: 22,
-    marginBottom: 36,
+    lineHeight: 20,
+    marginBottom: 24,
   },
-  primaryButton: {
-    backgroundColor: '#4ade80',
-    flexDirection: 'row',
-    height: 52,
+  primaryBtn: {
+    width: '100%',
+    height: 50,
     borderRadius: 14,
-    width: '100%',
-    alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
-    shadowColor: '#4ade80',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
+    alignItems: 'center',
+    marginBottom: 10,
   },
-  buttonDisabled: {
-    opacity: 0.7,
-  },
-  primaryButtonText: {
+  primaryBtnText: {
     color: '#0a0a0a',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  secondaryButton: {
-    height: 48,
-    width: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryButtonText: {
-    color: '#f43f5e',
     fontSize: 15,
+    fontWeight: '800',
+  },
+  secondaryBtn: {
+    width: '100%',
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  secondaryBtnText: {
+    fontSize: 14,
     fontWeight: '600',
   },
 });
 
+function ToastOverlay({ config }: { config: ToastConfig }) {
+  const insets = useSafeAreaInsets();
+  return <Toast config={config} topOffset={insets.top + 60} bottomOffset={insets.bottom + 84} />;
+}
+
 function RootLayoutInner() {
   const { colors, isDark } = useTheme();
   const toastConfig = React.useMemo(() => createToastConfig(colors, isDark), [colors, isDark]);
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+  });
+
+  useEffect(() => {
+    if (fontsLoaded || fontError) {
+      void SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [fontsLoaded, fontError]);
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
 
   return (
     <SafeAreaProvider style={{ flex: 1, backgroundColor: colors.background }}>
       <AuthProvider>
         <RootLayoutNav />
-        <Toast config={toastConfig} topOffset={45} bottomOffset={90} />
+        <ToastOverlay config={toastConfig} />
+        <SaveTickOverlay />
         <GlobalAlert />
       </AuthProvider>
     </SafeAreaProvider>

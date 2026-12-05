@@ -27,7 +27,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTier, SubscriptionTierConfig
     canUploadPtPlan: true,
     hasTimeOfDaySort: true,
     hasDeepAnalytics: false,
-    priceMonthly: 14.99,
+    priceMonthly: 9.99,
   },
   athlete: {
     name: 'Athlete',
@@ -36,7 +36,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTier, SubscriptionTierConfig
     canUploadPtPlan: true,
     hasTimeOfDaySort: true,
     hasDeepAnalytics: true,
-    priceMonthly: 29.99,
+    priceMonthly: 19.99,
   },
 };
 

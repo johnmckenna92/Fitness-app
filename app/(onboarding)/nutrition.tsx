@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -16,10 +15,14 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import Toast from 'react-native-toast-message';
+import { triggerSaveTick } from '../../components/ui/SaveTickOverlay';
+import { DIETARY_PREFERENCE_OPTIONS } from '../../components/profile/NutritionTargetsCard';
 import { useAuth } from '../../ctx/AuthContext';
+import { useEntitlements } from '../../hooks/useEntitlements';
 import { supabase } from '../../lib/supabase';
 import { Database } from '../../types/database.types';
 import { standardizeHeight, standardizeWeight } from '../../utils/conversions';
+import { EdgeFunctionError, parseEdgeFunctionError } from '../../utils/edgeFunctionError';
 import { useOnboarding } from '../../ctx/OnboardingContext';
 import { useTheme } from '../../ctx/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,20 +33,30 @@ const GOAL_OPTIONS = [
   { id: 'Build Muscle', title: 'Build Muscle', desc: 'Hypertrophy & progressive overload' },
   { id: 'Lose Fat', title: 'Lose Fat', desc: 'Caloric deficit & fat loss' },
   { id: 'Recomp', title: 'Recomposition', desc: 'Maintain weight while dropping fat' },
+  { id: 'Increase Strength', title: 'Increase Strength', desc: 'Powerlifting & maximal force production' },
+  { id: 'Improve Endurance', title: 'Improve Endurance', desc: 'Cardiovascular capacity & stamina' },
+  { id: 'Maintenance', title: 'Maintenance', desc: 'Preserve physique & metabolic equilibrium' },
+  { id: 'Postpartum Recovery', title: 'Postpartum Recovery', desc: 'Safe return to exercise & core rebuilding' },
+  { id: 'Event Prep', title: 'Event Prep', desc: 'Peaking for competition, photoshoot, or race' },
+  { id: 'General Health', title: 'General Health', desc: 'Long-term vitality, mobility & wellness' },
+  { id: 'Injury Recovery', title: 'Injury Recovery', desc: 'Rehab, joint health & gradual reload' },
+  { id: 'Athletic Performance', title: 'Athletic Performance', desc: 'Sport-specific power, agility & conditioning' },
 ];
 
 export default function NutritionScreen() {
   const router = useRouter();
-  const { session, profile, isPro, refreshProfile, suppressLockForPicker, role } = useAuth();
+  const { session, refreshProfile, suppressLockForPicker } = useAuth();
+  const { isActiveTrainerLinked, hasFeature } = useEntitlements();
   const { data } = useOnboarding();
 
-  const isTrainer = role === 'trainer' || profile?.role === 'trainer';
-  const isTrainerLinked = Boolean(profile?.trainer_id);
+  const isTrainerLinked = isActiveTrainerLinked;
   const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
 
   const [goals, setGoals] = useState<string[]>(data.goals);
-  const [dietaryPreferences, setDietaryPreferences] = useState(data.dietaryPreferences);
+  const [dietaryPreferences, setDietaryPreferences] = useState<string[]>(data.dietaryPreferences || []);
+  const [hardExclusions, setHardExclusions] = useState<string[]>(data.hardExclusions || []);
+  const [exclusionInput, setExclusionInput] = useState('');
   const [targetCalories, setTargetCalories] = useState(data.targetCalories);
   const [targetProtein, setTargetProtein] = useState(data.targetProtein);
   const [targetCarbs, setTargetCarbs] = useState(data.targetCarbs);
@@ -54,9 +67,6 @@ export default function NutritionScreen() {
   const [isExtractingPT, setIsExtractingPT] = useState(false);
   const [extractedSuccess, setExtractedSuccess] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isPaywallVisible, setIsPaywallVisible] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<'yearly' | 'monthly'>('yearly');
-  const [isSubscribing, setIsSubscribing] = useState(false);
 
   const toggleGoal = (goalId: string) => {
     setGoals((prev) =>
@@ -64,16 +74,43 @@ export default function NutritionScreen() {
     );
   };
 
-  const handleProFeaturePress = async () => {
-    const hasProAccess = Boolean(
-      isPro ||
-      profile?.is_pro ||
-      profile?.subscription_status === 'pro' ||
-      profile?.trainer_id
-    );
+  const toggleDietaryPreference = (pref: string) => {
+    setDietaryPreferences((prev) => {
+      const exists = prev.some((p) => p.toLowerCase() === pref.toLowerCase());
+      if (exists) {
+        return prev.filter((p) => p.toLowerCase() !== pref.toLowerCase());
+      }
+      return [...prev, pref];
+    });
+  };
 
-    if (!hasProAccess) {
-      setIsPaywallVisible(true);
+  const handleAddExclusion = () => {
+    const parts = exclusionInput
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    setHardExclusions((prev) => {
+      const next = [...prev];
+      for (const term of parts) {
+        if (!next.some((e) => e.toLowerCase() === term)) {
+          next.push(term);
+        }
+      }
+      return next;
+    });
+    setExclusionInput('');
+  };
+
+  const removeHardExclusion = (term: string) => {
+    setHardExclusions((prev) => prev.filter((e) => e !== term));
+  };
+
+  const handleProFeaturePress = async () => {
+    if (!hasFeature('smart_label_scanner')) {
+      if (!isActiveTrainerLinked) {
+        router.push('/subscription' as any);
+      }
       return;
     }
 
@@ -112,7 +149,10 @@ export default function NutritionScreen() {
         },
       });
 
-      if (edgeError) throw edgeError;
+      if (edgeError) {
+        const parsed = await parseEdgeFunctionError(edgeError);
+        throw new EdgeFunctionError(parsed);
+      }
 
       if (edgeData) {
         if (edgeData.calories) setTargetCalories(edgeData.calories.toString());
@@ -124,11 +164,7 @@ export default function NutritionScreen() {
         if (extractedNotes) setPtNotes(extractedNotes);
 
         setExtractedSuccess(true);
-        Toast.show({
-          type: 'success',
-          text1: 'Targets Extracted!',
-          text2: 'AI extracted your coach targets.',
-        });
+        triggerSaveTick();
       }
     } catch (err: any) {
       Toast.show({
@@ -138,43 +174,6 @@ export default function NutritionScreen() {
       });
     } finally {
       setIsExtractingPT(false);
-    }
-  };
-
-  const handleSubscribe = async () => {
-    if (!session?.user?.id) {
-      Toast.show({
-        type: 'error',
-        text1: 'Authentication Required',
-        text2: 'Please log in to upgrade your subscription.',
-      });
-      return;
-    }
-
-    try {
-      setIsSubscribing(true);
-      const { error } = await supabase
-        .from('profiles')
-        .update({ subscription_status: 'pro', is_pro: true })
-        .eq('id', session.user.id);
-
-      if (error) throw error;
-
-      await refreshProfile();
-      Toast.show({
-        type: 'success',
-        text1: 'Upgrade Successful',
-        text2: 'Welcome to Pro! You now have full access to OCR extraction.',
-      });
-      setIsPaywallVisible(false);
-    } catch (error: any) {
-      Toast.show({
-        type: 'error',
-        text1: 'Subscription Failed',
-        text2: error?.message || 'An error occurred while upgrading to Pro. Please try again.',
-      });
-    } finally {
-      setIsSubscribing(false);
     }
   };
 
@@ -200,7 +199,14 @@ export default function NutritionScreen() {
       const fullName = `${data.firstName} ${data.lastName}`.trim();
       const parsedAge = data.age ? parseInt(data.age, 10) : null;
 
-            const updatePayload: ProfileUpdate = {
+      const normalizedPrefs = Array.from(
+        new Set(dietaryPreferences.map((s) => s.trim()).filter(Boolean))
+      );
+      const normalizedExclusions = Array.from(
+        new Set(hardExclusions.map((s) => s.trim().toLowerCase()).filter(Boolean))
+      );
+
+      const updatePayload: ProfileUpdate = {
         full_name: fullName || undefined,
         height: stdHeightCm,
         weight: stdWeightKg,
@@ -210,6 +216,8 @@ export default function NutritionScreen() {
         goals,
         avatar_url: data.avatarUrl || undefined,
         pt_notes: ptNotes.trim() || null,
+        dietary_preferences: normalizedPrefs,
+        hard_exclusions: normalizedExclusions,
       };
 
       if (!isTrainerLinked) {
@@ -233,13 +241,12 @@ export default function NutritionScreen() {
           age: parsedAge,
           sex: data.sex,
           activity_level: data.activityLevel,
-          dietary_preferences: dietaryPreferences.trim(),
         },
       });
 
       await refreshProfile();
-      Toast.show({ type: 'success', text1: 'Profile Saved', text2: 'Time to calibrate your taste profile.' });
-      router.push('/(onboarding)/taste-profile');
+      triggerSaveTick();
+      router.replace('/(tabs)');
     } catch (err: any) {
       Toast.show({ type: 'error', text1: 'Setup Error', text2: err?.message || 'Failed to persist settings.' });
     } finally {
@@ -260,7 +267,7 @@ export default function NutritionScreen() {
         <View style={styles.header}>
           <Text style={[styles.title, { color: colors.text }]}>Nutrition & PT Plan</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Define targets or let our Pro Edge AI automatically extract them from your PT plan.
+            Define targets or let our Smart Scanner automatically extract them from your PT plan.
           </Text>
         </View>
 
@@ -286,7 +293,7 @@ export default function NutritionScreen() {
                   <Ionicons
                     name={isSelected ? 'checkbox' : 'square-outline'}
                     size={22}
-                    color={isSelected ? '#4ade80' : '#475569'}
+                    color={isSelected ? colors.primary : '#475569'}
                   />
                 </TouchableOpacity>
               );
@@ -313,36 +320,148 @@ export default function NutritionScreen() {
           <>
             {/* Dietary Preferences Section */}
             <View style={styles.section}>
-              <Text style={[styles.sectionTitle, { color: colors.text }]}>Dietary Preferences & Exclusions</Text>
+              <Text style={[styles.sectionTitle, { color: colors.text }]}>Dietary Requirements & Allergens</Text>
               <Text style={[styles.fieldNote, { color: colors.textSecondary }]}>
-                Allergies, preferences, or religious requirements (e.g., Halal, Vegetarian, Nut-Free).
+                Recipes matching these dietary rules or allergens are automatically excluded from Discover and Swipe.
               </Text>
-              <TextInput
-                className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.textArea, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-                value={dietaryPreferences}
-                onChangeText={setDietaryPreferences}
-                placeholder="e.g., Halal, Vegetarian, no shellfish, dairy-sensitive..."
-                placeholderTextColor={colors.textMuted}
-                multiline
-                numberOfLines={3}
-                textAlignVertical="top"
-                maxLength={255}
-              />
+              <View style={styles.dietaryChipsWrap}>
+                {DIETARY_PREFERENCE_OPTIONS.map((option) => {
+                  const isSelected = dietaryPreferences.some(
+                    (p) => p.toLowerCase() === option.toLowerCase()
+                  );
+                  return (
+                    <TouchableOpacity
+                      key={option}
+                      style={[
+                        styles.dietaryChip,
+                        {
+                          backgroundColor: isSelected
+                            ? isDark
+                              ? 'rgba(16, 185, 129, 0.16)'
+                              : colors.primary
+                            : colors.surfaceSubtle,
+                          borderColor: isSelected ? colors.primary : colors.borderSubtle,
+                        },
+                      ]}
+                      onPress={() => toggleDietaryPreference(option)}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isSelected }}
+                    >
+                      <Text
+                        style={[
+                          styles.dietaryChipText,
+                          {
+                            color: isSelected
+                              ? isDark
+                                ? colors.primaryText
+                                : colors.surface
+                              : colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {option}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={[styles.exclusionLabel, { color: colors.textSecondary }]}>
+                CUSTOM INGREDIENT EXCLUSIONS
+              </Text>
+              <Text style={[styles.fieldNote, { color: colors.textMuted }]}>
+                Add specific ingredients you dislike or want to avoid (comma-separated or one by one).
+              </Text>
+              <View style={styles.exclusionInputRow}>
+                <TextInput
+                  style={[
+                    styles.exclusionInput,
+                    {
+                      backgroundColor: colors.inputBg,
+                      borderColor: colors.borderSubtle,
+                      color: colors.text,
+                    },
+                  ]}
+                  value={exclusionInput}
+                  onChangeText={setExclusionInput}
+                  placeholder="e.g. mushrooms, coriander, tuna"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={40}
+                  returnKeyType="done"
+                  onSubmitEditing={handleAddExclusion}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <TouchableOpacity
+                  style={[
+                    styles.exclusionAddBtn,
+                    {
+                      backgroundColor: exclusionInput.trim() ? colors.primary : colors.surfaceSubtle,
+                      borderColor: exclusionInput.trim() ? colors.primary : colors.borderSubtle,
+                    },
+                  ]}
+                  onPress={handleAddExclusion}
+                  disabled={!exclusionInput.trim()}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Add ingredient exclusion"
+                >
+                  <Text
+                    style={[
+                      styles.exclusionAddText,
+                      {
+                        color: exclusionInput.trim()
+                          ? isDark
+                            ? colors.background
+                            : colors.surface
+                          : colors.textMuted,
+                      },
+                    ]}
+                  >
+                    Add
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {hardExclusions.length > 0 && (
+                <View style={styles.exclusionChipsWrap}>
+                  {hardExclusions.map((term) => (
+                    <TouchableOpacity
+                      key={term}
+                      style={[
+                        styles.exclusionChip,
+                        {
+                          backgroundColor: colors.surfaceSubtle,
+                          borderColor: colors.borderSubtle,
+                        },
+                      ]}
+                      onPress={() => removeHardExclusion(term)}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${term}`}
+                    >
+                      <Text style={[styles.exclusionChipText, { color: colors.text }]}>{term}</Text>
+                      <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             </View>
 
-            {/* Pro Feature Gate Block - Strictly coach-side feature */}
-            {isTrainer && (
-              <View style={styles.proCard}>
+            {/* Pro Feature Gate Block - PT Plan Upload for standalone users */}
+            {!isTrainerLinked && (
+              <View style={[styles.proCard, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
                 <View style={styles.proHeaderRow}>
-                  <View style={styles.proBadge}>
-                    <Text style={styles.proBadgeText}>PRO FEATURE</Text>
+                  <View style={[styles.proBadge, { backgroundColor: colors.primaryLight + '25', borderColor: colors.primary }]}>
+                    <Text style={[styles.proBadgeText, { color: colors.primary }]}>PRO FEATURE</Text>
                   </View>
                   <Ionicons name="star" size={18} color="#fbbf24" />
                 </View>
 
-                <Text style={styles.proTitle}>Upload PT Plan for AI Macro Extraction</Text>
-                <Text style={styles.proSubtitle}>
-                  Have a plan from your coach? Our zero-trust Edge AI parses your exact targets.
+                <Text style={[styles.proTitle, { color: colors.text }]}>Upload PT Plan for Automatic Macro Extraction</Text>
+                <Text style={[styles.proSubtitle, { color: colors.textSecondary }]}>
+                  Have a training and nutrition plan from an external trainer? MacroStack automatically parses your exact macros and workout protocol.
                 </Text>
 
                 {extractedSuccess && (
@@ -353,18 +472,18 @@ export default function NutritionScreen() {
                 )}
 
                 <TouchableOpacity
-                  style={[styles.proButton, isExtractingPT && styles.proButtonDisabled]}
+                  style={[styles.proButton, { backgroundColor: colors.primary }, isExtractingPT && styles.proButtonDisabled]}
                   onPress={handleProFeaturePress}
                   disabled={isExtractingPT}
                   activeOpacity={0.8}
                 >
                   {isExtractingPT ? (
-                    <ActivityIndicator color="#020617" size="small" />
+                    <ActivityIndicator color={colors.background} size="small" />
                   ) : (
                     <>
-                      <Ionicons name="document-text" size={18} color="#020617" />
+                      <Ionicons name="document-text" size={18} color={colors.background} />
                       <Text style={styles.proButtonText}>
-                        {extractedSuccess ? 'Re-upload Coach Plan' : 'Upload Coach Document'}
+                        {extractedSuccess ? 'Re-upload PT Plan' : 'Upload PT Plan'}
                       </Text>
                     </>
                   )}
@@ -379,7 +498,7 @@ export default function NutritionScreen() {
                 <View style={[styles.macroBox, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
                   <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>Calories</Text>
                   <TextInput
-                    className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.macroInput, { color: colors.text }]}
+                    style={[styles.macroInput, { color: colors.text, backgroundColor: 'transparent' }]}
                     value={targetCalories}
                     onChangeText={setTargetCalories}
                     placeholder="2200"
@@ -392,7 +511,7 @@ export default function NutritionScreen() {
                 <View style={[styles.macroBox, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
                   <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>Protein</Text>
                   <TextInput
-                    className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.macroInput, { color: colors.text }]}
+                    style={[styles.macroInput, { color: colors.text, backgroundColor: 'transparent' }]}
                     value={targetProtein}
                     onChangeText={setTargetProtein}
                     placeholder="140"
@@ -405,7 +524,7 @@ export default function NutritionScreen() {
                 <View style={[styles.macroBox, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
                   <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>Carbs</Text>
                   <TextInput
-                    className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.macroInput, { color: colors.text }]}
+                    style={[styles.macroInput, { color: colors.text, backgroundColor: 'transparent' }]}
                     value={targetCarbs}
                     onChangeText={setTargetCarbs}
                     placeholder="200"
@@ -418,7 +537,7 @@ export default function NutritionScreen() {
                 <View style={[styles.macroBox, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
                   <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>Fats</Text>
                   <TextInput
-                    className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.macroInput, { color: colors.text }]}
+                    style={[styles.macroInput, { color: colors.text, backgroundColor: 'transparent' }]}
                     value={targetFats}
                     onChangeText={setTargetFats}
                     placeholder="65"
@@ -451,149 +570,22 @@ export default function NutritionScreen() {
             activeOpacity={0.8}
           >
             {isSubmitting ? (
-              <ActivityIndicator color="#020617" size="small" />
+              <ActivityIndicator color={colors.background} size="small" />
             ) : (
               <>
                 <Text style={styles.primaryBtnText}>Complete Setup</Text>
-                <Ionicons name="checkmark-done" size={20} color="#020617" />
+                <Ionicons name="checkmark-done" size={20} color={colors.background} />
               </>
             )}
           </TouchableOpacity>
         </View>
       </ScrollView>
-
-      {/* State-Preserving Inline Paywall Modal */}
-      <Modal
-        animationType="slide"
-        transparent={true}
-        visible={isPaywallVisible}
-        onRequestClose={() => setIsPaywallVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <View style={styles.proPill}>
-                <Text style={styles.proPillText}>PRO UNLOCK</Text>
-              </View>
-              <TouchableOpacity
-                onPress={() => setIsPaywallVisible(false)}
-                style={styles.modalCloseBtn}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="close" size={22} color="#f8fafc" />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.modalScrollBody}
-              keyboardShouldPersistTaps="handled"
-            >
-              <Text style={styles.modalTitle}>Supercharge Your Fitness Hub</Text>
-              <Text style={styles.modalSubtitle}>
-                Unlock automated OCR document extraction, real-time diet scanning, and AI coaching.
-              </Text>
-
-              <View style={styles.modalFeatures}>
-                <View style={styles.modalFeatureItem}>
-                  <View style={styles.checkContainer}>
-                    <Ionicons name="checkmark-sharp" size={15} color="#22c55e" />
-                  </View>
-                  <View style={styles.featureTextContainer}>
-                    <Text style={styles.modalFeatureTitle}>Instant PT Plan OCR</Text>
-                    <Text style={styles.modalFeatureDesc}>Scan PDFs & photos to auto-populate targets</Text>
-                  </View>
-                </View>
-                <View style={styles.modalFeatureItem}>
-                  <View style={styles.checkContainer}>
-                    <Ionicons name="checkmark-sharp" size={15} color="#22c55e" />
-                  </View>
-                  <View style={styles.featureTextContainer}>
-                    <Text style={styles.modalFeatureTitle}>Multimodal AI Diet Checker</Text>
-                    <Text style={styles.modalFeatureDesc}>Real-time camera feedback against your macros</Text>
-                  </View>
-                </View>
-                <View style={styles.modalFeatureItem}>
-                  <View style={styles.checkContainer}>
-                    <Ionicons name="checkmark-sharp" size={15} color="#22c55e" />
-                  </View>
-                  <View style={styles.featureTextContainer}>
-                    <Text style={styles.modalFeatureTitle}>AI PT Coach Chat</Text>
-                    <Text style={styles.modalFeatureDesc}>24/7 hyper-personalized sports nutrition advice</Text>
-                  </View>
-                </View>
-              </View>
-
-              <View style={styles.plansContainer}>
-                <TouchableOpacity
-                  style={[styles.planCard, selectedPlan === 'yearly' && styles.planCardSelected]}
-                  onPress={() => setSelectedPlan('yearly')}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.badgeContainer}>
-                    <Text style={styles.badgeText}>SAVE 37%</Text>
-                  </View>
-                  <View style={styles.planHeader}>
-                    <View style={styles.radioOuter}>
-                      {selectedPlan === 'yearly' && <View style={styles.radioInner} />}
-                    </View>
-                    <View style={{ flex: 1, marginLeft: 12 }}>
-                      <Text style={styles.planTitle}>Annual Pass</Text>
-                      <Text style={styles.planSubtitle}>Equivalent to £4.99/mo</Text>
-                    </View>
-                    <View style={styles.priceContainer}>
-                      <Text style={styles.planPrice}>£59.99</Text>
-                      <Text style={styles.planPeriod}>/year</Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.planCard, selectedPlan === 'monthly' && styles.planCardSelected]}
-                  onPress={() => setSelectedPlan('monthly')}
-                  activeOpacity={0.8}
-                >
-                  <View style={styles.planHeader}>
-                    <View style={styles.radioOuter}>
-                      {selectedPlan === 'monthly' && <View style={styles.radioInner} />}
-                    </View>
-                    <View style={{ flex: 1, marginLeft: 12 }}>
-                      <Text style={styles.planTitle}>Monthly Pass</Text>
-                      <Text style={styles.planSubtitle}>Billed monthly. Cancel anytime.</Text>
-                    </View>
-                    <View style={styles.priceContainer}>
-                      <Text style={styles.planPrice}>£7.99</Text>
-                      <Text style={styles.planPeriod}>/month</Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              </View>
-
-              <TouchableOpacity
-                style={[styles.modalCtaBtn, isSubscribing && styles.modalCtaBtnDisabled]}
-                onPress={handleSubscribe}
-                disabled={isSubscribing}
-                activeOpacity={0.8}
-              >
-                {isSubscribing ? (
-                  <ActivityIndicator color="#020617" size="small" />
-                ) : (
-                  <Text style={styles.modalCtaText}>
-                    Upgrade Now - {selectedPlan === 'yearly' ? '£59.99/yr' : '£7.99/mo'}
-                  </Text>
-                )}
-              </TouchableOpacity>
-              <Text style={styles.disclaimerText}>Cancel anytime. Instant Pro access.</Text>
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#020617' },
+  container: { flex: 1, backgroundColor: '#0a0a0a' },
   scrollContent: { flexGrow: 1, padding: 24, paddingBottom: 48, gap: 24 },
   header: { marginBottom: 4 },
   title: { fontSize: 28, fontWeight: '800', color: '#f8fafc', marginBottom: 8 },
@@ -638,19 +630,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#171717',
     borderWidth: 1.5,
-    borderColor: '#1e293b',
+    borderColor: '#262626',
     borderRadius: 14,
     padding: 16,
   },
   goalCardSelected: {
-    borderColor: '#4ade80',
+    borderColor: "#10b981",
     backgroundColor: 'rgba(74, 222, 128, 0.08)',
   },
   goalTextContainer: { flex: 1, paddingRight: 12 },
   goalTitle: { fontSize: 16, fontWeight: '700', color: '#f8fafc', marginBottom: 2 },
-  goalTitleSelected: { color: '#4ade80' },
+  goalTitleSelected: { color: "#10b981" },
   goalDesc: { fontSize: 13, color: '#94a3b8' },
   textArea: {
     backgroundColor: '#171717',
@@ -665,7 +657,7 @@ const styles = StyleSheet.create({
   proCard: {
     backgroundColor: 'rgba(74, 222, 128, 0.08)',
     borderWidth: 1.5,
-    borderColor: '#4ade80',
+    borderColor: "#10b981",
     borderRadius: 16,
     padding: 18,
     gap: 10,
@@ -676,7 +668,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   proBadge: {
-    backgroundColor: '#4ade80',
+    backgroundColor: "#10b981",
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 6,
@@ -711,14 +703,14 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   proButtonDisabled: { opacity: 0.6 },
-  proButtonText: { fontSize: 15, fontWeight: '700', color: '#020617' },
+  proButtonText: { fontSize: 15, fontWeight: '700', color: '#0a0a0a' },
   macrosGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   macroBox: {
     flex: 1,
     minWidth: '45%',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#171717',
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: '#262626',
     borderRadius: 12,
     padding: 12,
     position: 'relative',
@@ -740,7 +732,7 @@ const styles = StyleSheet.create({
   },
   buttonRow: { flexDirection: 'row', gap: 12, marginTop: 4 },
   primaryBtn: {
-    backgroundColor: '#4ade80',
+    backgroundColor: "#10b981",
     borderRadius: 14,
     paddingVertical: 16,
     paddingHorizontal: 20,
@@ -763,197 +755,70 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   secondaryBtnText: { fontSize: 15, fontWeight: '600', color: '#94a3b8' },
-  // Inline Paywall Modal Styles
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(2, 6, 23, 0.85)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: '#0b1120',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    padding: 24,
-    maxHeight: '90%',
-  },
-  modalHeader: {
+  dietaryChipsWrap: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
+    flexWrap: 'wrap',
+    gap: 8,
   },
-  modalCloseBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#0f172a',
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  proPill: {
-    backgroundColor: 'rgba(74, 222, 128, 0.15)',
+  dietaryChip: {
     paddingHorizontal: 12,
-    paddingVertical: 4,
+    paddingVertical: 8,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#4ade80',
   },
-  proPillText: {
-    color: '#4ade80',
+  dietaryChipText: {
     fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 1,
   },
-  modalScrollBody: {
-    paddingBottom: 24,
-  },
-  modalTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#f8fafc',
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  modalSubtitle: {
-    fontSize: 14,
-    color: '#94a3b8',
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 20,
-  },
-  modalFeatures: {
-    backgroundColor: '#0f172a',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#1e293b',
-    marginBottom: 20,
-    gap: 14,
-  },
-  modalFeatureItem: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  checkContainer: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: 'rgba(34, 197, 94, 0.15)',
-    borderWidth: 1,
-    borderColor: '#22c55e',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    marginTop: 2,
-  },
-  featureTextContainer: {
-    flex: 1,
-  },
-  modalFeatureTitle: {
-    color: '#f8fafc',
-    fontSize: 14,
-    fontWeight: '600',
-    marginBottom: 2,
-  },
-  modalFeatureDesc: {
-    color: '#94a3b8',
-    fontSize: 12,
-  },
-  plansContainer: {
-    gap: 12,
-    marginBottom: 20,
-  },
-  planCard: {
-    backgroundColor: '#171717',
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1.5,
-    borderColor: '#262626',
-    position: 'relative',
-  },
-  planCardSelected: {
-    borderColor: '#4ade80',
-    backgroundColor: 'rgba(74, 222, 128, 0.06)',
-  },
-  badgeContainer: {
-    position: 'absolute',
-    top: -10,
-    right: 14,
-    backgroundColor: '#4ade80',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 8,
-  },
-  badgeText: {
-    color: '#0a0a0a',
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  planHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  radioOuter: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: '#4ade80',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  radioInner: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#4ade80',
-  },
-  planTitle: {
-    color: '#f8fafc',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  planSubtitle: {
-    color: '#64748b',
-    fontSize: 12,
-    marginTop: 2,
-  },
-  priceContainer: {
-    alignItems: 'flex-end',
-  },
-  planPrice: {
-    color: '#f8fafc',
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  planPeriod: {
-    color: '#94a3b8',
+  exclusionLabel: {
     fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    marginTop: 4,
   },
-  modalCtaBtn: {
-    backgroundColor: '#4ade80',
-    borderRadius: 14,
-    paddingVertical: 16,
+  exclusionInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  exclusionInput: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 14,
+  },
+  exclusionAddBtn: {
+    height: 44,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 10,
   },
-  modalCtaBtnDisabled: {
-    opacity: 0.7,
+  exclusionAddText: {
+    fontSize: 13,
+    fontWeight: '800',
   },
-  modalCtaText: {
-    color: '#0a0a0a',
-    fontSize: 16,
-    fontWeight: '700',
+  exclusionChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 2,
   },
-  disclaimerText: {
-    color: '#64748b',
+  exclusionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  exclusionChipText: {
     fontSize: 12,
-    textAlign: 'center',
+    fontWeight: '600',
   },
 });
 

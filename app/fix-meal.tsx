@@ -1,4 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
+import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
@@ -19,6 +21,8 @@ import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { fixMyMeal } from "../lib/gemini";
 import { FormattedMarkdown } from "../components/FormattedMarkdown";
+import { prepareImageForUpload } from "../utils/mediaUpload";
+import { setIsIntentionalBackground } from "./_layout";
 
 const SAMPLE_MEALS = [
   "2 slices pepperoni pizza & cola",
@@ -30,16 +34,23 @@ const SAMPLE_MEALS = [
 export default function FixMealScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { profile, isPro } = useAuth();
-  const { colors } = useTheme();
+  const { profile, isPro, suppressLockForPicker } = useAuth();
+  const { colors, isDark } = useTheme();
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
   const [input, setInput] = useState("");
+  const [photoUri, setPhotoUri] = useState<string | null>(null);
+  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<string | null>(null);
 
   const isProUser = Boolean(
-    isPro || profile?.is_pro || profile?.subscription_status === "pro",
+    isPro ||
+      profile?.is_pro ||
+      profile?.subscription_status === "pro" ||
+      profile?.subscription_status === "athlete" ||
+      profile?.subscription_tier === "pro" ||
+      profile?.subscription_tier === "athlete",
   );
 
   const handleSelectSample = (sample: string) => {
@@ -48,7 +59,71 @@ export default function FixMealScreen() {
 
   const handleClear = () => {
     setInput("");
+    setPhotoUri(null);
+    setPhotoBase64(null);
     setResult(null);
+  };
+
+  const handlePickShopPhoto = async (source: "camera" | "library") => {
+    if (!isProUser) {
+      router.push("/subscription" as any);
+      return;
+    }
+
+    try {
+      suppressLockForPicker();
+      setIsIntentionalBackground(true);
+
+      let pickerResult: ImagePicker.ImagePickerResult;
+      if (source === "camera") {
+        const { status } = await ImagePicker.requestCameraPermissionsAsync();
+        if (status !== "granted") {
+          Toast.show({
+            type: "error",
+            text1: "Permission Required",
+            text2: "Camera access is needed to photograph a supermarket meal or label.",
+          });
+          return;
+        }
+        pickerResult = await ImagePicker.launchCameraAsync({
+          mediaTypes: ["images"],
+          allowsEditing: false,
+          quality: 0.8,
+        });
+      } else {
+        const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (status !== "granted") {
+          Toast.show({
+            type: "error",
+            text1: "Permission Required",
+            text2: "Photo library access is needed to select a meal photo.",
+          });
+          return;
+        }
+        pickerResult = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"],
+          allowsEditing: false,
+          quality: 0.8,
+        });
+      }
+
+      if (!pickerResult.canceled && pickerResult.assets?.[0]) {
+        const asset = pickerResult.assets[0];
+        const prepared = await prepareImageForUpload(asset.uri, {
+          maxWidth: 1600,
+          compress: 0.75,
+          reportedSize: asset.fileSize,
+        });
+        setPhotoUri(prepared.uri);
+        setPhotoBase64(prepared.base64);
+      }
+    } catch (err: any) {
+      Toast.show({
+        type: "error",
+        text1: "Image Error",
+        text2: err?.message || "Could not process the selected photo.",
+      });
+    }
   };
 
   const handleSubmit = async () => {
@@ -58,31 +133,35 @@ export default function FixMealScreen() {
       Toast.show({
         type: "info",
         text1: "Pro Feature",
-        text2: "Upgrade to Pro to unlock AI Meal Re-engineering.",
+        text2: "Upgrade to Pro to unlock Smart Meal Re-engineering.",
       });
-      router.push("/pricing");
+      router.push("/upgrade" as any);
       return;
     }
 
     const trimmed = input.trim();
-    if (!trimmed) {
+    if (!trimmed && !photoBase64) {
       Toast.show({
         type: "error",
         text1: "Input Required",
-        text2: "Please enter a meal idea you'd like to fix.",
+        text2: "Enter a meal idea or attach a shop meal photo to fix.",
       });
       return;
     }
 
     setIsLoading(true);
     try {
-      const response = await fixMyMeal(trimmed);
+      const response = await fixMyMeal(trimmed, photoBase64, "image/jpeg");
       setResult(response);
       setTimeout(() => {
         scrollViewRef.current?.scrollTo({ y: 240, animated: true });
       }, 150);
     } catch (err: any) {
-      console.error("Fix meal error:", err);
+      if (err?.isExpectedGuard) {
+        console.warn("Fix meal guardrail:", err?.status, err?.message);
+      } else {
+        console.error("Fix meal error:", err);
+      }
       Toast.show({
         type: "error",
         text1: "Failed to Fix Meal",
@@ -92,6 +171,9 @@ export default function FixMealScreen() {
       setIsLoading(false);
     }
   };
+
+  const canSubmit = !isLoading && (input.trim().length > 0 || Boolean(photoBase64));
+  const ctaTextColor = "#ffffff";
 
   return (
     <KeyboardAvoidingView
@@ -123,7 +205,7 @@ export default function FixMealScreen() {
             ) : (
               <TouchableOpacity
                 style={styles.proLockedPill}
-                onPress={() => router.push("/pricing")}
+                onPress={() => router.push("/subscription" as any)}
                 activeOpacity={0.7}
               >
                 <Ionicons name="lock-closed" size={12} color="#f59e0b" />
@@ -212,30 +294,68 @@ export default function FixMealScreen() {
             )}
           </View>
 
+          {/* Shop Meal / Label Photo Row */}
+          <View style={styles.photoActionsRow}>
+            <TouchableOpacity
+              style={[styles.photoActionBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+              onPress={() => handlePickShopPhoto("camera")}
+              disabled={isLoading}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="camera-outline" size={16} color={colors.primaryText} />
+              <Text style={[styles.photoActionText, { color: colors.text }]}>Snap Shop Meal</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.photoActionBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+              onPress={() => handlePickShopPhoto("library")}
+              disabled={isLoading}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="image-outline" size={16} color={colors.primaryText} />
+              <Text style={[styles.photoActionText, { color: colors.text }]}>Upload Photo</Text>
+            </TouchableOpacity>
+          </View>
+
+          {photoUri && (
+            <View style={[styles.photoPreviewWrap, { borderColor: colors.cardBorder, backgroundColor: colors.surfaceSubtle }]}>
+              <Image source={{ uri: photoUri }} style={styles.photoPreview} contentFit="cover" />
+              <TouchableOpacity
+                style={[styles.removePhotoBtn, { backgroundColor: colors.card }]}
+                onPress={() => {
+                  setPhotoUri(null);
+                  setPhotoBase64(null);
+                }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={16} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+          )}
+
           {/* Submit / Pro-Gated Button */}
           {isProUser ? (
             <TouchableOpacity
               style={[
                 styles.submitButton,
-                { backgroundColor: colors.primary },
-                (isLoading || input.trim().length === 0) &&
-                  styles.submitButtonDisabled,
+                { backgroundColor: isDark ? colors.primaryDark : colors.primary },
+                !canSubmit && styles.submitButtonDisabled,
               ]}
               onPress={handleSubmit}
-              disabled={isLoading || input.trim().length === 0}
+              disabled={!canSubmit}
               activeOpacity={0.8}
             >
               {isLoading ? (
                 <>
-                  <ActivityIndicator size="small" color="#ffffff" />
-                  <Text style={[styles.submitButtonText, { color: "#ffffff" }]}>
+                  <ActivityIndicator size="small" color={ctaTextColor} />
+                  <Text style={[styles.submitButtonText, { color: ctaTextColor }]}>
                     Re-Engineering Meal...
                   </Text>
                 </>
               ) : (
                 <>
-                  <Ionicons name="restaurant" size={18} color="#ffffff" />
-                  <Text style={[styles.submitButtonText, { color: "#ffffff" }]}>Fix My Meal</Text>
+                  <Ionicons name="restaurant" size={18} color={ctaTextColor} />
+                  <Text style={[styles.submitButtonText, { color: ctaTextColor }]}>Fix My Meal</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -246,7 +366,7 @@ export default function FixMealScreen() {
               activeOpacity={0.85}
             >
               <View style={styles.proGateIconCircle}>
-                <Ionicons name="lock-closed" size={16} color="#020617" />
+                <Ionicons name="lock-closed" size={16} color={colors.background} />
               </View>
               <Text style={styles.proGateButtonText}>
                 Unlock with Pro to Fix Meal
@@ -262,7 +382,7 @@ export default function FixMealScreen() {
                 color={colors.textMuted}
               />
               <Text style={[styles.proHintText, { color: colors.textMuted }]}>
-                Pro unlocks unlimited AI Sports Nutritionist fixes.
+                Pro unlocks unlimited Smart Sports Nutritionist fixes.
               </Text>
             </View>
           )}
@@ -331,11 +451,9 @@ export default function FixMealScreen() {
 const styles = StyleSheet.create({
   keyboardContainer: {
     flex: 1,
-    backgroundColor: "#020617",
   },
   container: {
     flex: 1,
-    backgroundColor: "#020617",
   },
   contentContainer: {
     flexGrow: 1,
@@ -368,14 +486,14 @@ const styles = StyleSheet.create({
   },
   proActivePill: {
     backgroundColor: "rgba(74, 222, 128, 0.15)",
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
     borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 12,
   },
   proActivePillText: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 10,
     fontWeight: "bold",
     letterSpacing: 0.5,
@@ -404,10 +522,10 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   card: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     padding: 16,
     marginBottom: 20,
   },
@@ -429,7 +547,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chip: {
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 20,
@@ -438,7 +556,7 @@ const styles = StyleSheet.create({
   },
   chipActive: {
     backgroundColor: "rgba(74, 222, 128, 0.15)",
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
   },
   chipText: {
     color: "#94a3b8",
@@ -446,22 +564,19 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   chipTextActive: {
-    color: "#4ade80",
+    color: "#10b981",
   },
   inputWrapper: {
     position: "relative",
-    marginBottom: 16,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderRadius: 12,
   },
   textInput: {
-    backgroundColor: "#0a0a0a",
-    color: "#f8fafc",
-    borderWidth: 1,
-    borderColor: "#404040",
-    borderRadius: 12,
     padding: 14,
     paddingRight: 36,
     fontSize: 15,
-    minHeight: 110,
+    minHeight: 104,
     lineHeight: 22,
   },
   inputClearButton: {
@@ -469,9 +584,51 @@ const styles = StyleSheet.create({
     right: 12,
     top: 12,
   },
+  photoActionsRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginBottom: 14,
+  },
+  photoActionBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  photoActionText: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  photoPreviewWrap: {
+    position: "relative",
+    borderRadius: 12,
+    borderWidth: 1,
+    overflow: "hidden",
+    marginBottom: 14,
+    height: 150,
+  },
+  photoPreview: {
+    width: "100%",
+    height: "100%",
+  },
+  removePhotoBtn: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   submitButton: {
     flexDirection: "row",
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
     paddingVertical: 14,
     paddingHorizontal: 20,
     borderRadius: 12,
@@ -506,7 +663,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   proGateButtonText: {
-    color: "#020617",
+    color: "#0a0a0a",
     fontSize: 15,
     fontWeight: "bold",
   },
@@ -522,10 +679,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   loadingCard: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     padding: 24,
     alignItems: "center",
     justifyContent: "center",
@@ -545,10 +702,10 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   resultCard: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     padding: 18,
     marginBottom: 24,
   },
@@ -557,7 +714,7 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     borderBottomWidth: 1,
-    borderBottomColor: "#1e293b",
+    borderBottomColor: "#262626",
     paddingBottom: 12,
     marginBottom: 14,
   },
@@ -588,7 +745,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
   },
   resetButtonText: {
     color: "#94a3b8",
@@ -605,12 +762,12 @@ const styles = StyleSheet.create({
     marginTop: 18,
     paddingVertical: 12,
     borderWidth: 1,
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
     borderRadius: 10,
     backgroundColor: "rgba(74, 222, 128, 0.12)",
   },
   actionAgainButtonText: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 14,
     fontWeight: "600",
   },

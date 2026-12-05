@@ -1,7 +1,8 @@
 import React from "react";
-import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
+import { BottomSheetModal } from "../BottomSheetModal";
 import { useTheme } from "../../ctx/ThemeContext";
 import { Profile, TrainerProfile } from "../../ctx/AuthContext";
 
@@ -18,9 +19,8 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
   const firstLetter = (trainerName || "C").charAt(0).toUpperCase();
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+    <BottomSheetModal visible={visible} onClose={onClose} backdropColor="rgba(0, 0, 0, 0.7)">
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <View style={[styles.icon, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
@@ -28,13 +28,13 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
               </View>
               <Text style={[styles.title, { color: colors.text }]}>Coach Credentials</Text>
             </View>
-            <TouchableOpacity onPress={onClose} style={[styles.closeBtn, { backgroundColor: isDark ? "#1e293b" : "#f1f5f9" }]}>
+            <TouchableOpacity onPress={onClose} style={[styles.closeBtn, { backgroundColor: isDark ? "#262626" : "#f1f5f9" }]}>
               <Ionicons name="close" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
           <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-            <View style={[styles.hero, { backgroundColor: isDark ? "#020617" : "#f8fafc", borderColor: colors.borderSubtle }]}>
+            <View style={[styles.hero, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
               {avatarUri ? (
                 <Image source={{ uri: avatarUri }} style={styles.avatar} contentFit="cover" />
               ) : (
@@ -50,14 +50,14 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
               <Text style={{ fontSize: 13, color: colors.textMuted, marginTop: 2 }}>Personal Trainer & Sports Nutritionist</Text>
             </View>
 
-            <View style={[styles.sec, { backgroundColor: isDark ? "#020617" : "#f8fafc", borderColor: colors.borderSubtle }]}>
+            <View style={[styles.sec, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
               <Text style={[styles.secTitle, { color: colors.text }]}>Verified Credentials</Text>
               <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Certified Personal Trainer (NASM / ACE)</Text>
               <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Precision Nutrition Level 1 (Pn1) Coach</Text>
               <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Hypertrophy & Macro Adherence Specialist</Text>
             </View>
 
-            <View style={[styles.sec, { backgroundColor: isDark ? "#020617" : "#f8fafc", borderColor: colors.borderSubtle }]}>
+            <View style={[styles.sec, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
               <Text style={[styles.secTitle, { color: colors.text }]}>Full Bio</Text>
               <Text style={[styles.bio, { color: colors.textSecondary }]}>
                 {trainer?.trainer_bio?.trim()
@@ -70,9 +70,8 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
               <Text style={styles.btnText}>Close</Text>
             </TouchableOpacity>
           </ScrollView>
-        </View>
       </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 

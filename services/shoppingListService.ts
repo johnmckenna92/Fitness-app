@@ -1,20 +1,136 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
-import { ChecklistSection, ShoppingListRecord } from "../types/database";
+import { ChecklistSection } from "../types/database";
 
-export const SHOPPING_RAW_STORAGE_KEY = "@protocol_weekly_ingredients";
-export const SHOPPING_CHECKLIST_STORAGE_KEY = "@shopping_list_checklist_v2";
-export const SHOPPING_HISTORY_STORAGE_KEY = "@shopping_list_history_v1";
+export const SHOPPING_RAW_STORAGE_PREFIX = "@shopping_list_raw_";
+export const SHOPPING_CHECKLIST_STORAGE_PREFIX = "@shopping_list_local_cache_";
+export const SHOPPING_RAW_CHECKED_STORAGE_PREFIX = "@shopping_list_raw_checked_v1_";
+export const SHOPPING_OPT_HASH_STORAGE_PREFIX = "@shopping_list_opt_hash_v1_";
+export const ACTIVE_SHOP_STAPLES_PREFIX = "@active_shop_staples_";
 
-export interface ArchivedShoppingList {
-  id: string;
-  archivedAt: string;
-  title: string;
-  totalItems: number;
-  checkedItems: number;
-  adherenceRate: number;
-  sections: ChecklistSection[];
-  rawIngredients: string[];
+export function computeIngredientsHash(rawIngredients: string[]): string {
+  const normalized = rawIngredients
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join("|");
+  let hash = 5381;
+  for (let i = 0; i < normalized.length; i++) {
+    hash = ((hash << 5) + hash + normalized.charCodeAt(i)) | 0;
+  }
+  return `${rawIngredients.length}:${hash >>> 0}`;
+}
+
+export async function getLastOptimizedHash(userId?: string): Promise<string | null> {
+  if (!userId) return null;
+  try {
+    return await AsyncStorage.getItem(`${SHOPPING_OPT_HASH_STORAGE_PREFIX}${userId}`);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLastOptimizedHash(
+  hash: string,
+  userId?: string
+): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.setItem(`${SHOPPING_OPT_HASH_STORAGE_PREFIX}${userId}`, hash);
+  } catch {
+    // Non-blocking
+  }
+}
+
+export async function clearLastOptimizedHash(userId?: string): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.removeItem(`${SHOPPING_OPT_HASH_STORAGE_PREFIX}${userId}`);
+  } catch {
+    // Non-blocking
+  }
+}
+
+function getRawStorageKey(userId: string): string {
+  return `${SHOPPING_RAW_STORAGE_PREFIX}${userId}`;
+}
+
+function getChecklistStorageKey(userId: string): string {
+  return `${SHOPPING_CHECKLIST_STORAGE_PREFIX}${userId}`;
+}
+
+function getStaplesStorageKey(userId: string): string {
+  return `${ACTIVE_SHOP_STAPLES_PREFIX}${userId}`;
+}
+
+function getRawCheckedStorageKey(userId: string): string {
+  return `${SHOPPING_RAW_CHECKED_STORAGE_PREFIX}${userId}`;
+}
+
+export async function loadManualStaples(userId?: string): Promise<string[]> {
+  if (!userId) return [];
+  try {
+    const raw = await AsyncStorage.getItem(getStaplesStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveManualStaples(
+  staples: string[],
+  userId?: string
+): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.setItem(getStaplesStorageKey(userId), JSON.stringify(staples));
+  } catch (err) {
+    console.warn("[shoppingListService] Failed to save manual staples:", err);
+  }
+}
+
+export async function loadRawCheckedState(
+  userId?: string
+): Promise<Record<string, boolean>> {
+  if (!userId) return {};
+  try {
+    const val = await AsyncStorage.getItem(getRawCheckedStorageKey(userId));
+    if (val) {
+      const parsed = JSON.parse(val);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, boolean>;
+      }
+    }
+  } catch (err) {
+    console.warn("[shoppingListService] Failed to load raw checked state:", err);
+  }
+  return {};
+}
+
+export async function saveRawCheckedState(
+  checkedMap: Record<string, boolean>,
+  userId?: string
+): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.setItem(
+      getRawCheckedStorageKey(userId),
+      JSON.stringify(checkedMap)
+    );
+  } catch (err) {
+    console.warn("[shoppingListService] Failed to save raw checked state:", err);
+  }
+}
+
+export async function clearRawCheckedState(userId?: string): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.removeItem(getRawCheckedStorageKey(userId));
+  } catch (err) {
+    console.warn("[shoppingListService] Failed to clear raw checked state:", err);
+  }
 }
 
 export interface ShoppingAnalyticsSummary {
@@ -36,21 +152,20 @@ export async function loadShoppingList(userId?: string): Promise<{
   sections: ChecklistSection[];
   fromCloud: boolean;
 }> {
+  if (!userId) {
+    return { rawIngredients: [], sections: [], fromCloud: false };
+  }
+
   let localRaw: string[] = [];
   let localSections: ChecklistSection[] = [];
 
   try {
-    const rawVal = await AsyncStorage.getItem(SHOPPING_RAW_STORAGE_KEY);
+    const rawVal = await AsyncStorage.getItem(getRawStorageKey(userId));
     if (rawVal) localRaw = JSON.parse(rawVal);
-    const secVal = await AsyncStorage.getItem(SHOPPING_CHECKLIST_STORAGE_KEY);
+    const secVal = await AsyncStorage.getItem(getChecklistStorageKey(userId));
     if (secVal) localSections = JSON.parse(secVal);
   } catch (err) {
     console.warn("[shoppingListService] Local read error:", err);
-  }
-
-  // If no authenticated user ID, return local state directly
-  if (!userId) {
-    return { rawIngredients: localRaw, sections: localSections, fromCloud: false };
   }
 
   try {
@@ -62,7 +177,7 @@ export async function loadShoppingList(userId?: string): Promise<{
 
     if (!error && data) {
       const cloudSections = Array.isArray(data.sections)
-        ? (data.sections as ChecklistSection[])
+        ? (data.sections as unknown as ChecklistSection[])
         : [];
       const cloudRaw = Array.isArray(data.raw_ingredients)
         ? (data.raw_ingredients as string[])
@@ -70,9 +185,9 @@ export async function loadShoppingList(userId?: string): Promise<{
 
       // If cloud has data, update local cache to mirror synced state
       if (cloudSections.length > 0 || cloudRaw.length > 0) {
-        await AsyncStorage.setItem(SHOPPING_RAW_STORAGE_KEY, JSON.stringify(cloudRaw));
+        await AsyncStorage.setItem(getRawStorageKey(userId), JSON.stringify(cloudRaw));
         await AsyncStorage.setItem(
-          SHOPPING_CHECKLIST_STORAGE_KEY,
+          getChecklistStorageKey(userId),
           JSON.stringify(cloudSections)
         );
         return {
@@ -101,18 +216,18 @@ export async function saveShoppingList(
   sections: ChecklistSection[],
   userId?: string
 ): Promise<void> {
+  if (!userId) return;
+
   // 1. Optimistic local persistence for offline reliability
   try {
-    await AsyncStorage.setItem(SHOPPING_RAW_STORAGE_KEY, JSON.stringify(rawIngredients));
+    await AsyncStorage.setItem(getRawStorageKey(userId), JSON.stringify(rawIngredients));
     await AsyncStorage.setItem(
-      SHOPPING_CHECKLIST_STORAGE_KEY,
+      getChecklistStorageKey(userId),
       JSON.stringify(sections)
     );
   } catch (err) {
     console.warn("[shoppingListService] Local save failure:", err);
   }
-
-  if (!userId) return;
 
   // 2. Compute metrics for trainer analytics
   const allItems = sections.flatMap((sec) => sec.data || []);
@@ -140,173 +255,32 @@ export async function saveShoppingList(
 }
 
 /**
- * Retrieves archived shopping lists from local storage and optionally synchronizes with Supabase.
+ * Appends new raw ingredients to the user's shopping list (local cache + Supabase).
  */
-export async function getArchivedShoppingLists(userId?: string): Promise<ArchivedShoppingList[]> {
-  let localArchives: ArchivedShoppingList[] = [];
-  try {
-    const raw = await AsyncStorage.getItem(SHOPPING_HISTORY_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) localArchives = parsed;
-    }
-  } catch (err) {
-    console.warn("[shoppingListService] Error loading local history:", err);
-  }
-
-  if (!userId) return localArchives;
-
-  try {
-    const { data, error } = await supabase
-      .from("shopping_list_history")
-      .select("*")
-      .eq("user_id", userId)
-      .order("created_at", { ascending: false });
-
-    if (!error && data && data.length > 0) {
-      const cloudArchives: ArchivedShoppingList[] = data.map((d) => ({
-        id: d.id,
-        archivedAt: d.created_at,
-        title: d.title,
-        totalItems: d.total_items,
-        checkedItems: d.checked_items,
-        adherenceRate: Number(d.adherence_rate),
-        sections: (Array.isArray(d.sections) ? d.sections : []) as ChecklistSection[],
-        rawIngredients: (Array.isArray(d.raw_ingredients) ? d.raw_ingredients : []) as string[],
-      }));
-
-      // Cache cloud history locally
-      await AsyncStorage.setItem(
-        SHOPPING_HISTORY_STORAGE_KEY,
-        JSON.stringify(cloudArchives)
-      );
-      return cloudArchives;
-    }
-  } catch (err) {
-    console.warn("[shoppingListService] Cloud history read error:", err);
-  }
-
-  return localArchives;
-}
-
-/**
- * Archives a shopping list snapshot before clearing or for historical logging.
- */
-export async function archiveCurrentShoppingList(
-  rawIngredients: string[],
-  sections: ChecklistSection[],
+export async function appendRawIngredients(
+  newIngredients: string[],
   userId?: string
-): Promise<ArchivedShoppingList | null> {
-  const allItems = sections.flatMap((sec) => sec.data || []);
-  if (allItems.length === 0 && rawIngredients.length === 0) return null;
-
-  const totalItems = allItems.length;
-  const checkedItems = allItems.filter((it) => it.checked).length;
-  const adherenceRate =
-    totalItems > 0 ? Number(((checkedItems / totalItems) * 100).toFixed(2)) : 0;
-
-  const now = new Date();
-  const archiveEntry: ArchivedShoppingList = {
-    id: `archive_${Date.now()}`,
-    archivedAt: now.toISOString(),
-    title: `Week of ${now.toLocaleDateString("en-GB", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    })}`,
-    totalItems,
-    checkedItems,
-    adherenceRate,
-    sections,
-    rawIngredients,
-  };
-
-  try {
-    const existing = await getArchivedShoppingLists();
-    const updated = [archiveEntry, ...existing].slice(0, 30);
-    await AsyncStorage.setItem(
-      SHOPPING_HISTORY_STORAGE_KEY,
-      JSON.stringify(updated)
-    );
-  } catch (err) {
-    console.warn("[shoppingListService] Error saving local archive:", err);
-  }
-
-  if (userId) {
-    try {
-      const { data } = await supabase.from("shopping_list_history").insert({
-        user_id: userId,
-        title: archiveEntry.title,
-        raw_ingredients: rawIngredients,
-        sections: sections as any,
-        total_items: totalItems,
-        checked_items: checkedItems,
-        adherence_rate: adherenceRate,
-      }).select().single();
-
-      if (data) {
-        archiveEntry.id = data.id;
-      }
-    } catch (cloudErr) {
-      console.warn("[shoppingListService] Error syncing archive to Supabase:", cloudErr);
-    }
-  }
-
-  return archiveEntry;
-}
-
-/**
- * Deletes a single archived shopping list.
- */
-export async function deleteArchivedShoppingList(id: string, userId?: string): Promise<void> {
-  try {
-    const existing = await getArchivedShoppingLists();
-    const filtered = existing.filter((it) => it.id !== id);
-    await AsyncStorage.setItem(
-      SHOPPING_HISTORY_STORAGE_KEY,
-      JSON.stringify(filtered)
-    );
-  } catch (err) {
-    console.warn("[shoppingListService] Error deleting archived list:", err);
-  }
-
-  if (userId && !id.startsWith("archive_")) {
-    try {
-      await supabase.from("shopping_list_history").delete().eq("id", id).eq("user_id", userId);
-    } catch (err) {
-      console.warn("[shoppingListService] Error deleting cloud archive:", err);
-    }
-  }
-}
-
-/**
- * Clears shopping list both locally and on Supabase.
- * Automatically archives the list before clearing if items exist.
- */
-export async function clearShoppingList(
-  userId?: string,
-  rawToArchive?: string[],
-  sectionsToArchive?: ChecklistSection[]
 ): Promise<void> {
-  if (
-    (rawToArchive && rawToArchive.length > 0) ||
-    (sectionsToArchive && sectionsToArchive.length > 0)
-  ) {
-    await archiveCurrentShoppingList(
-      rawToArchive || [],
-      sectionsToArchive || [],
-      userId
-    );
-  }
+  if (!userId || newIngredients.length === 0) return;
+  const current = await loadShoppingList(userId);
+  const updatedRaw = [...current.rawIngredients, ...newIngredients];
+  await saveShoppingList(updatedRaw, current.sections, userId);
+}
+
+/**
+ * Clears active shopping list both locally and on Supabase.
+ */
+export async function clearShoppingList(userId?: string): Promise<void> {
+  if (!userId) return;
 
   try {
-    await AsyncStorage.removeItem(SHOPPING_RAW_STORAGE_KEY);
-    await AsyncStorage.removeItem(SHOPPING_CHECKLIST_STORAGE_KEY);
+    await AsyncStorage.removeItem(getRawStorageKey(userId));
+    await AsyncStorage.removeItem(getChecklistStorageKey(userId));
+    await AsyncStorage.removeItem(getRawCheckedStorageKey(userId));
+    await clearLastOptimizedHash(userId);
   } catch (err) {
     console.warn("[shoppingListService] Local clear error:", err);
   }
-
-  if (!userId) return;
 
   try {
     await supabase.from("shopping_lists").delete().eq("user_id", userId);
@@ -332,7 +306,7 @@ export async function fetchClientShoppingList(
       return null;
     }
 
-    const sections = Array.isArray(data.sections) ? (data.sections as ChecklistSection[]) : [];
+    const sections = Array.isArray(data.sections) ? (data.sections as unknown as ChecklistSection[]) : [];
     const raw = Array.isArray(data.raw_ingredients) ? (data.raw_ingredients as string[]) : [];
 
     return {

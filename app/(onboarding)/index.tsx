@@ -14,7 +14,7 @@ import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import * as ImageManipulator from 'expo-image-manipulator';
+import { prepareImageForUpload } from '../../utils/mediaUpload';
 import Toast from 'react-native-toast-message';
 import { useAuth } from '../../ctx/AuthContext';
 import { validateImageSafety } from '../../lib/gemini';
@@ -22,6 +22,7 @@ import { uploadAvatar } from '../../lib/storage';
 import { SexOption, useOnboarding } from '../../ctx/OnboardingContext';
 import { setIsIntentionalBackground } from '../_layout';
 import { showAppAlert } from '../../components/CustomAlert';
+import { triggerSaveTick } from '../../components/ui/SaveTickOverlay';
 import { useTheme } from '../../ctx/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -51,11 +52,11 @@ export default function IdentityScreen() {
     try {
       const asset = result.assets[0];
 
-      const manipResult = await ImageManipulator.manipulateAsync(
-        asset.uri,
-        [{ resize: { width: 500, height: 500 } }],
-        { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG, base64: true }
-      );
+      const manipResult = await prepareImageForUpload(asset.uri, {
+        maxWidth: 500,
+        compress: 0.7,
+        reportedSize: asset.fileSize,
+      });
 
       if (!manipResult.base64) {
         throw new Error('Could not process compressed image data.');
@@ -77,11 +78,7 @@ export default function IdentityScreen() {
       if (uploadedUrl) {
         setAvatarUrl(uploadedUrl);
         updateData({ avatarUrl: uploadedUrl });
-        Toast.show({
-          type: 'success',
-          text1: 'Avatar Uploaded',
-          text2: 'Your profile picture has been saved.',
-        });
+        triggerSaveTick();
       }
     } catch (err: any) {
       Toast.show({
@@ -206,14 +203,20 @@ export default function IdentityScreen() {
         <View style={styles.header}>
           <Text style={[styles.title, { color: colors.text }]}>Who Are You?</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Personalize your coaching profile with your core identity and photo.
+            Personalise your coaching profile with your core identity and photo.
           </Text>
         </View>
 
         {/* Profile Picture Upload */}
         <View style={styles.avatarSection}>
           <TouchableOpacity
-            style={styles.avatarButton}
+            style={[
+              styles.avatarButton,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.cardBorder,
+              },
+            ]}
             onPress={handlePickImage}
             disabled={isUploadingImage}
             activeOpacity={0.8}
@@ -222,8 +225,8 @@ export default function IdentityScreen() {
               <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
             ) : (
               <View style={styles.avatarPlaceholder}>
-                <Ionicons name="camera-outline" size={32} color="#4ade80" />
-                <Text style={styles.avatarPlaceholderText}>Add Photo</Text>
+                <Ionicons name="camera-outline" size={32} color={colors.primary} />
+                <Text style={[styles.avatarPlaceholderText, { color: colors.primary }]}>Add Photo</Text>
               </View>
             )}
 
@@ -233,11 +236,11 @@ export default function IdentityScreen() {
               </View>
             )}
 
-            <View style={styles.cameraBadge}>
-              <Ionicons name="cloud-upload" size={13} color="#020617" />
+            <View style={[styles.cameraBadge, { backgroundColor: colors.primary, borderColor: colors.card }]}>
+              <Ionicons name="cloud-upload" size={13} color={colors.background} />
             </View>
           </TouchableOpacity>
-          <Text style={styles.avatarCaption}>
+          <Text style={[styles.avatarCaption, { color: colors.textMuted }]}>
             Tap to upload avatar to Supabase Storage
           </Text>
         </View>
@@ -248,7 +251,7 @@ export default function IdentityScreen() {
             <View style={styles.inputGroupFlex}>
               <Text style={[styles.label, { color: colors.text }]}>First Name *</Text>
               <TextInput
-                className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
                 value={firstName}
                 onChangeText={setFirstName}
                 placeholder="Alex"
@@ -260,7 +263,7 @@ export default function IdentityScreen() {
             <View style={styles.inputGroupFlex}>
               <Text style={[styles.label, { color: colors.text }]}>Last Name</Text>
               <TextInput
-                className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
                 value={lastName}
                 onChangeText={setLastName}
                 placeholder="Smith"
@@ -273,7 +276,7 @@ export default function IdentityScreen() {
           <View style={styles.inputGroup}>
             <Text style={[styles.label, { color: colors.text }]}>Age *</Text>
             <TextInput
-              className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+              style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
               value={age}
               onChangeText={(text) => setAge(text.replace(/[^0-9]/g, ''))}
               placeholder="28"
@@ -330,7 +333,7 @@ export default function IdentityScreen() {
           activeOpacity={0.8}
         >
           <Text style={styles.primaryBtnText}>Continue to Metrics</Text>
-          <Ionicons name="arrow-forward" size={18} color="#020617" />
+          <Ionicons name="arrow-forward" size={18} color={colors.background} />
         </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -338,7 +341,7 @@ export default function IdentityScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#020617' },
+  container: { flex: 1, backgroundColor: '#0a0a0a' },
   scrollContent: { flexGrow: 1, padding: 24, paddingBottom: 48 },
   header: { marginBottom: 20 },
   title: { fontSize: 28, fontWeight: '800', color: '#f8fafc', marginBottom: 8 },
@@ -349,7 +352,7 @@ const styles = StyleSheet.create({
     width: 104,
     height: 104,
     borderRadius: 52,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#171717',
     borderWidth: 2,
     borderColor: '#334155',
     justifyContent: 'center',
@@ -358,7 +361,7 @@ const styles = StyleSheet.create({
   },
   avatarImage: { width: '100%', height: '100%', borderRadius: 52 },
   avatarPlaceholder: { alignItems: 'center', gap: 4 },
-  avatarPlaceholderText: { fontSize: 11, fontWeight: '700', color: '#4ade80' },
+  avatarPlaceholderText: { fontSize: 11, fontWeight: '700', color: "#10b981" },
   avatarOverlay: {
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(2, 6, 23, 0.7)',
@@ -369,7 +372,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 3,
     right: 3,
-    backgroundColor: '#4ade80',
+    backgroundColor: "#10b981",
     borderRadius: 13,
     width: 26,
     height: 26,
@@ -408,11 +411,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingVertical: 14,
   },
-  sexButtonActive: { backgroundColor: '#4ade80', borderColor: '#4ade80' },
+  sexButtonActive: { backgroundColor: "#10b981", borderColor: "#10b981" },
   sexButtonText: { fontSize: 14, fontWeight: '600', color: '#94a3b8' },
   sexButtonTextActive: { color: '#0a0a0a', fontWeight: '700' },
   primaryBtn: {
-    backgroundColor: '#4ade80',
+    backgroundColor: "#10b981",
     borderRadius: 14,
     paddingVertical: 16,
     paddingHorizontal: 20,

@@ -131,7 +131,7 @@ export default function MetricsScreen() {
                         <Ionicons
                           name={item.icon}
                           size={18}
-                          color={isSelected ? '#0a0a0a' : '#4ade80'}
+                          color={isSelected ? '#0a0a0a' : colors.primary}
                         />
                       </View>
                       <Text style={[styles.activityTitle, { color: isSelected ? colors.primary : colors.text }]}>
@@ -153,21 +153,21 @@ export default function MetricsScreen() {
 
         <View style={styles.buttonRow}>
           <TouchableOpacity
-            style={styles.secondaryBtn}
+            style={[styles.secondaryBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
             onPress={() => router.back()}
             activeOpacity={0.7}
           >
-            <Ionicons name="arrow-back" size={18} color="#94a3b8" />
-            <Text style={styles.secondaryBtnText}>Back</Text>
+            <Ionicons name="arrow-back" size={18} color={colors.textSecondary} />
+            <Text style={[styles.secondaryBtnText, { color: colors.textSecondary }]}>Back</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.primaryBtn, { flex: 2 }]}
+            style={[styles.primaryBtn, { flex: 2, backgroundColor: colors.primary }]}
             onPress={handleNext}
             activeOpacity={0.8}
           >
             <Text style={styles.primaryBtnText}>Continue to Nutrition</Text>
-            <Ionicons name="arrow-forward" size={18} color="#020617" />
+            <Ionicons name="arrow-forward" size={18} color={colors.background} />
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -176,7 +176,7 @@ export default function MetricsScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#020617' },
+  container: { flex: 1, backgroundColor: '#0a0a0a' },
   scrollContent: { flexGrow: 1, padding: 24, paddingBottom: 48, gap: 24 },
   header: { marginBottom: 4 },
   title: { fontSize: 28, fontWeight: '800', color: '#f8fafc', marginBottom: 8 },
@@ -186,15 +186,15 @@ const styles = StyleSheet.create({
   sectionSubtitle: { fontSize: 13, color: '#94a3b8', marginTop: -4 },
   activityCardsList: { gap: 12, marginTop: 4 },
   activityCard: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#171717',
     borderWidth: 1.5,
-    borderColor: '#1e293b',
+    borderColor: '#262626',
     borderRadius: 16,
     padding: 16,
     gap: 8,
   },
   activityCardSelected: {
-    borderColor: '#4ade80',
+    borderColor: "#10b981",
     backgroundColor: 'rgba(74, 222, 128, 0.08)',
   },
   cardHeaderRow: {
@@ -211,12 +211,12 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#1e293b',
+    backgroundColor: '#262626',
     justifyContent: 'center',
     alignItems: 'center',
   },
   activityIconCircleSelected: {
-    backgroundColor: '#4ade80',
+    backgroundColor: "#10b981",
   },
   activityTitle: {
     fontSize: 16,
@@ -224,7 +224,7 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
   },
   activityTitleSelected: {
-    color: '#4ade80',
+    color: "#10b981",
   },
   radioCircle: {
     width: 22,
@@ -236,13 +236,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   radioCircleSelected: {
-    borderColor: '#4ade80',
+    borderColor: "#10b981",
   },
   radioDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#4ade80',
+    backgroundColor: "#10b981",
   },
   activityDesc: {
     fontSize: 13,
@@ -258,7 +258,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   primaryBtn: {
-    backgroundColor: '#4ade80',
+    backgroundColor: "#10b981",
     borderRadius: 14,
     paddingVertical: 16,
     paddingHorizontal: 20,
@@ -273,9 +273,9 @@ const styles = StyleSheet.create({
     color: '#0a0a0a',
   },
   secondaryBtn: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#171717',
     borderWidth: 1,
-    borderColor: '#1e293b',
+    borderColor: '#262626',
     borderRadius: 14,
     paddingVertical: 16,
     paddingHorizontal: 18,

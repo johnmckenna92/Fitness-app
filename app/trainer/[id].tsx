@@ -293,7 +293,7 @@ export default function TrainerBioScreen() {
               color="#ffffff"
               style={{ marginRight: 8 }}
             />
-            <Text style={styles.chatBtnText}>Message AI Assistant</Text>
+            <Text style={styles.chatBtnText}>Message Intelligent Coach</Text>
           </TouchableOpacity>
         </ScrollView>
       )}

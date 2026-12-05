@@ -16,8 +16,10 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Linking from 'expo-linking';
 import { supabase } from '../../lib/supabase';
 import { showAppAlert } from '../../components/CustomAlert';
+import { useTheme } from '../../ctx/ThemeContext';
 
 export default function UpdatePasswordScreen() {
+  const { colors } = useTheme();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -115,21 +117,21 @@ export default function UpdatePasswordScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.kb}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={styles.content}>
-            <View style={styles.iconCircle}>
-              <Ionicons name="key-outline" size={36} color="#4ade80" />
+            <View style={[styles.iconCircle, { backgroundColor: colors.inputBg, borderColor: colors.primary }]}>
+              <Ionicons name="key-outline" size={36} color={colors.primary} />
             </View>
-            <Text style={styles.title}>Update Password</Text>
-            <Text style={styles.subtitle}>Enter and confirm your new password below.</Text>
+            <Text style={[styles.title, { color: colors.text }]}>Update Password</Text>
+            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Enter and confirm your new password below.</Text>
 
-            <View style={styles.inputWrapper}>
+            <View style={[styles.inputWrapper, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}>
               <TextInput
-                className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={styles.input}
+                style={[styles.input, { color: colors.text }]}
                 placeholder="New Password"
-                placeholderTextColor="#64748b"
+                placeholderTextColor={colors.textMuted}
                 value={newPassword}
                 onChangeText={setNewPassword}
                 secureTextEntry={!showPassword}
@@ -141,15 +143,15 @@ export default function UpdatePasswordScreen() {
                 onPress={() => setShowPassword(!showPassword)}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
-                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#94a3b8" />
+                <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={colors.textMuted} />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.inputWrapper}>
+            <View style={[styles.inputWrapper, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}>
               <TextInput
-                className="bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800" style={styles.input}
+                style={[styles.input, { color: colors.text }]}
                 placeholder="Confirm New Password"
-                placeholderTextColor="#64748b"
+                placeholderTextColor={colors.textMuted}
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 secureTextEntry={!showPassword}
@@ -158,13 +160,13 @@ export default function UpdatePasswordScreen() {
               />
             </View>
 
-            <TouchableOpacity style={styles.btn} onPress={handleUpdatePassword} disabled={loading}>
-              {loading ? <ActivityIndicator color="#020617" /> : <Text style={styles.btnText}>Update Password</Text>}
+            <TouchableOpacity style={[styles.btn, { backgroundColor: colors.primary }]} onPress={handleUpdatePassword} disabled={loading}>
+              {loading ? <ActivityIndicator color={colors.background} /> : <Text style={[styles.btnText, { color: colors.background }]}>Update Password</Text>}
             </TouchableOpacity>
 
             <View style={styles.footer}>
               <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
-                <Text style={styles.linkText}>Back to Sign In</Text>
+                <Text style={[styles.linkText, { color: colors.primary }]}>Back to Sign In</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -175,7 +177,7 @@ export default function UpdatePasswordScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0a0a' },
+  container: { flex: 1 },
   kb: { flex: 1 },
   scroll: { flexGrow: 1, padding: 24, justifyContent: 'center' },
   content: { flex: 1, justifyContent: 'center' },
@@ -183,35 +185,30 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: '#18181b',
     borderWidth: 2,
-    borderColor: '#4ade80',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 20,
     alignSelf: 'center',
   },
-  title: { fontSize: 28, fontWeight: 'bold', color: '#f8fafc', marginBottom: 8, textAlign: 'center' },
-  subtitle: { fontSize: 15, color: '#94a3b8', lineHeight: 22, marginBottom: 28, textAlign: 'center' },
+  title: { fontSize: 28, fontWeight: 'bold', marginBottom: 8, textAlign: 'center' },
+  subtitle: { fontSize: 15, lineHeight: 22, marginBottom: 28, textAlign: 'center' },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#18181b',
-    borderColor: '#27272a',
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 12,
     marginBottom: 16,
     paddingHorizontal: 16,
   },
   input: {
     flex: 1,
-    color: '#f8fafc',
     paddingVertical: 16,
     fontSize: 16,
+    backgroundColor: 'transparent',
   },
   eyeBtn: { padding: 4 },
   btn: {
-    backgroundColor: '#4ade80',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -219,6 +216,6 @@ const styles = StyleSheet.create({
   },
   btnText: { color: '#0a0a0a', fontSize: 16, fontWeight: 'bold' },
   footer: { alignItems: 'center', marginTop: 24 },
-  linkText: { color: '#4ade80', fontSize: 14, fontWeight: '600' },
+  linkText: { fontSize: 14, fontWeight: '600' },
 });
 

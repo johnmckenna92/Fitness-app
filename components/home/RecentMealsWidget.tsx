@@ -1,64 +1,47 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import React, { useCallback, useState } from "react";
+import { ArrowRight, Utensils } from "lucide-react-native";
+import React, { useCallback, useMemo } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useAuth } from "../../ctx/AuthContext";
-import { supabase } from "../../lib/supabase";
+import { useAppStore } from "../../store/useAppStore";
 
 interface RecentMealsWidgetProps {
   maxItems?: number;
 }
 
-interface MealItem {
-  id: string;
-  food_name: string;
-  meal_type: string;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fats: number;
-  logged_at: string;
-}
-
-export default function RecentMealsWidget({ maxItems = 4 }: RecentMealsWidgetProps) {
+export default function RecentMealsWidget({ maxItems = 3 }: RecentMealsWidgetProps) {
   const { session } = useAuth();
-  const [meals, setMeals] = useState<MealItem[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const loadRecentMeals = useCallback(async () => {
-    if (!session?.user?.id) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const { data, error } = await supabase
-        .from("daily_logs")
-        .select("id, food_name, meal_type, calories, protein, carbs, fats, logged_at")
-        .eq("user_id", session.user.id)
-        .order("logged_at", { ascending: false })
-        .limit(maxItems);
-
-      if (!error && data) {
-        setMeals(data as MealItem[]);
-      }
-    } catch (err) {
-      console.warn("[RecentMealsWidget] Fetch error:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [session, maxItems]);
+  const selectedDate = useAppStore((s) => s.selectedDate);
+  const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
+  const loadDailyLogsForDate = useAppStore((s) => s.loadDailyLogsForDate);
+  const isLoading = useAppStore((s) => s.isLoadingLogs);
+  const displayLimit = Math.min(maxItems, 3);
 
   useFocusEffect(
     useCallback(() => {
-      loadRecentMeals();
-    }, [loadRecentMeals])
+      if (session?.user?.id) {
+        void loadDailyLogsForDate(session.user.id, selectedDate);
+      }
+    }, [session, selectedDate, loadDailyLogsForDate])
   );
+
+  const allLogsForDate = useMemo(
+    () => dailyLogsByDate[selectedDate] ?? [],
+    [dailyLogsByDate, selectedDate]
+  );
+  const totalCount = allLogsForDate.length;
+  const meals = useMemo(
+    () => allLogsForDate.slice(-displayLimit).reverse(),
+    [allLogsForDate, displayLimit]
+  );
+  const loading = isLoading && totalCount === 0;
 
   return (
     <View className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-5 shadow-sm">
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
-          <Text style={styles.icon}>🥗</Text>
+          <Utensils size={16} color="#10b981" />
           <Text className="text-xs font-extrabold text-zinc-500 dark:text-zinc-400 tracking-wider">
             RECENT FOOD LOGS
           </Text>
@@ -105,6 +88,19 @@ export default function RecentMealsWidget({ maxItems = 4 }: RecentMealsWidgetPro
               </View>
             </View>
           ))}
+
+          {totalCount > 3 && (
+            <TouchableOpacity
+              onPress={() => router.push("/(tabs)/log-food" as any)}
+              activeOpacity={0.8}
+              className="mt-3 flex-row items-center justify-center gap-2 rounded-2xl bg-zinc-950 dark:bg-zinc-950 border border-zinc-800 py-2.5 px-4"
+            >
+              <Text className="text-xs font-bold text-zinc-100">
+                View all ({totalCount}) logged items
+              </Text>
+              <ArrowRight size={14} color="#10b981" />
+            </TouchableOpacity>
+          )}
         </View>
       )}
     </View>

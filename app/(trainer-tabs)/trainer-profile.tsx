@@ -11,8 +11,8 @@ export default function TrainerProfileScreen() {
 
   const handleInviteClient = async () => {
     if (!profile?.id) return;
-    const inviteUrl = `https://fitnessapp.com/signup?coach_id=${profile.id}`;
-    const message = `Join my coaching roster on PerformanceArchive: ${inviteUrl}`;
+    const inviteUrl = `https://macrostack.co.uk/signup?coach_id=${profile.id}`;
+    const message = `Join my coaching roster on MacroStack: ${inviteUrl}`;
     try {
       await Share.share({
         message,
@@ -56,7 +56,7 @@ export default function TrainerProfileScreen() {
             onPress={handleInviteClient}
             activeOpacity={0.8}
           >
-            <Ionicons name="share-social-outline" size={20} color="#020617" />
+            <Ionicons name="share-social-outline" size={20} color={colors.background} />
             <Text style={styles.actionButtonText}>Invite Client</Text>
           </TouchableOpacity>
 
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   actionButtonText: {
-    color: '#020617',
+    color: '#0a0a0a',
     fontSize: 15,
     fontWeight: '700',
   },

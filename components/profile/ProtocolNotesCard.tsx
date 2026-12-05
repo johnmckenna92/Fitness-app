@@ -50,7 +50,7 @@ export function ProtocolNotesCard({
             <Text style={[styles.pillText, { color: colors.primaryText }]}>PRO ATHLETE</Text>
           </View>
         ) : (
-          <View style={[styles.pill, { backgroundColor: isDark ? "#1e293b" : "#f1f5f9", borderColor: colors.borderSubtle }]}>
+          <View style={[styles.pill, { backgroundColor: isDark ? "#262626" : "#f1f5f9", borderColor: colors.borderSubtle }]}>
             <Ionicons name="lock-closed" size={11} color={colors.textSecondary} style={{ marginRight: 4 }} />
             <Text style={[styles.pillText, { color: colors.textSecondary }]}>PRO ONLY</Text>
           </View>
@@ -59,12 +59,12 @@ export function ProtocolNotesCard({
 
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
         {isTrainerLinked
-          ? "Guidelines and dietary rules prescribed by your coach. Gemini strictly adheres to these rules."
-          : "Your custom coaching rules, dietary constraints, and OCR guidelines. Gemini strictly adheres to these rules."}
+          ? "Guidelines and dietary rules prescribed by your coach. The system strictly adheres to these rules."
+          : "Your custom coaching rules, dietary constraints, and processing guidelines. The system strictly adheres to these rules."}
       </Text>
 
       {isTrainerLinked ? (
-        <View style={[styles.readOnlyContainer, { backgroundColor: isDark ? "#020617" : "#f8fafc", borderColor: colors.borderSubtle }]}>
+        <View style={[styles.readOnlyContainer, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
           <View style={styles.readOnlyHeader}>
             <Ionicons name="lock-closed-outline" size={13} color={colors.textSecondary} />
             <Text style={[styles.readOnlyHeaderLabel, { color: colors.textSecondary }]}>
@@ -89,7 +89,7 @@ export function ProtocolNotesCard({
           />
           <View style={styles.footerRow}>
             <Text style={[styles.helperText, { color: colors.textMuted }]}>
-              AI advice and recipe screening strictly enforce these protocol rules.
+              Smart advice and recipe screening strictly enforce these protocol rules.
             </Text>
             {onScanPlan && (
               <TouchableOpacity
@@ -111,7 +111,7 @@ export function ProtocolNotesCard({
           </View>
         </View>
       ) : (
-        <View style={[styles.lockedBox, { backgroundColor: isDark ? "#020617" : "#f8fafc", borderColor: colors.borderSubtle }]}>
+        <View style={[styles.lockedBox, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
           <Ionicons name="lock-closed" size={20} color={colors.primaryText} />
           <Text style={[styles.lockedTitle, { color: colors.text }]}>Upgrade to Pro for Protocol Guidance</Text>
         </View>

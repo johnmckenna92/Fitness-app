@@ -1,11 +1,12 @@
-import { createClient } from "jsr:@supabase/supabase-js@^2.45.4";
+import { createClient } from "jsr:@supabase/supabase-js@^2";
+import { getCorsHeaders } from "../_shared/cors.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const ALLOWED_FATSECRET_METHODS = new Set([
+  "foods.search",
+  "foods.search.v2",
+  "food.get.v2",
+  "food.find_id_for_barcode",
+]);
 
 /**
  * Enforces HTTPS for image URLs to comply with iOS ATS and Android Cleartext security policies.
@@ -81,10 +82,12 @@ function extractImageUrl(foodObj: any): string | null {
 }
 
 Deno.serve(async (req: Request) => {
-  // 1. Handle OPTIONS requests immediately to return standard CORS headers
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
+
+  let isBarcodeRequest = false;
 
   // Global try/catch block ensuring all errors include CORS headers
   try {
@@ -109,47 +112,34 @@ Deno.serve(async (req: Request) => {
     let body: any = {};
     try {
       body = JSON.parse(rawText);
-    } catch (parseErr) {
-      console.error("JSON Parse Error on incoming body:", parseErr);
+    } catch (parseErr: any) {
+      console.error("JSON Parse Error on incoming body:", parseErr?.stack || parseErr, "Raw Text:", rawText);
     }
 
     const barcode = body.barcode || body.barcode_number || body.upc || body.gtin;
+    if (barcode) {
+      isBarcodeRequest = true;
+    }
     const query = body.query || body.search || body.search_expression;
     const foodIdParam = body.food_id || body.foodId;
 
     if (!barcode && !query && !foodIdParam && !body.method) {
-      console.error("Validation failed. Parsed body was:", body);
-      return new Response(
-        JSON.stringify({
-          error: "Missing required 'barcode', 'query', or 'food_id' parameter in request body",
-          receivedText: rawText
-        }),
-        {
-          status: 400,
-          headers: {
-            ...corsHeaders,
-            "Content-Type": "application/json",
-          },
-        }
+      return Response.json(
+        { error: "Missing required 'barcode', 'query', or 'food_id' parameter in request body" },
+        { status: 400, headers: corsHeaders }
       );
     }
 
     // Server-Side Rate Limiter via atomic increment_rate_limit RPC (10 requests per 60 seconds)
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
-      return new Response(
-        JSON.stringify({ error: "Missing Authorization header" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return Response.json({ error: "Missing Authorization header" }, { status: 401, headers: corsHeaders });
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
     if (!supabaseUrl || !supabaseAnonKey) {
-      return new Response(
-        JSON.stringify({ error: "Missing Supabase environment variables." }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return Response.json({ error: "Server configuration error." }, { status: 500, headers: corsHeaders });
     }
 
     const supabase = createClient(
@@ -164,10 +154,7 @@ Deno.serve(async (req: Request) => {
     if (!authErr && userData?.user) {
       userId = userData.user.id;
     } else {
-      return new Response(
-        JSON.stringify({ error: "Unauthorized" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+      return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders });
     }
 
     if (userId) {
@@ -184,10 +171,10 @@ Deno.serve(async (req: Request) => {
       if (rpcError) {
         console.error("Rate limit check error:", rpcError);
       } else if (allowed === false) {
-        return new Response("Too Many Requests", {
-          status: 429,
-          headers: corsHeaders,
-        });
+        return Response.json(
+          { error: "Too Many Requests. Please wait a moment before trying again." },
+          { status: 429, headers: corsHeaders }
+        );
       }
     }
 
@@ -200,26 +187,118 @@ Deno.serve(async (req: Request) => {
       scope: "basic",
     });
 
-    const tokenResponse = await fetch(tokenUrl, {
-      method: "POST",
-      client: proxyClient, // <-- PROXY ROUTING
-      headers: {
-        "Authorization": `Basic ${basicAuth}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: tokenParams.toString(),
-    });
+    async function tryOpenFoodFactsFallback(rawBarcode: any) {
+      const cleanBarcode = String(rawBarcode || "").trim();
+      if (!cleanBarcode) return null;
+      try {
+        const offRes = await fetch(
+          `https://world.openfoodfacts.org/api/v2/product/${cleanBarcode}`,
+          { signal: AbortSignal.timeout(6000) }
+        );
+        const offData = await offRes.json();
+        if (offData.status === 1 && offData.product) {
+          const p = offData.product;
+          const n = p.nutriments || {};
+          const mappedFood: any = {
+            food_id: String(cleanBarcode),
+            food_name: p.product_name || "Unknown Product",
+            brand_name: p.brands || "Unknown Brand",
+            food_type: "Brand",
+            image_url: enforceHttps(p.image_url || p.image_front_url || null),
+            servings: {
+              serving: [
+                {
+                  serving_description:
+                    "100 " + (p.nutrition_data_per === "100ml" ? "ml" : "g"),
+                  metric_serving_amount: "100.000",
+                  metric_serving_unit:
+                    p.nutrition_data_per === "100ml" ? "ml" : "g",
+                  calories: String(n["energy-kcal_100g"] || 0),
+                  carbohydrate: String(n.carbohydrates_100g || 0),
+                  protein: String(n.proteins_100g || 0),
+                  fat: String(n.fat_100g || 0),
+                  saturated_fat: String(n["saturated-fat_100g"] || 0),
+                  sugar: String(n.sugars_100g || 0),
+                  sodium: String((n.sodium_100g || 0) * 1000),
+                },
+              ],
+            },
+          };
+          if (p.serving_quantity) {
+            mappedFood.servings.serving.unshift({
+              serving_description:
+                p.serving_size ||
+                `${p.serving_quantity} ${p.serving_quantity_unit || "g"}`,
+              metric_serving_amount: String(p.serving_quantity),
+              metric_serving_unit: p.serving_quantity_unit || "g",
+              calories: String(n["energy-kcal_serving"] || 0),
+              carbohydrate: String(n.carbohydrates_serving || 0),
+              protein: String(n.proteins_serving || 0),
+              fat: String(n.fat_serving || 0),
+              saturated_fat: String(n["saturated-fat_serving"] || 0),
+              sugar: String(n.sugars_serving || 0),
+              sodium: String((n.sodium_serving || 0) * 1000),
+            });
+          }
+          return mappedFood;
+        }
+      } catch (offErr) {
+        console.error("OpenFoodFacts fallback lookup failed:", offErr);
+      }
+      return null;
+    }
+
+    let tokenResponse: Response;
+    try {
+      tokenResponse = await fetch(tokenUrl, {
+        method: "POST",
+        client: proxyClient, // <-- PROXY ROUTING
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          "Authorization": `Basic ${basicAuth}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: tokenParams.toString(),
+      });
+    } catch (fetchErr: any) {
+      console.error("FatSecret OAuth proxy fetch error:", fetchErr?.stack || fetchErr);
+      if (barcode) {
+        const offFood = await tryOpenFoodFactsFallback(barcode);
+        if (offFood) {
+          return new Response(JSON.stringify({ food: offFood }), {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+      }
+      return new Response(
+        JSON.stringify({
+          error: "Food database is temporarily unreachable. Please try again later.",
+        }),
+        {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
+    }
 
     if (!tokenResponse.ok) {
       const errText = await tokenResponse.text();
+      console.error(
+        "FatSecret OAuth 2.0 authentication failed. HTTP status:",
+        tokenResponse.status,
+        "Error text:",
+        errText
+      );
       return new Response(
         JSON.stringify({
-          error: "Failed to authenticate with FatSecret OAuth 2.0 service",
-          status: tokenResponse.status,
-          details: errText,
+          error: "Failed to authenticate with FatSecret OAuth 2.0 service.",
         }),
         {
-          status: tokenResponse.status,
+          status: 200,
           headers: {
             ...corsHeaders,
             "Content-Type": "application/json",
@@ -232,11 +311,12 @@ Deno.serve(async (req: Request) => {
     const accessToken = tokenData.access_token;
 
     if (!accessToken) {
+      console.error("No access_token returned by FatSecret OAuth endpoint. Response data:", tokenData);
       throw new Error("No access_token returned by FatSecret OAuth endpoint");
     }
 
     // Strict parameter isolation per method to prevent FatSecret 400 parameter mismatch errors
-    let method = body.method;
+    let method = typeof body.method === "string" ? body.method.trim() : "";
     if (!method) {
       if (barcode) {
         method = "food.find_id_for_barcode";
@@ -247,42 +327,111 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    const apiParams = new URLSearchParams({
-      method,
-      format: "json",
-    });
-
-    if (method === "food.find_id_for_barcode") {
-      apiParams.set("barcode", String(barcode));
-    } else if (method === "food.get.v2") {
-      apiParams.set("food_id", String(foodIdParam || barcode));
-    } else if (method === "foods.search") {
-      apiParams.set("search_expression", String(query || ""));
-      apiParams.set("max_results", String(body.max_results || 15));
-      if (body.page_number !== undefined) {
-        apiParams.set("page_number", String(body.page_number));
-      }
-    } else if (body.params) {
-      for (const [k, v] of Object.entries(body.params)) {
-        if (v !== undefined && v !== null) {
-          apiParams.set(k, String(v));
-        }
-      }
+    if (!ALLOWED_FATSECRET_METHODS.has(method)) {
+      return Response.json(
+        { error: "Unsupported lookup method." },
+        { status: 400, headers: corsHeaders }
+      );
     }
 
-    const apiUrl = new URL("https://platform.fatsecret.com/rest/server.api");
-    apiUrl.search = apiParams.toString();
+    let apiUrl: URL;
 
-    // Make FatSecret Data Request routing through the proxy
-    const apiResponse = await fetch(apiUrl.toString(), {
-      method: "GET",
-      client: proxyClient, // <-- PROXY ROUTING
-      headers: {
-        "Authorization": `Bearer ${accessToken}`,
-      },
-    });
+    if (method === "food.find_id_for_barcode") {
+      const cleanBarcode = String(barcode).trim();
+      const paddedBarcode = cleanBarcode.length <= 13 ? cleanBarcode.padStart(13, "0") : cleanBarcode;
+      apiUrl = new URL("https://platform.fatsecret.com/rest/food/barcode/find-by-id/v1");
+      apiUrl.searchParams.set("barcode", paddedBarcode);
+      apiUrl.searchParams.set("format", "json");
+    } else {
+      const apiParams = new URLSearchParams({
+        method,
+        format: "json",
+      });
 
-    const data = await apiResponse.json();
+      if (method === "food.get.v2") {
+        apiParams.set("food_id", String(foodIdParam || barcode));
+      } else if (method === "foods.search" || method === "foods.search.v2") {
+        apiParams.set("search_expression", String(query || ""));
+        apiParams.set("max_results", String(Math.min(50, Math.max(1, Number(body.max_results) || 15))));
+        if (body.page_number !== undefined) {
+          apiParams.set("page_number", String(Math.max(0, Number(body.page_number) || 0)));
+        }
+        apiParams.set("region", body.region || "GB");
+        apiParams.set("language", body.language || "en");
+      }
+
+      apiUrl = new URL("https://platform.fatsecret.com/rest/server.api");
+      apiUrl.search = apiParams.toString();
+    }
+
+    // Make FatSecret Data Request routing through the proxy wrapped in try/catch to prevent uncaught 502 crash
+    let apiResponse: Response;
+    let errorText: string = "";
+    let data: any;
+
+    try {
+      apiResponse = await fetch(apiUrl.toString(), {
+        method: "GET",
+        client: proxyClient, // <-- PROXY ROUTING
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          "Authorization": `Bearer ${accessToken}`,
+        },
+      });
+
+      errorText = await apiResponse.text();
+      if (!apiResponse.ok) {
+        console.error(
+          "FatSecret API Error:",
+          "HTTP status:",
+          apiResponse.status,
+          "Method:",
+          method,
+          "URL:",
+          apiUrl.toString(),
+          "Raw error text:",
+          errorText
+        );
+      }
+
+      try {
+        data = JSON.parse(errorText);
+      } catch (jsonErr: any) {
+        console.error(
+          "JSON parse error on FatSecret API response:",
+          jsonErr?.stack || jsonErr,
+          "Raw errorText:",
+          errorText
+        );
+        data = { error: { message: errorText } };
+      }
+    } catch (fetchErr: any) {
+      console.error("FatSecret API proxy fetch error:", fetchErr?.stack || fetchErr);
+      if (barcode) {
+        const offFood = await tryOpenFoodFactsFallback(barcode);
+        if (offFood) {
+          return new Response(JSON.stringify({ food: offFood }), {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+      }
+      const userFacingErr = barcode
+        ? "We couldn't find this barcode right now. Please try searching by name."
+        : "Failed to connect to food database. Please try again.";
+      return new Response(
+        JSON.stringify({
+          error: userFacingErr,
+        }),
+        {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
+    }
 
     if (!apiResponse.ok || data?.error) {
       const errMsg =
@@ -290,38 +439,29 @@ Deno.serve(async (req: Request) => {
         (typeof data?.error === "string" ? data.error : null) ||
         `FatSecret API returned error status HTTP ${apiResponse.status}`;
 
+      console.error(
+        "FatSecret API request failed:",
+        "Status:",
+        apiResponse.status,
+        "Method:",
+        method,
+        "Parsed error message:",
+        errMsg,
+        "Raw error text:",
+        errorText,
+        "Full parsed response:",
+        data
+      );
+
       // Gracefully handle IP whitelisting errors (Error 21)
       if (
         data?.error?.code === 21 ||
         errMsg.toLowerCase().includes("invalid ip address")
       ) {
-        console.error("[FatSecret IP Whitelisting Rejection] Code 21:", errMsg);
+        console.error("[FatSecret IP Whitelisting Rejection] Code 21:", errMsg, "Raw text:", errorText);
         return new Response(
           JSON.stringify({
-            error: "FatSecret API: Invalid IP address detected (Code 21). Ensure IP Restriction is disabled in platform.fatsecret.com.",
-            code: 21,
-            circuit_breaker: true,
-            food: null,
-            foods: { food: [] },
-          }),
-          {
-            status: 429,
-            headers: {
-              ...corsHeaders,
-              "Content-Type": "application/json",
-            },
-          }
-        );
-      }
-
-      // Gracefully handle "Invalid barcode" or not found cases as 200 with empty food payload
-      if (
-        data?.error?.code === 8 ||
-        errMsg.toLowerCase().includes("invalid barcode") ||
-        errMsg.toLowerCase().includes("not found")
-      ) {
-        return new Response(
-          JSON.stringify({
+            error: "Food database is temporarily unavailable. Please try again later.",
             food: null,
             foods: { food: [] },
           }),
@@ -335,13 +475,35 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      // Gracefully handle "Invalid barcode" or not found cases as 200 with OpenFoodFacts fallback
+      if (
+        data?.error?.code === 8 ||
+        errMsg.toLowerCase().includes("invalid barcode") ||
+        errMsg.toLowerCase().includes("not found")
+      ) {
+        if (barcode) {
+          const offFood = await tryOpenFoodFactsFallback(barcode);
+          if (offFood) {
+            return Response.json({ food: offFood }, { status: 200, headers: corsHeaders });
+          }
+        }
+
+        return Response.json(
+          { food: null, foods: { food: [] } },
+          { status: 200, headers: corsHeaders }
+        );
+      }
+
+      const clientErrorMsg = barcode
+        ? "We couldn't find this barcode right now. Please try searching by name."
+        : "We couldn't complete the search right now. Please try searching by name.";
+
       return new Response(
         JSON.stringify({
-          error: errMsg,
-          details: data,
+          error: clientErrorMsg,
         }),
         {
-          status: apiResponse.status !== 200 ? apiResponse.status : 502,
+          status: 200,
           headers: {
             ...corsHeaders,
             "Content-Type": "application/json",
@@ -352,7 +514,7 @@ Deno.serve(async (req: Request) => {
 
     // If barcode lookup returned a food_id, fetch nutritional details for complete food info
     let foodDetails = null;
-    const foodId = data?.food_id?.value;
+    const foodId = data?.food_id?.value ?? (typeof data?.food_id === "string" || typeof data?.food_id === "number" ? String(data.food_id) : null);
 
     if (foodId && foodId !== "0" && method === "food.find_id_for_barcode") {
       try {
@@ -366,6 +528,7 @@ Deno.serve(async (req: Request) => {
         const detailRes = await fetch(detailUrl.toString(), {
           method: "GET",
           client: proxyClient, // <-- PROXY ROUTING
+          signal: AbortSignal.timeout(8000),
           headers: {
             "Authorization": `Bearer ${accessToken}`,
           },
@@ -373,9 +536,24 @@ Deno.serve(async (req: Request) => {
 
         if (detailRes.ok) {
           foodDetails = await detailRes.json();
+        } else {
+          const detailErrorText = await detailRes.text();
+          console.error(
+            "Could not retrieve extended food details for food_id:",
+            foodId,
+            "Status:",
+            detailRes.status,
+            "Raw detail error text:",
+            detailErrorText
+          );
         }
-      } catch (detailError) {
-        console.warn("Could not retrieve extended food details for food_id:", foodId, detailError);
+      } catch (detailError: any) {
+        console.error(
+          "Exception retrieving extended food details for food_id:",
+          foodId,
+          "Stack:",
+          detailError?.stack || detailError
+        );
       }
     }
 
@@ -407,7 +585,7 @@ Deno.serve(async (req: Request) => {
     }
 
     return new Response(JSON.stringify(responsePayload), {
-      status: apiResponse.status,
+      status: 200,
       headers: {
         ...corsHeaders,
         "Content-Type": "application/json",
@@ -415,14 +593,16 @@ Deno.serve(async (req: Request) => {
     });
   } catch (error) {
     const err = error as Error;
-    console.error("FATAL FATSECRET EXCEPTION CAUGHT:", err.message, err.stack);
+    console.error("FATAL FATSECRET EXCEPTION CAUGHT:", err.message, "Stack:", err.stack, "Full Error:", err);
+    const clientErrMsg = isBarcodeRequest
+      ? "We couldn't find this barcode right now. Please try searching by name."
+      : "An unexpected error occurred during food lookup. Please try searching by name.";
     return new Response(
       JSON.stringify({
-        error: err.message || "An unexpected error occurred during FatSecret lookup",
-        stack: err.stack
+        error: clientErrMsg,
       }),
       {
-        status: 500,
+        status: 200,
         headers: {
           ...corsHeaders,
           "Content-Type": "application/json",

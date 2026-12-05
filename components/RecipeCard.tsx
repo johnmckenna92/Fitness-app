@@ -10,6 +10,8 @@ import { getCombinedTotalTime, getMacrosPerServing } from "../utils/formatters";
 interface RecipeCardProps {
   recipe: Recipe;
   onAddToProtocol: (recipe: Recipe) => void;
+  isBookmarked?: boolean;
+  onToggleBookmark?: (recipe: Recipe) => void;
 }
 
 function resolveSecureCover(recipe: Recipe): string | null {
@@ -34,7 +36,12 @@ function resolveSecureCover(recipe: Recipe): string | null {
   return trimmed;
 }
 
-export function RecipeCard({ recipe, onAddToProtocol }: RecipeCardProps) {
+export function RecipeCard({
+  recipe,
+  onAddToProtocol,
+  isBookmarked = false,
+  onToggleBookmark,
+}: RecipeCardProps) {
   const { colors } = useTheme();
   const { calories, protein } = getMacrosPerServing(recipe);
   const coverImage = resolveSecureCover(recipe);
@@ -69,10 +76,37 @@ export function RecipeCard({ recipe, onAddToProtocol }: RecipeCardProps) {
             </View>
           )}
 
+          {onToggleBookmark && (
+            <TouchableOpacity
+              onPress={(e) => {
+                e.stopPropagation();
+                onToggleBookmark(recipe);
+              }}
+              activeOpacity={0.8}
+              style={styles.bookmarkBtn}
+              accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark recipe"}
+            >
+              <Ionicons
+                name={isBookmarked ? "bookmark" : "bookmark-outline"}
+                size={18}
+                color={isBookmarked ? colors.primary : "#ffffff"}
+              />
+            </TouchableOpacity>
+          )}
+
           {Boolean(timeFormatted) && (
             <View style={styles.cookTimeTag} className="absolute bottom-2.5 left-2.5 flex-row items-center gap-1 bg-black/75 py-1 px-2 rounded-lg">
               <Ionicons name="time-outline" size={12} color="#ffffff" />
               <Text style={styles.cookTimeTagText} className="text-white text-[11px] font-bold">{timeFormatted}</Text>
+            </View>
+          )}
+
+          {typeof recipe.similarity === "number" && recipe.similarity > 0 && (
+            <View style={[styles.cookTimeTag, { right: 10, left: undefined }]} className="absolute bottom-2.5 right-2.5 flex-row items-center gap-1 bg-emerald-600/90 py-1 px-2 rounded-lg">
+              <Ionicons name="checkmark-circle-outline" size={11} color="#ffffff" />
+              <Text style={styles.cookTimeTagText} className="text-white text-[11px] font-bold">
+                {Math.round(recipe.similarity * 100)}% Match
+              </Text>
             </View>
           )}
         </View>
@@ -101,13 +135,11 @@ export function RecipeCard({ recipe, onAddToProtocol }: RecipeCardProps) {
             </View>
 
             <TouchableOpacity
-              style={styles.actionBtn}
-              className="flex-row items-center justify-center gap-1.5 py-2.5 px-3.5 rounded-xl bg-[#4ade80] active:opacity-80"
+              style={[styles.actionBtn, { backgroundColor: colors.primary }]}
               activeOpacity={0.8}
               onPress={() => onAddToProtocol(recipe)}
             >
-              <Ionicons name="add" size={16} color="#0a0a0a" />
-              <Text style={styles.actionBtnText} className="text-[#0a0a0a] text-xs font-extrabold tracking-wide">Add to List</Text>
+              <Text style={[styles.actionBtnText, { color: "#ffffff" }]}>Add to List</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -155,6 +187,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 8,
+  },
+  bookmarkBtn: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(2, 6, 23, 0.72)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   cookTimeTagText: {
     color: "#ffffff",

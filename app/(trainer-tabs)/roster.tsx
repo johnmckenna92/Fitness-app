@@ -11,12 +11,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import Toast from 'react-native-toast-message';
 import { useTheme } from '../../ctx/ThemeContext';
 import { useAuth, Profile } from '../../ctx/AuthContext';
 import { supabase } from '../../lib/supabase';
 import { DailyLog } from '../../types/database';
 import { ClientCard, calculateClientRAG } from '../../components/trainer/ClientCard';
+import { triggerSaveTick } from '../../components/ui/SaveTickOverlay';
 
 export default function TrainerRosterScreen() {
   const { colors } = useTheme();
@@ -111,14 +111,8 @@ export default function TrainerRosterScreen() {
     fetchRosterData();
   };
 
-  const handleNudge = (client: Profile) => {
-    const name = client.full_name || 'Client';
-    Toast.show({
-      type: 'success',
-      text1: `Nudge Sent to ${name}`,
-      text2: 'Adherence check-in notification dispatched.',
-      visibilityTime: 3000,
-    });
+  const handleNudge = (_client: Profile) => {
+    triggerSaveTick();
   };
 
   const stats = useMemo(() => {
@@ -179,8 +173,8 @@ export default function TrainerRosterScreen() {
 
   const handleInviteClient = async () => {
     if (!trainerId) return;
-    const inviteUrl = `https://fitnessapp.com/signup?coach_id=${trainerId}`;
-    const message = `Join my coaching roster on PerformanceArchive: ${inviteUrl}`;
+    const inviteUrl = `https://macrostack.co.uk/signup?coach_id=${trainerId}`;
+    const message = `Join my coaching roster on MacroStack: ${inviteUrl}`;
     try {
       await Share.share({
         message,

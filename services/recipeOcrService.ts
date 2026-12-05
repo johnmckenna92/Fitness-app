@@ -103,8 +103,8 @@ export async function syncToFatSecretPipeline(
     if (proxyRes.ok) {
       proxySuccess = true;
     }
-  } catch (proxyErr) {
-    console.warn("[FatSecretProxy] 34.63.211.58:7777 unreachable or timed out, syncing directly to Supabase:", proxyErr);
+  } catch {
+    console.warn("[FoodLookup] Fallback sync to database.");
   }
 
   // 2. Persist to Supabase daily_logs to ensure offline-first durability

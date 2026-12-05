@@ -1,153 +1,277 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect } from "react";
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Footprints } from "lucide-react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
+import { useTheme } from "../../ctx/ThemeContext";
+import { getLocalDateString } from "../../services/dailyLogsService";
 import { useAppStore } from "../../store/useAppStore";
+import { getRollingActivityCache } from "../../utils/dynamicActivity";
+import { openWearablePermissionsSettings } from "../../utils/wearableSync";
 
 interface StepsRAGWidgetProps {
   colorScheme?: string;
   stepTarget?: number;
+  compact?: boolean;
 }
 
 export default function StepsRAGWidget({ stepTarget = 10000 }: StepsRAGWidgetProps) {
-  const { session } = useAuth();
-  const { stepsRAG, localSteps, isSyncingHealth, syncHealth, healthSyncError } = useAppStore();
+  const { session, profile } = useAuth();
+  const { colors, isDark } = useTheme();
+  const effectiveStepTarget = profile?.step_goal ?? stepTarget ?? 10000;
+  const lastTargetRef = useRef<number>(effectiveStepTarget);
+  const {
+    stepsRAG,
+    localSteps,
+    dailyStepsByDate,
+    isSyncingHealth,
+    syncHealth,
+    healthSyncError,
+    healthSyncStatus,
+    selectedDate,
+  } = useAppStore();
+
+  const isToday = selectedDate === getLocalDateString();
+  const [historicalSteps, setHistoricalSteps] = useState<number | null>(null);
 
   useEffect(() => {
-    if (session?.user?.id && !stepsRAG) {
-      syncHealth(session.user.id, stepTarget);
+    if (isToday || !profile?.id || typeof dailyStepsByDate[selectedDate] === "number") {
+      return;
     }
-  }, [session?.user?.id, stepsRAG, stepTarget, syncHealth]);
+    let mounted = true;
+    getRollingActivityCache(profile.id).then((cache) => {
+      if (mounted) {
+        const sample = cache.days[selectedDate];
+        setHistoricalSteps(sample ? sample.steps : 0);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [isToday, selectedDate, profile?.id, dailyStepsByDate]);
 
-  const handleRefresh = () => {
+  const displayedSteps = isToday
+    ? localSteps
+    : (dailyStepsByDate[selectedDate] ?? historicalSteps ?? 0);
+
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    const targetChanged = lastTargetRef.current !== effectiveStepTarget;
+    if ((!stepsRAG && healthSyncStatus === "idle") || targetChanged) {
+      lastTargetRef.current = effectiveStepTarget;
+      syncHealth(session.user.id, effectiveStepTarget, { interactive: false });
+    }
+  }, [session?.user?.id, stepsRAG, effectiveStepTarget, healthSyncStatus, syncHealth]);
+
+  const handleRefresh = (interactive: boolean = false) => {
     if (session?.user?.id) {
-      syncHealth(session.user.id, stepTarget);
+      syncHealth(session.user.id, effectiveStepTarget, { interactive });
     }
   };
 
-  // Determine RAG colors and status message
-  let dotColor = "#ef4444"; // red
-  let statusText = "Action Required: Behind Step Goal";
-  let badgeBg = "bg-red-500/10 border-red-500/30";
-  let badgeTextColor = "text-red-500";
+  const isPermissionRequired =
+    healthSyncStatus === "permission_required" ||
+    (Boolean(healthSyncError) && !stepsRAG);
 
-  if (stepsRAG === "green") {
-    dotColor = "#22c55e";
-    statusText = "Optimal: Target Reached";
-    badgeBg = "bg-emerald-500/10 border-emerald-500/30";
-    badgeTextColor = "text-emerald-700 dark:text-emerald-400";
-  } else if (stepsRAG === "amber") {
-    dotColor = "#f59e0b";
-    statusText = "Moderate: Approaching Target";
-    badgeBg = "bg-amber-500/10 border-amber-500/30";
-    badgeTextColor = "text-amber-500";
+  const wearablePlatformName =
+    Platform.OS === "ios" ? "Apple Health" : "Health Connect";
+
+  const progressPct = Math.min(
+    100,
+    Math.max(0, Math.round((displayedSteps / Math.max(1, effectiveStepTarget)) * 100))
+  );
+
+  let statusLabel = "Behind Pace";
+  let statusColor = colors.warning;
+  if (isPermissionRequired && !stepsRAG) {
+    statusLabel = "Not Connected";
+    statusColor = colors.warning;
+  } else if (displayedSteps >= effectiveStepTarget) {
+    statusLabel = "Goal Hit";
+    statusColor = colors.primaryText;
+  } else if (stepsRAG === "green" || progressPct >= 65) {
+    statusLabel = "On Track";
+    statusColor = colors.primaryText;
   }
 
   return (
-    <View className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-5 shadow-sm">
+    <View
+      style={[
+        styles.card,
+        { backgroundColor: colors.card, borderColor: colors.cardBorder },
+      ]}
+    >
       <View style={styles.topRow}>
-        <View style={styles.titleWithDot}>
-          <View style={[styles.ragDot, { backgroundColor: dotColor }]} />
-          <Text className="text-xs font-extrabold text-zinc-500 dark:text-zinc-400 tracking-wider">
-            HEALTH COMPLIANCE (RAG)
+        <View style={styles.titleRow}>
+          <View
+            style={[
+              styles.iconCircle,
+              {
+                backgroundColor: isDark
+                  ? "rgba(16, 185, 129, 0.14)"
+                  : "rgba(22, 163, 74, 0.1)",
+              },
+            ]}
+          >
+            <Footprints size={15} color={colors.primaryText} />
+          </View>
+          <Text style={[styles.eyebrow, { color: colors.textSecondary }]} numberOfLines={1}>
+            DAILY MOVEMENT
           </Text>
         </View>
 
         <TouchableOpacity
-          onPress={handleRefresh}
+          onPress={() => handleRefresh(isPermissionRequired)}
           disabled={isSyncingHealth}
-          className="p-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800"
+          style={[styles.syncBtn, { backgroundColor: colors.surfaceSubtle }]}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh Movement Data"
         >
           {isSyncingHealth ? (
-            <ActivityIndicator size="small" color="#10b981" />
+            <ActivityIndicator size="small" color={colors.primary} />
           ) : (
-            <Ionicons name="sync" size={14} color="#71717a" />
+            <Ionicons name="sync" size={13} color={colors.textMuted} />
           )}
         </TouchableOpacity>
       </View>
 
-      <View style={styles.contentRow}>
-        <View>
-          <Text className="text-2xl font-black text-zinc-900 dark:text-white">
-            {localSteps.toLocaleString()} <Text className="text-sm font-normal text-zinc-400">steps</Text>
-          </Text>
-          <Text className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-            Target: {stepTarget.toLocaleString()} steps/day
-          </Text>
-        </View>
-
-        <View className={`px-3 py-1.5 rounded-full border ${badgeBg}`}>
-          <Text className={`text-xs font-bold uppercase tracking-wider ${badgeTextColor}`}>
-            {stepsRAG ?? "EVALUATING"}
-          </Text>
-        </View>
+      <View style={styles.metricBlock}>
+        <Text style={[styles.stepsValue, { color: colors.text }]} numberOfLines={1}>
+          {displayedSteps.toLocaleString()}
+        </Text>
+        <Text style={[styles.targetText, { color: colors.textMuted }]} numberOfLines={1}>
+          / {effectiveStepTarget.toLocaleString()} steps
+        </Text>
       </View>
 
-      {healthSyncError ? (
-        <View className="mb-3 p-3 rounded-2xl bg-red-500/10 border border-red-500/20 flex-row items-center justify-between">
-          <View className="flex-1 mr-3">
-            <Text className="text-xs font-bold text-red-500 dark:text-red-400">
-              Wearable Sync Notice
-            </Text>
-            <Text className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5" numberOfLines={2}>
-              {healthSyncError}
-            </Text>
-          </View>
-          <TouchableOpacity
-            onPress={handleRefresh}
-            disabled={isSyncingHealth}
-            className="px-3 py-1.5 rounded-xl bg-red-500 active:bg-red-600 flex-row items-center"
-            accessibilityRole="button"
-            accessibilityLabel="Refresh Sync"
-          >
-            {isSyncingHealth ? (
-              <ActivityIndicator size="small" color="#ffffff" />
-            ) : (
-              <>
-                <Ionicons name="refresh" size={12} color="#ffffff" style={{ marginRight: 4 }} />
-                <Text className="text-xs font-bold text-white">Refresh Sync</Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </View>
-      ) : null}
+      <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle }]}>
+        <View
+          style={[
+            styles.progressFill,
+            { width: `${progressPct}%`, backgroundColor: colors.primary },
+          ]}
+        />
+      </View>
 
       <View style={styles.footerRow}>
-        <Ionicons name="shield-checkmark-outline" size={12} color="#10b981" />
-        <Text className="text-[11px] text-zinc-400 font-medium ml-1">
-          {statusText} • Zero-Medical-Data Protected
-        </Text>
+        <View
+          style={[
+            styles.statusPill,
+            { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+          ]}
+        >
+          <Text style={[styles.statusText, { color: statusColor }]}>{statusLabel}</Text>
+        </View>
+
+        {isPermissionRequired ? (
+          <TouchableOpacity
+            onPress={() => handleRefresh(true)}
+            onLongPress={openWearablePermissionsSettings}
+            activeOpacity={0.75}
+          >
+            <Text style={[styles.connectText, { color: colors.primaryText }]}>
+              Connect {wearablePlatformName === "Apple Health" ? "Health" : "Sync"}
+            </Text>
+          </TouchableOpacity>
+        ) : (
+          <Text style={[styles.pctText, { color: colors.textMuted }]}>{progressPct}%</Text>
+        )}
       </View>
     </View>
   );
 }
 
+
+
 const styles = StyleSheet.create({
+  card: {
+    flex: 1,
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 15,
+    justifyContent: "space-between",
+    gap: 10,
+  },
   topRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 12,
+    gap: 6,
   },
-  titleWithDot: {
+  titleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 6,
+    flex: 1,
   },
-  ragDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  contentRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
+  iconCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: "center",
-    marginBottom: 12,
+    justifyContent: "center",
+  },
+  eyebrow: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 10,
+    letterSpacing: 0.6,
+    flexShrink: 1,
+  },
+  syncBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  metricBlock: {
+    gap: 1,
+  },
+  stepsValue: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 22,
+    letterSpacing: -0.4,
+    fontVariant: ["tabular-nums"],
+  },
+  targetText: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+  },
+  progressTrack: {
+    height: 7,
+    borderRadius: 4,
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 4,
   },
   footerRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+  },
+  statusPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  statusText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 10,
+  },
+  connectText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 11,
+  },
+  pctText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
   },
 });
 

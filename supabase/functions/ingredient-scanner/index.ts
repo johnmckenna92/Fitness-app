@@ -1,13 +1,10 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { enforceAiGuard } from "../_shared/aiGuard.ts";
+import { getCorsHeaders } from "../_shared/cors.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -28,6 +25,12 @@ Deno.serve(async (req: Request) => {
       imageBase64 ||
       image ||
       (typeof query === "string" && query.startsWith("data:") ? query : null);
+    if (typeof rawImage === "string" && rawImage.length > MAX_IMAGE_BASE64_BYTES) {
+      return Response.json(
+        { error: "Image payload exceeds maximum size limit." },
+        { status: 413, headers: corsHeaders }
+      );
+    }
     const cleanImage = rawImage
       ? rawImage.replace(/^data:image\/[a-zA-Z+]+;base64,/, "")
       : (typeof query === "string" && query.length > 200 && !query.includes(" ") ? query : null);
@@ -41,11 +44,14 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const guard = await enforceAiGuard({ req, corsHeaders, feature: "vision_meal" });
+    if (!guard.allowed && guard.response) return guard.response;
+
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) {
       return Response.json(
-        { error: "GEMINI_API_KEY environment variable is not configured." },
-        { status: 400, headers: corsHeaders }
+        { error: "Label scanner service is temporarily unavailable." },
+        { status: 503, headers: corsHeaders }
       );
     }
 
@@ -68,7 +74,7 @@ Deno.serve(async (req: Request) => {
       scanType === "deep-dive" ||
       telemetry?.isDeepDive === true ||
       body?.isDeepDive === true;
-    const isPro = telemetry?.isPro ?? true;
+    const isPro = guard.tier === "pro" || guard.tier === "athlete";
     const isDeepDiveActive = isDeepDive && isPro;
 
     const ptNotes = telemetry?.pt_notes || profile?.pt_notes || "";
@@ -116,27 +122,28 @@ Return a highly structured breakdown of this meal. Use '##' for section headers 
       },
     };
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
+    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
     let response: Response;
     try {
       response = await fetch(geminiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(25000),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify(requestPayload),
       });
-    } catch (fetchErr: any) {
+    } catch {
       return Response.json(
-        { error: `Gemini Network Error: ${fetchErr.message}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Label scanner timed out. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Gemini API error:", response.status, errorText);
+      const errorText = await response.text().catch(() => "");
+      console.error("[ingredient-scanner] Upstream error:", response.status, errorText);
       return Response.json(
-        { error: `AI provider error: ${errorText || response.statusText}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Unable to analyse food label right now. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
@@ -145,8 +152,8 @@ Return a highly structured breakdown of this meal. Use '##' for section headers 
 
     if (!outputText) {
       return Response.json(
-        { error: "Gemini returned an empty response." },
-        { status: 400, headers: corsHeaders }
+        { error: "Unable to extract nutrition details. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 

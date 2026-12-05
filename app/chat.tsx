@@ -8,7 +8,6 @@ import {
   FlatList,
   KeyboardAvoidingView,
   ListRenderItem,
-  Modal,
   Platform,
   StyleSheet,
   Text,
@@ -17,11 +16,13 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BottomSheetModal } from "../components/BottomSheetModal";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { supabase } from "../lib/supabase";
 import { showAppAlert } from "../components/CustomAlert";
 import { FormattedMarkdown } from "../components/FormattedMarkdown";
+import { EdgeFunctionError, parseEdgeFunctionError } from "../utils/edgeFunctionError";
 
 function useHeaderHeight() {
   const headerHeight = useContext(HeaderHeightContext);
@@ -42,11 +43,11 @@ export interface ChatSession {
   messages: Message[];
 }
 
-const SESSIONS_STORAGE_KEY = "@ai_coach_sessions_v2";
+const SESSIONS_STORAGE_PREFIX = "@ai_coach_sessions_v2_";
 const INITIAL_MESSAGE: Message = {
   id: "1",
   role: "model",
-  text: "Hello! I am your AI PT Coach. Ready to crush your targets today?",
+  text: "Hello! I am your Intelligent Coach. Ready to crush your targets today?",
 };
 
 function createNewSessionObject(): ChatSession {
@@ -79,9 +80,15 @@ export default function ChatScreen() {
 
   useEffect(() => {
     const loadSessions = async () => {
+      if (!profile?.id) {
+        setSessions([]);
+        setCurrentSessionId("");
+        return;
+      }
+      const storageKey = `${SESSIONS_STORAGE_PREFIX}${profile.id}`;
       let initialList: ChatSession[] = [];
       try {
-        const stored = await AsyncStorage.getItem(SESSIONS_STORAGE_KEY);
+        const stored = await AsyncStorage.getItem(storageKey);
         if (stored) {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -94,43 +101,41 @@ export default function ChatScreen() {
         console.warn("Local chat read error:", error);
       }
 
-      if (profile?.id) {
-        try {
-          const { data: cloudSessions, error: cloudErr } = await supabase
-            .from("chat_sessions")
-            .select("id, title, created_at, updated_at, chat_messages(id, role, content, created_at)")
-            .eq("user_id", profile.id)
-            .order("updated_at", { ascending: false });
+      try {
+        const { data: cloudSessions, error: cloudErr } = await supabase
+          .from("chat_sessions")
+          .select("id, title, created_at, updated_at, chat_messages(id, role, content, created_at)")
+          .eq("user_id", profile.id)
+          .order("updated_at", { ascending: false });
 
-          if (!cloudErr && cloudSessions && cloudSessions.length > 0) {
-            const mapped: ChatSession[] = cloudSessions.map((cs: any) => {
-              const msgs: Message[] = Array.isArray(cs.chat_messages) && cs.chat_messages.length > 0
-                ? cs.chat_messages
-                    .sort((a: any, b: any) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
-                    .map((m: any) => ({
-                      id: m.id,
-                      role: m.role === "assistant" ? "model" : m.role,
-                      text: m.content,
-                    }))
-                : [INITIAL_MESSAGE];
+        if (!cloudErr && cloudSessions && cloudSessions.length > 0) {
+          const mapped: ChatSession[] = cloudSessions.map((cs: any) => {
+            const msgs: Message[] = Array.isArray(cs.chat_messages) && cs.chat_messages.length > 0
+              ? cs.chat_messages
+                  .sort((a: any, b: any) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+                  .map((m: any) => ({
+                    id: m.id,
+                    role: m.role === "assistant" ? "model" : m.role,
+                    text: m.content,
+                  }))
+              : [INITIAL_MESSAGE];
 
-              return {
-                id: cs.id,
-                title: cs.title,
-                createdAt: new Date(cs.created_at).getTime(),
-                updatedAt: new Date(cs.updated_at).getTime(),
-                messages: msgs,
-              };
-            });
+            return {
+              id: cs.id,
+              title: cs.title,
+              createdAt: new Date(cs.created_at).getTime(),
+              updatedAt: new Date(cs.updated_at).getTime(),
+              messages: msgs,
+            };
+          });
 
-            setSessions(mapped);
-            setCurrentSessionId(mapped[0].id);
-            await AsyncStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(mapped));
-            return;
-          }
-        } catch (cloudErr) {
-          console.warn("Cloud chat load fallback:", cloudErr);
+          setSessions(mapped);
+          setCurrentSessionId(mapped[0].id);
+          await AsyncStorage.setItem(storageKey, JSON.stringify(mapped));
+          return;
         }
+      } catch (cloudErr) {
+        console.warn("Cloud chat load fallback:", cloudErr);
       }
 
       if (initialList.length === 0) {
@@ -138,7 +143,7 @@ export default function ChatScreen() {
         setSessions([defaultSession]);
         setCurrentSessionId(defaultSession.id);
         await AsyncStorage.setItem(
-          SESSIONS_STORAGE_KEY,
+          storageKey,
           JSON.stringify([defaultSession])
         );
       }
@@ -149,13 +154,15 @@ export default function ChatScreen() {
 
   const persistSessions = async (updatedSessions: ChatSession[], sessionToSync?: ChatSession) => {
     setSessions(updatedSessions);
-    try {
-      await AsyncStorage.setItem(
-        SESSIONS_STORAGE_KEY,
-        JSON.stringify(updatedSessions)
-      );
-    } catch (e) {
-      console.warn("Error saving sessions to AsyncStorage:", e);
+    if (profile?.id) {
+      try {
+        await AsyncStorage.setItem(
+          `${SESSIONS_STORAGE_PREFIX}${profile.id}`,
+          JSON.stringify(updatedSessions)
+        );
+      } catch (e) {
+        console.warn("Error saving sessions to AsyncStorage:", e);
+      }
     }
 
     if (profile?.id && sessionToSync) {
@@ -300,7 +307,7 @@ export default function ChatScreen() {
       const targetCarbs = profile?.target_carbs || 200;
       const targetFats = profile?.target_fats || 65;
 
-      const systemPrompt = `You are the KineticLab Enterprise AI Coaching Assistant.
+      const systemPrompt = `You are the MacroStack Enterprise Coaching Assistant.
 Client Personal Trainer Directives:
 "${ptNotes}"
 
@@ -329,7 +336,8 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
       });
 
       if (error) {
-        throw error;
+        const parsed = await parseEdgeFunctionError(error);
+        throw new EdgeFunctionError(parsed);
       }
 
       const modelMessage: Message = {
@@ -349,12 +357,19 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
         s.id === currentSession.id ? sessionWithModel : s
       );
       persistSessions(sessionsWithModel, sessionWithModel);
-    } catch (error) {
-      console.error("Chat Error:", error);
+    } catch (error: any) {
+      const isExpectedGuard = Boolean(error?.isExpectedGuard);
+      if (isExpectedGuard) {
+        console.warn("Chat Guardrail:", error?.status, error?.message);
+      } else {
+        console.error("Chat Error:", error);
+      }
       const errorMessage: Message = {
         id: Date.now().toString(),
         role: "model",
-        text: "Sorry, I am having trouble connecting right now. Let us try again in a moment.",
+        text: isExpectedGuard
+          ? error.message
+          : "Sorry, I am having trouble connecting right now. Let us try again in a moment.",
       };
       const finalMessages = [...updatedMessages, errorMessage].slice(-50);
       const sessionWithError: ChatSession = {
@@ -407,7 +422,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
     >
       <Stack.Screen
         options={{
-          title: currentSession?.title || "AI PT Coach",
+          title: currentSession?.title || "Intelligent Coach",
           headerStyle: { backgroundColor: colors.surface },
           headerTintColor: colors.text,
           headerRight: () => (
@@ -534,7 +549,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
               >
                 <Ionicons name="chatbubbles-outline" size={32} color={colors.primary} />
               </View>
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>AI PT Coach</Text>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>Intelligent Coach</Text>
               <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
                 No messages yet. Ask anything about your workouts, nutrition, or targets to get started!
               </Text>
@@ -590,22 +605,20 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
       </View>
 
       {/* SESSIONS HISTORY MODAL */}
-      <Modal
+      <BottomSheetModal
         visible={historyModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setHistoryModalVisible(false)}
+        onClose={() => setHistoryModalVisible(false)}
+        backdropColor="rgba(0, 0, 0, 0.75)"
       >
-        <View style={styles.modalOverlay}>
-          <View
-            style={[
-              styles.modalContent,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.cardBorder,
-              },
-            ]}
-          >
+        <View
+          style={[
+            styles.modalContent,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+            },
+          ]}
+        >
             <View style={[styles.modalHeader, { borderBottomColor: colors.borderSubtle }]}>
               <View>
                 <Text style={[styles.modalTitle, { color: colors.text }]}>Chat Sessions</Text>
@@ -623,7 +636,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
 
             <TouchableOpacity
               style={styles.newChatBtn}
-              className="bg-[#4ade80] flex-row items-center justify-center py-3 rounded-xl mb-4"
+              className="bg-[#10b981] flex-row items-center justify-center py-3 rounded-xl mb-4"
               onPress={handleStartNewChat}
               activeOpacity={0.8}
             >
@@ -700,8 +713,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
               }}
             />
           </View>
-        </View>
-      </Modal>
+      </BottomSheetModal>
     </KeyboardAvoidingView>
   );
 }
@@ -709,7 +721,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
   },
   headerRightContainer: {
     flexDirection: "row",
@@ -766,7 +778,7 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     backgroundColor: "#171717",
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 16,
@@ -827,14 +839,14 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderTopWidth: 1,
-    borderTopColor: "#1e293b",
+    borderTopColor: "#262626",
     alignItems: "center",
   },
   input: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
     color: "#f8fafc",
     borderRadius: 20,
     paddingHorizontal: 16,
@@ -842,12 +854,12 @@ const styles = StyleSheet.create({
     maxHeight: 120,
     minHeight: 44,
     fontSize: 15,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     borderWidth: 1,
   },
   sendButton: {
     marginLeft: 12,
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
     width: 44,
     height: 44,
     borderRadius: 22,
@@ -864,7 +876,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     maxHeight: "85%",
     padding: 20,
     paddingBottom: 36,
@@ -876,7 +888,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "#1e293b",
+    borderBottomColor: "#262626",
   },
   modalTitle: { fontSize: 18, fontWeight: "800", color: "#f8fafc" },
   modalSubtitle: { fontSize: 12, color: "#94a3b8", marginTop: 2 },
@@ -895,17 +907,17 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   sessionCard: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
     marginBottom: 10,
     flexDirection: "row",
     alignItems: "center",
     overflow: "hidden",
   },
   sessionCardActive: {
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
     backgroundColor: "rgba(74, 222, 128, 0.08)",
   },
   sessionCardContent: {
@@ -933,7 +945,7 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   activeBadgeText: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 9,
     fontWeight: "800",
     letterSpacing: 0.5,

@@ -51,7 +51,7 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
         color: colors.text,
       },
       strong: {
-        color: isDark ? "#ffffff" : "#0f172a",
+        color: isDark ? "#ffffff" : "#171717",
         fontWeight: "800",
       },
       em: {
@@ -113,7 +113,7 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
       },
       blockquote: {
         backgroundColor: colors.surfaceSubtle,
-        borderLeftColor: colors.primary,
+        borderLeftColor: "#10b981",
         borderLeftWidth: 4,
         paddingHorizontal: 12,
         paddingVertical: 8,

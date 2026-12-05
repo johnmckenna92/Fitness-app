@@ -7,6 +7,7 @@ import { useTheme } from '../../ctx/ThemeContext';
 import { Profile } from '../../ctx/AuthContext';
 import { DailyLog } from '../../types/database';
 import { globalStyles } from '../../constants/Styles';
+import { calculateNutritionRAG } from '../../utils/adherence';
 
 export type RAGStatus = 'red' | 'amber' | 'green';
 
@@ -24,52 +25,32 @@ export interface RAGAdherence {
 export function calculateClientRAG(
   client: Profile,
   todayLogs: DailyLog[],
-  themeColors: { success: string; warning: string; error: string }
+  themeColors: { success: string; warning: string; error: string },
+  effectiveTargetCalories?: number
 ): RAGAdherence {
   const totalCalories = (todayLogs || []).reduce((sum, l) => sum + (Number(l.calories) || 0), 0);
   const totalProtein = (todayLogs || []).reduce((sum, l) => sum + (Number(l.protein) || 0), 0);
-  const targetCalories = Number(client.target_calories) || 2000;
+  const targetCalories = Number(effectiveTargetCalories ?? client.target_calories) || 2000;
   const targetProtein = Number(client.target_protein) || 140;
-  const variancePct = (Number(client.macro_variance) || 20) / 100;
+  const variancePct = Number(client.macro_variance) || 20;
 
-  if (!todayLogs || todayLogs.length === 0 || totalCalories === 0) {
-    return {
-      status: 'red',
-      color: themeColors.error,
-      label: 'No Logs',
-      totalCalories,
-      targetCalories,
-      totalProtein,
-      targetProtein,
-      percent: 0,
-    };
-  }
-
-  const calorieDiffRatio = Math.abs(totalCalories - targetCalories) / targetCalories;
-  const percent = Math.round((totalCalories / targetCalories) * 100);
-
-  if (calorieDiffRatio <= variancePct) {
-    return {
-      status: 'green',
-      color: themeColors.success,
-      label: 'On Target',
-      totalCalories,
-      targetCalories,
-      totalProtein,
-      targetProtein,
-      percent,
-    };
-  }
+  const rag = calculateNutritionRAG(
+    totalCalories,
+    targetCalories,
+    variancePct,
+    Boolean(todayLogs && todayLogs.length > 0),
+    themeColors
+  );
 
   return {
-    status: 'amber',
-    color: themeColors.warning,
-    label: calorieDiffRatio > 0.4 ? 'Off Track' : 'In Progress',
+    status: rag.status,
+    color: rag.color,
+    label: rag.label,
     totalCalories,
     targetCalories,
     totalProtein,
     targetProtein,
-    percent,
+    percent: rag.percent,
   };
 }
 interface ClientCardProps {

@@ -19,7 +19,8 @@ export interface OnboardingData {
 
   // Step 3: Nutrition & PT Plan
   goals: string[];
-  dietaryPreferences: string;
+  dietaryPreferences: string[];
+  hardExclusions: string[];
   targetCalories: string;
   targetProtein: string;
   targetCarbs: string;
@@ -54,7 +55,8 @@ const initialData: OnboardingData = {
   },
   activityLevel: 'active',
   goals: ['Build Muscle'],
-  dietaryPreferences: '',
+  dietaryPreferences: [],
+  hardExclusions: [],
   targetCalories: '',
   targetProtein: '',
   targetCarbs: '',

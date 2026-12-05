@@ -100,3 +100,42 @@ export function getMacrosPerServing(recipe?: {
     servings,
   };
 }
+
+/**
+ * Format numeric metric amounts cleanly by stripping trailing decimal zeros (e.g. "237.000" -> "237").
+ */
+export function formatMetricAmount(value?: string | number | null): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "";
+    return Number(value.toFixed(2)).toString();
+  }
+  const str = String(value).trim();
+  if (!str) return "";
+  if (/^\d+(\.\d+)?$/.test(str)) {
+    return Number(parseFloat(str).toFixed(2)).toString();
+  }
+  return str.replace(/(\d+)\.0+(?=\s*[a-zA-Z]|$)/g, "$1");
+}
+
+/**
+ * Title-case a user's first name for greetings (e.g. "john" -> "John").
+ */
+export function titleCaseFirstName(fullName?: string | null, fallback = "Athlete"): string {
+  const first = fullName?.trim().split(/\s+/)[0];
+  if (!first) return fallback;
+  return first.charAt(0).toUpperCase() + first.slice(1).toLowerCase();
+}
+
+const INTERNAL_SOURCE_TAG_PATTERN = /^(fatsecret|imported|web\s*recipe|ocr|user\s*imported)$/i;
+
+/**
+ * Strips internal source tags (#FatSecret, #Imported, #Web Recipe) from display tags.
+ */
+export function sanitizeRecipeTags(tags?: unknown[] | null): string[] {
+  if (!Array.isArray(tags)) return [];
+  return tags
+    .map((t) => (typeof t === "string" ? t.replace(/^#+/, "").trim() : ""))
+    .filter((t) => t.length > 0 && !INTERNAL_SOURCE_TAG_PATTERN.test(t));
+}
+

@@ -1,11 +1,10 @@
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import { enforceAiGuard } from "../_shared/aiGuard.ts";
+import { getCorsHeaders } from "../_shared/cors.ts";
+
+const MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
 
 Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -13,18 +12,28 @@ Deno.serve(async (req: Request) => {
   try {
     const { imageBase64, mimeType = "image/jpeg", goals } = await req.json().catch(() => ({}));
 
-    if (!imageBase64) {
+    if (!imageBase64 || typeof imageBase64 !== "string") {
       return Response.json(
         { error: "No image provided" },
         { status: 400, headers: corsHeaders }
       );
     }
 
+    if (imageBase64.length > MAX_IMAGE_BASE64_BYTES) {
+      return Response.json(
+        { error: "Image payload exceeds maximum size limit." },
+        { status: 413, headers: corsHeaders }
+      );
+    }
+
+    const guard = await enforceAiGuard({ req, corsHeaders, feature: "vision_meal" });
+    if (!guard.allowed && guard.response) return guard.response;
+
     const apiKey = Deno.env.get("GEMINI_API_KEY");
     if (!apiKey) {
       return Response.json(
-        { error: "GEMINI_API_KEY environment variable is not configured." },
-        { status: 400, headers: corsHeaders }
+        { error: "Document import service is temporarily unavailable." },
+        { status: 503, headers: corsHeaders }
       );
     }
 
@@ -58,13 +67,14 @@ Respond ONLY with a valid, raw JSON object matching this exact structure:
   "pt_notes": "string with dietary rules and guidelines"
 }`;
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
+    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
 
     let response: Response;
     try {
       response = await fetch(geminiUrl, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(25000),
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [
             {
@@ -80,19 +90,19 @@ Respond ONLY with a valid, raw JSON object matching this exact structure:
           },
         }),
       });
-    } catch (fetchErr: any) {
+    } catch {
       return Response.json(
-        { error: `Gemini Network Error: ${fetchErr.message}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Document import timed out. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Gemini API error:", response.status, errorText);
+      const errorText = await response.text().catch(() => "");
+      console.error("[pt-plan] Upstream error:", response.status, errorText);
       return Response.json(
-        { error: `AI provider error: ${errorText || response.statusText}` },
-        { status: 400, headers: corsHeaders }
+        { error: "Unable to parse document right now. Please try again." },
+        { status: 502, headers: corsHeaders }
       );
     }
 
@@ -101,8 +111,8 @@ Respond ONLY with a valid, raw JSON object matching this exact structure:
 
     if (!rawJson) {
       return Response.json(
-        { error: "Gemini returned empty response." },
-        { status: 400, headers: corsHeaders }
+        { error: "Unable to extract targets from document." },
+        { status: 502, headers: corsHeaders }
       );
     }
 

@@ -4,654 +4,1206 @@ export type Json =
   | boolean
   | null
   | { [key: string]: Json | undefined }
-  | Json[];
+  | Json[]
 
-export interface Database {
+export type Database = {
+  // Allows to automatically instantiate createClient with right options
+  // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
+  __InternalSupabase: {
+    PostgrestVersion: "14.18"
+  }
+  graphql_public: {
+    Tables: {
+      [_ in never]: never
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      graphql: {
+        Args: {
+          extensions?: Json
+          operationName?: string
+          query?: string
+          variables?: Json
+        }
+        Returns: Json
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
   public: {
     Tables: {
-      daily_logs: {
+      ai_roster_summaries: {
         Row: {
-          id: string;
-          user_id: string;
-          meal_type: string;
-          food_name: string;
-          barcode: string | null;
-          calories: number;
-          protein: number;
-          carbs: number;
-          fats: number;
-          serving_size: number;
-          image_url: string | null;
-          logged_at: string;
-        };
+          action_items: Json | null
+          ai_summary_text: string
+          generated_at: string | null
+          id: string
+          metrics_overview: Json
+          summary_period_end: string
+          summary_period_start: string
+          trainer_id: string
+        }
         Insert: {
-          id?: string;
-          user_id: string;
-          meal_type: string;
-          food_name: string;
-          barcode?: string | null;
-          calories: number;
-          protein: number;
-          carbs: number;
-          fats: number;
-          serving_size: number;
-          image_url?: string | null;
-          logged_at?: string;
-        };
+          action_items?: Json | null
+          ai_summary_text: string
+          generated_at?: string | null
+          id?: string
+          metrics_overview?: Json
+          summary_period_end: string
+          summary_period_start: string
+          trainer_id: string
+        }
         Update: {
-          id?: string;
-          user_id?: string;
-          meal_type?: string;
-          food_name?: string;
-          barcode?: string | null;
-          calories?: number;
-          protein?: number;
-          carbs?: number;
-          fats?: number;
-          serving_size?: number;
-          image_url?: string | null;
-          logged_at?: string;
-        };
+          action_items?: Json | null
+          ai_summary_text?: string
+          generated_at?: string | null
+          id?: string
+          metrics_overview?: Json
+          summary_period_end?: string
+          summary_period_start?: string
+          trainer_id?: string
+        }
         Relationships: [
           {
-            foreignKeyName: "daily_logs_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-      recipes: {
-        Row: {
-          id: number;
-          title: string;
-          images: string[];
-          image_url: string | null;
-          has_valid_image: boolean | null;
-          tags: string[];
-          ingredients: string[];
-          ingredient_quantities: string[];
-          instructions: string[];
-          calories: number;
-          protein: number;
-          carbs: number;
-          fats: number;
-          saturated_fats: number | null;
-          cholesterol: number | null;
-          sodium: number | null;
-          fiber: number | null;
-          sugar: number | null;
-          servings: number | null;
-          cook_time: string | null;
-          prep_time: string | null;
-          total_time: string | null;
-          description: string | null;
-          fatsecret_recipe_id?: string | null;
-          created_at: string | null;
-        };
-        Insert: {
-          id?: number;
-          title: string;
-          images?: string[];
-          image_url?: string | null;
-          has_valid_image?: boolean | null;
-          tags?: string[];
-          ingredients?: string[];
-          ingredient_quantities?: string[];
-          instructions?: string[];
-          calories: number;
-          protein: number;
-          carbs: number;
-          fats: number;
-          saturated_fats?: number | null;
-          cholesterol?: number | null;
-          sodium?: number | null;
-          fiber?: number | null;
-          sugar?: number | null;
-          servings?: number | null;
-          cook_time?: string | null;
-          prep_time?: string | null;
-          total_time?: string | null;
-          description?: string | null;
-          fatsecret_recipe_id?: string | null;
-          created_at?: string | null;
-        };
-        Update: {
-          id?: number;
-          title?: string;
-          images?: string[];
-          image_url?: string | null;
-          has_valid_image?: boolean | null;
-          tags?: string[];
-          ingredients?: string[];
-          ingredient_quantities?: string[];
-          instructions?: string[];
-          calories?: number;
-          protein?: number;
-          carbs?: number;
-          fats?: number;
-          saturated_fats?: number | null;
-          cholesterol?: number | null;
-          sodium?: number | null;
-          fiber?: number | null;
-          sugar?: number | null;
-          servings?: number | null;
-          cook_time?: string | null;
-          prep_time?: string | null;
-          total_time?: string | null;
-          description?: string | null;
-          fatsecret_recipe_id?: string | null;
-          created_at?: string | null;
-        };
-        Relationships: [];
-      };
-      profiles: {
-        Row: {
-          id: string;
-          full_name: string | null;
-          avatar_url: string | null;
-          role: 'client' | 'trainer';
-          trainer_id: string | null;
-          stripe_customer_id: string | null;
-          target_calories: number | null;
-          target_protein: number | null;
-          target_carbs: number | null;
-          target_fats: number | null;
-          training_target_calories: number | null;
-          training_target_protein: number | null;
-          training_target_carbs: number | null;
-          training_target_fats: number | null;
-          rest_target_calories: number | null;
-          rest_target_protein: number | null;
-          rest_target_carbs: number | null;
-          rest_target_fats: number | null;
-          is_pro: boolean | null;
-          subscription_tier: string | null;
-          subscription_status: string | null;
-          swipes_today: number | null;
-          last_swipe_date: string | null;
-          height: number | null;
-          weight: number | null;
-          height_cm: number | null;
-          weight_kg: number | null;
-          age: number | null;
-          sex: string | null;
-          activity_level: string | null;
-          goals: string[] | null;
-          meals_per_day: number | null;
-          pt_notes: string | null;
-          trainer_bio?: string | null;
-          account_status?: 'active' | 'locked_trainer_revoked' | 'pending_deletion' | string | null;
-          deleted_at?: string | null;
-          client_state?: 'active' | 'frozen' | 'deactivated' | string | null;
-
-          macro_variance: number | null;
-          updated_at: string | null;
-        };
-        Insert: {
-          id: string;
-          full_name?: string | null;
-          avatar_url?: string | null;
-          role?: 'client' | 'trainer';
-          trainer_id?: string | null;
-          stripe_customer_id?: string | null;
-          target_calories?: number | null;
-          target_protein?: number | null;
-          target_carbs?: number | null;
-          target_fats?: number | null;
-          training_target_calories?: number | null;
-          training_target_protein?: number | null;
-          training_target_carbs?: number | null;
-          training_target_fats?: number | null;
-          rest_target_calories?: number | null;
-          rest_target_protein?: number | null;
-          rest_target_carbs?: number | null;
-          rest_target_fats?: number | null;
-          is_pro?: boolean | null;
-          subscription_tier?: string | null;
-          subscription_status?: string | null;
-          swipes_today?: number | null;
-          last_swipe_date?: string | null;
-          height?: number | null;
-          weight?: number | null;
-          height_cm?: number | null;
-          weight_kg?: number | null;
-          age?: number | null;
-          sex?: string | null;
-          activity_level?: string | null;
-          goals?: string[] | null;
-          meals_per_day?: number | null;
-          pt_notes?: string | null;
-          trainer_bio?: string | null;
-          account_status?: 'active' | 'locked_trainer_revoked' | 'pending_deletion' | string | null;
-          deleted_at?: string | null;
-          client_state?: 'active' | 'frozen' | 'deactivated' | string | null;
-
-          macro_variance?: number | null;
-          updated_at?: string | null;
-        };
-        Update: {
-          id?: string;
-          full_name?: string | null;
-          avatar_url?: string | null;
-          role?: 'client' | 'trainer';
-          trainer_id?: string | null;
-          stripe_customer_id?: string | null;
-          target_calories?: number | null;
-          target_protein?: number | null;
-          target_carbs?: number | null;
-          target_fats?: number | null;
-          training_target_calories?: number | null;
-          training_target_protein?: number | null;
-          training_target_carbs?: number | null;
-          training_target_fats?: number | null;
-          rest_target_calories?: number | null;
-          rest_target_protein?: number | null;
-          rest_target_carbs?: number | null;
-          rest_target_fats?: number | null;
-          is_pro?: boolean | null;
-          subscription_tier?: string | null;
-          subscription_status?: string | null;
-          swipes_today?: number | null;
-          last_swipe_date?: string | null;
-          height?: number | null;
-          weight?: number | null;
-          height_cm?: number | null;
-          weight_kg?: number | null;
-          age?: number | null;
-          sex?: string | null;
-          activity_level?: string | null;
-          goals?: string[] | null;
-          meals_per_day?: number | null;
-          pt_notes?: string | null;
-          trainer_bio?: string | null;
-          account_status?: 'active' | 'locked_trainer_revoked' | 'pending_deletion' | string | null;
-          deleted_at?: string | null;
-          client_state?: 'active' | 'frozen' | 'deactivated' | string | null;
-
-          macro_variance?: number | null;
-          updated_at?: string | null;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "profiles_trainer_id_fkey";
-            columns: ["trainer_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-      user_preferences: {
-        Row: {
-          user_id: string;
-          liked_recipe_ids: (string | number)[];
-          disliked_recipe_ids: (string | number)[];
-          liked_tags: string[];
-          disliked_tags: string[];
-          liked_ingredients: string[];
-          disliked_ingredients: string[];
-          look_alike_dictionary: any;
-          updated_at: string | null;
-        };
-        Insert: {
-          user_id: string;
-          liked_recipe_ids?: (string | number)[];
-          disliked_recipe_ids?: (string | number)[];
-          liked_tags?: string[];
-          disliked_tags?: string[];
-          liked_ingredients?: string[];
-          disliked_ingredients?: string[];
-          look_alike_dictionary?: any;
-          updated_at?: string | null;
-        };
-        Update: {
-          user_id?: string;
-          liked_recipe_ids?: (string | number)[];
-          disliked_recipe_ids?: (string | number)[];
-          liked_tags?: string[];
-          disliked_tags?: string[];
-          liked_ingredients?: string[];
-          disliked_ingredients?: string[];
-          look_alike_dictionary?: any;
-          updated_at?: string | null;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "user_preferences_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: true;
-            referencedRelation: "users";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-      shopping_lists: {
-        Row: {
-          id: string;
-          user_id: string;
-          raw_ingredients: string[];
-          sections: any;
-          total_items: number;
-          checked_items: number;
-          adherence_rate: number;
-          created_at: string;
-          updated_at: string;
-        };
-        Insert: {
-          id?: string;
-          user_id: string;
-          raw_ingredients?: string[];
-          sections?: any;
-          total_items?: number;
-          checked_items?: number;
-          adherence_rate?: number;
-          created_at?: string;
-          updated_at?: string;
-        };
-        Update: {
-          id?: string;
-          user_id?: string;
-          raw_ingredients?: string[];
-          sections?: any;
-          total_items?: number;
-          checked_items?: number;
-          adherence_rate?: number;
-          created_at?: string;
-          updated_at?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "shopping_lists_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: true;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-      shopping_list_history: {
-        Row: {
-          id: string;
-          user_id: string;
-          title: string;
-          raw_ingredients: string[];
-          sections: any;
-          total_items: number;
-          checked_items: number;
-          adherence_rate: number;
-          created_at: string;
-        };
-        Insert: {
-          id?: string;
-          user_id: string;
-          title: string;
-          raw_ingredients?: string[];
-          sections?: any;
-          total_items?: number;
-          checked_items?: number;
-          adherence_rate?: number;
-          created_at?: string;
-        };
-        Update: {
-          id?: string;
-          user_id?: string;
-          title?: string;
-          raw_ingredients?: string[];
-          sections?: any;
-          total_items?: number;
-          checked_items?: number;
-          adherence_rate?: number;
-          created_at?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "shopping_list_history_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-      chat_sessions: {
-        Row: {
-          id: string;
-          user_id: string;
-          title: string;
-          created_at: string;
-          updated_at: string;
-        };
-        Insert: {
-          id?: string;
-          user_id: string;
-          title?: string;
-          created_at?: string;
-          updated_at?: string;
-        };
-        Update: {
-          id?: string;
-          user_id?: string;
-          title?: string;
-          created_at?: string;
-          updated_at?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: "chat_sessions_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
+            foreignKeyName: "ai_roster_summaries_trainer_id_fkey"
+            columns: ["trainer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       chat_messages: {
         Row: {
-          id: string;
-          session_id: string;
-          user_id: string;
-          role: "user" | "model" | "assistant";
-          content: string;
-          created_at: string;
-        };
+          content: string
+          created_at: string | null
+          id: string
+          role: string
+          session_id: string
+          user_id: string
+        }
         Insert: {
-          id?: string;
-          session_id: string;
-          user_id: string;
-          role: "user" | "model" | "assistant";
-          content: string;
-          created_at?: string;
-        };
+          content: string
+          created_at?: string | null
+          id?: string
+          role: string
+          session_id: string
+          user_id: string
+        }
         Update: {
-          id?: string;
-          session_id?: string;
-          user_id?: string;
-          role?: "user" | "model" | "assistant";
-          content?: string;
-          created_at?: string;
-        };
+          content?: string
+          created_at?: string | null
+          id?: string
+          role?: string
+          session_id?: string
+          user_id?: string
+        }
         Relationships: [
           {
-            foreignKeyName: "chat_messages_session_id_fkey";
-            columns: ["session_id"];
-            isOneToOne: false;
-            referencedRelation: "chat_sessions";
-            referencedColumns: ["id"];
+            foreignKeyName: "chat_messages_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "chat_sessions"
+            referencedColumns: ["id"]
           },
           {
-            foreignKeyName: "chat_messages_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-
-      trainer_licenses: {
+            foreignKeyName: "chat_messages_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      chat_sessions: {
         Row: {
-          id: string;
-          trainer_id: string;
-          tier: "starter" | "pro" | "enterprise";
-          max_clients: number;
-          add_ons: Json;
-          billing_cycle: "monthly" | "yearly" | null;
-          is_active: boolean;
-          expires_at: string | null;
-          created_at: string | null;
-          updated_at: string | null;
-        };
+          created_at: string | null
+          id: string
+          title: string
+          updated_at: string | null
+          user_id: string
+        }
         Insert: {
-          id?: string;
-          trainer_id: string;
-          tier?: "starter" | "pro" | "enterprise";
-          max_clients?: number;
-          add_ons?: Json;
-          billing_cycle?: "monthly" | "yearly" | null;
-          is_active?: boolean;
-          expires_at?: string | null;
-          created_at?: string | null;
-          updated_at?: string | null;
-        };
+          created_at?: string | null
+          id?: string
+          title?: string
+          updated_at?: string | null
+          user_id: string
+        }
         Update: {
-          id?: string;
-          trainer_id?: string;
-          tier?: "starter" | "pro" | "enterprise";
-          max_clients?: number;
-          add_ons?: Json;
-          billing_cycle?: "monthly" | "yearly" | null;
-          is_active?: boolean;
-          expires_at?: string | null;
-          created_at?: string | null;
-          updated_at?: string | null;
-        };
+          created_at?: string | null
+          id?: string
+          title?: string
+          updated_at?: string | null
+          user_id?: string
+        }
         Relationships: [
           {
-            foreignKeyName: "trainer_licenses_trainer_id_fkey";
-            columns: ["trainer_id"];
-            isOneToOne: true;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-      trainer_ui_configs: {
+            foreignKeyName: "chat_sessions_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      client_achievements: {
         Row: {
-          id: string;
-          trainer_id: string;
-          home_layout: Json;
-          updated_at: string | null;
-        };
+          achievement_type: string
+          description: string | null
+          earned_at: string | null
+          id: string
+          metadata: Json | null
+          server_verified: boolean
+          title: string
+          user_id: string
+        }
         Insert: {
-          id?: string;
-          trainer_id: string;
-          home_layout?: Json;
-          updated_at?: string | null;
-        };
+          achievement_type: string
+          description?: string | null
+          earned_at?: string | null
+          id?: string
+          metadata?: Json | null
+          server_verified?: boolean
+          title: string
+          user_id: string
+        }
         Update: {
-          id?: string;
-          trainer_id?: string;
-          home_layout?: Json;
-          updated_at?: string | null;
-        };
+          achievement_type?: string
+          description?: string | null
+          earned_at?: string | null
+          id?: string
+          metadata?: Json | null
+          server_verified?: boolean
+          title?: string
+          user_id?: string
+        }
         Relationships: [
           {
-            foreignKeyName: "trainer_ui_configs_trainer_id_fkey";
-            columns: ["trainer_id"];
-            isOneToOne: true;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
+            foreignKeyName: "client_achievements_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       client_health_metrics: {
         Row: {
-          id: string;
-          user_id: string;
-          date: string;
-          steps_rag: "red" | "amber" | "green";
-          synced_at: string | null;
-        };
+          date: string
+          id: string
+          steps_rag: string
+          synced_at: string | null
+          user_id: string
+        }
         Insert: {
-          id?: string;
-          user_id: string;
-          date: string;
-          steps_rag: "red" | "amber" | "green";
-          synced_at?: string | null;
-        };
+          date?: string
+          id?: string
+          steps_rag: string
+          synced_at?: string | null
+          user_id: string
+        }
         Update: {
-          id?: string;
-          user_id?: string;
-          date?: string;
-          steps_rag?: "red" | "amber" | "green";
-          synced_at?: string | null;
-        };
+          date?: string
+          id?: string
+          steps_rag?: string
+          synced_at?: string | null
+          user_id?: string
+        }
         Relationships: [
           {
-            foreignKeyName: "client_health_metrics_user_id_fkey";
-            columns: ["user_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-
-
+            foreignKeyName: "client_health_metrics_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      daily_logs: {
+        Row: {
+          barcode: string | null
+          calories: number
+          carbs: number
+          fats: number
+          food_name: string
+          id: string
+          logged_at: string
+          meal_type: string
+          protein: number
+          serving_size: number
+          user_id: string
+        }
+        Insert: {
+          barcode?: string | null
+          calories: number
+          carbs: number
+          fats: number
+          food_name: string
+          id?: string
+          logged_at?: string
+          meal_type: string
+          protein: number
+          serving_size: number
+          user_id: string
+        }
+        Update: {
+          barcode?: string | null
+          calories?: number
+          carbs?: number
+          fats?: number
+          food_name?: string
+          id?: string
+          logged_at?: string
+          meal_type?: string
+          protein?: number
+          serving_size?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "daily_logs_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ideas_hub: {
+        Row: {
+          ai_similarity_score: number | null
+          category: string
+          created_at: string | null
+          dedup_group_id: string | null
+          description: string
+          id: string
+          status: string
+          title: string
+          updated_at: string | null
+          upvotes_count: number
+          user_id: string
+        }
+        Insert: {
+          ai_similarity_score?: number | null
+          category?: string
+          created_at?: string | null
+          dedup_group_id?: string | null
+          description: string
+          id?: string
+          status?: string
+          title: string
+          updated_at?: string | null
+          upvotes_count?: number
+          user_id: string
+        }
+        Update: {
+          ai_similarity_score?: number | null
+          category?: string
+          created_at?: string | null
+          dedup_group_id?: string | null
+          description?: string
+          id?: string
+          status?: string
+          title?: string
+          updated_at?: string | null
+          upvotes_count?: number
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ideas_hub_dedup_group_id_fkey"
+            columns: ["dedup_group_id"]
+            isOneToOne: false
+            referencedRelation: "ideas_hub"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_hub_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ideas_hub_votes: {
+        Row: {
+          created_at: string | null
+          idea_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          idea_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string | null
+          idea_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ideas_hub_votes_idea_id_fkey"
+            columns: ["idea_id"]
+            isOneToOne: false
+            referencedRelation: "ideas_hub"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_hub_votes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      notifications: {
+        Row: {
+          action_payload: Json | null
+          created_at: string
+          id: string
+          is_read: boolean
+          message: string
+          title: string
+          type: string
+          user_id: string
+        }
+        Insert: {
+          action_payload?: Json | null
+          created_at?: string
+          id?: string
+          is_read?: boolean
+          message: string
+          title: string
+          type: string
+          user_id: string
+        }
+        Update: {
+          action_payload?: Json | null
+          created_at?: string
+          id?: string
+          is_read?: boolean
+          message?: string
+          title?: string
+          type?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notifications_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      push_tokens: {
+        Row: {
+          platform: string | null
+          token: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          platform?: string | null
+          token: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          platform?: string | null
+          token?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      weekly_reports: {
+        Row: {
+          adherence_pct: number
+          avg_calories: number
+          avg_protein: number
+          avg_steps: number
+          created_at: string
+          daily_series: Json
+          days_logged: number
+          id: string
+          updated_at: string
+          user_id: string
+          week_start_date: string
+          weight_delta_kg: number | null
+          weight_end_kg: number | null
+          weight_start_kg: number | null
+        }
+        Insert: {
+          adherence_pct?: number
+          avg_calories?: number
+          avg_protein?: number
+          avg_steps?: number
+          created_at?: string
+          daily_series?: Json
+          days_logged?: number
+          id?: string
+          updated_at?: string
+          user_id: string
+          week_start_date: string
+          weight_delta_kg?: number | null
+          weight_end_kg?: number | null
+          weight_start_kg?: number | null
+        }
+        Update: {
+          adherence_pct?: number
+          avg_calories?: number
+          avg_protein?: number
+          avg_steps?: number
+          created_at?: string
+          daily_series?: Json
+          days_logged?: number
+          id?: string
+          updated_at?: string
+          user_id?: string
+          week_start_date?: string
+          weight_delta_kg?: number | null
+          weight_end_kg?: number | null
+          weight_start_kg?: number | null
+        }
+        Relationships: []
+      }
+      profiles: {
+        Row: {
+          account_number: string | null
+          account_status: string
+          activity_level: string | null
+          age: number | null
+          avatar_url: string | null
+          certification_links: Json | null
+          client_state: string
+          credentials: string[] | null
+          custom_home_layout: Json | null
+          daily_image_extractions_used: number | null
+          daily_url_extractions_used: number | null
+          deleted_at: string | null
+          dietary_preferences: string[] | null
+          dynamic_activity_enabled: boolean
+          expo_push_token: string | null
+          full_name: string | null
+          goals: string[] | null
+          hard_exclusions: string[] | null
+          height: number | null
+          id: string
+          is_pro: boolean | null
+          last_extraction_date: string | null
+          macro_variance: number | null
+          meals_per_day: number | null
+          protocol_notes: string | null
+          pt_notes: string | null
+          role: string
+          self_managed_macros: boolean | null
+          sex: string | null
+          step_goal: number
+          stripe_customer_id: string | null
+          stripe_subscription_id: string | null
+          subscription_status: string | null
+          subscription_tier: string | null
+          target_calories: number | null
+          target_carbs: number | null
+          target_fats: number | null
+          target_protein: number | null
+          trainer_bio: string | null
+          trainer_id: string | null
+          training_day_mode: string
+          training_days: number[]
+          updated_at: string | null
+          use_custom_layout: boolean | null
+          weight: number | null
+        }
+        Insert: {
+          account_number?: string | null
+          account_status?: string
+          activity_level?: string | null
+          age?: number | null
+          avatar_url?: string | null
+          certification_links?: Json | null
+          client_state?: string
+          credentials?: string[] | null
+          custom_home_layout?: Json | null
+          daily_image_extractions_used?: number | null
+          daily_url_extractions_used?: number | null
+          deleted_at?: string | null
+          dynamic_activity_enabled?: boolean
+          expo_push_token?: string | null
+          full_name?: string | null
+          goals?: string[] | null
+          height?: number | null
+          id: string
+          is_pro?: boolean | null
+          last_extraction_date?: string | null
+          macro_variance?: number | null
+          meals_per_day?: number | null
+          protocol_notes?: string | null
+          pt_notes?: string | null
+          role?: string
+          self_managed_macros?: boolean | null
+          sex?: string | null
+          step_goal?: number
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          subscription_status?: string | null
+          subscription_tier?: string | null
+          target_calories?: number | null
+          target_carbs?: number | null
+          target_fats?: number | null
+          target_protein?: number | null
+          trainer_bio?: string | null
+          trainer_id?: string | null
+          training_day_mode?: string
+          training_days?: number[]
+          updated_at?: string | null
+          use_custom_layout?: boolean | null
+          weight?: number | null
+        }
+        Update: {
+          account_number?: string | null
+          account_status?: string
+          activity_level?: string | null
+          age?: number | null
+          avatar_url?: string | null
+          certification_links?: Json | null
+          client_state?: string
+          credentials?: string[] | null
+          custom_home_layout?: Json | null
+          daily_image_extractions_used?: number | null
+          daily_url_extractions_used?: number | null
+          deleted_at?: string | null
+          dietary_preferences?: string[] | null
+          dynamic_activity_enabled?: boolean
+          expo_push_token?: string | null
+          full_name?: string | null
+          goals?: string[] | null
+          hard_exclusions?: string[] | null
+          height?: number | null
+          id?: string
+          is_pro?: boolean | null
+          last_extraction_date?: string | null
+          macro_variance?: number | null
+          meals_per_day?: number | null
+          protocol_notes?: string | null
+          pt_notes?: string | null
+          role?: string
+          self_managed_macros?: boolean | null
+          sex?: string | null
+          step_goal?: number
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          subscription_status?: string | null
+          subscription_tier?: string | null
+          target_calories?: number | null
+          target_carbs?: number | null
+          target_fats?: number | null
+          target_protein?: number | null
+          trainer_bio?: string | null
+          trainer_id?: string | null
+          training_day_mode?: string
+          training_days?: number[]
+          updated_at?: string | null
+          use_custom_layout?: boolean | null
+          weight?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "profiles_trainer_id_fkey"
+            columns: ["trainer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      rate_limits: {
+        Row: {
+          created_at: string | null
+          endpoint: string
+          id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string | null
+          endpoint: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string | null
+          endpoint?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      recipes: {
+        Row: {
+          calories: number | null
+          carbs: number | null
+          cholesterol: number | null
+          cook_time: string | null
+          fats: number | null
+          fatsecret_recipe_id: string | null
+          fiber: number | null
+          has_valid_image: boolean | null
+          id: number
+          image_type: string | null
+          image_url: string | null
+          images: Json | null
+          ingredient_quantities: Json | null
+          ingredients: Json | null
+          instructions: Json | null
+          prep_time: string | null
+          protein: number | null
+          saturated_fats: number | null
+          servings: number | null
+          sodium: number | null
+          sugar: number | null
+          tags: Json | null
+          title: string
+          total_time: string | null
+          user_id: string | null
+          visibility: string | null
+        }
+        Insert: {
+          calories?: number | null
+          carbs?: number | null
+          cholesterol?: number | null
+          cook_time?: string | null
+          fats?: number | null
+          fatsecret_recipe_id?: string | null
+          fiber?: number | null
+          has_valid_image?: boolean | null
+          id: number
+          image_type?: string | null
+          image_url?: string | null
+          images?: Json | null
+          ingredient_quantities?: Json | null
+          ingredients?: Json | null
+          instructions?: Json | null
+          prep_time?: string | null
+          protein?: number | null
+          saturated_fats?: number | null
+          servings?: number | null
+          sodium?: number | null
+          sugar?: number | null
+          tags?: Json | null
+          title: string
+          total_time?: string | null
+          user_id?: string | null
+          visibility?: string | null
+        }
+        Update: {
+          calories?: number | null
+          carbs?: number | null
+          cholesterol?: number | null
+          cook_time?: string | null
+          fats?: number | null
+          fatsecret_recipe_id?: string | null
+          fiber?: number | null
+          has_valid_image?: boolean | null
+          id?: number
+          image_type?: string | null
+          image_url?: string | null
+          images?: Json | null
+          ingredient_quantities?: Json | null
+          ingredients?: Json | null
+          instructions?: Json | null
+          prep_time?: string | null
+          protein?: number | null
+          saturated_fats?: number | null
+          servings?: number | null
+          sodium?: number | null
+          sugar?: number | null
+          tags?: Json | null
+          title?: string
+          total_time?: string | null
+          user_id?: string | null
+          visibility?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "recipes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shopping_list_history: {
+        Row: {
+          adherence_rate: number | null
+          checked_items: number | null
+          created_at: string | null
+          id: string
+          raw_ingredients: string[] | null
+          sections: Json | null
+          title: string
+          total_items: number | null
+          user_id: string
+        }
+        Insert: {
+          adherence_rate?: number | null
+          checked_items?: number | null
+          created_at?: string | null
+          id?: string
+          raw_ingredients?: string[] | null
+          sections?: Json | null
+          title: string
+          total_items?: number | null
+          user_id: string
+        }
+        Update: {
+          adherence_rate?: number | null
+          checked_items?: number | null
+          created_at?: string | null
+          id?: string
+          raw_ingredients?: string[] | null
+          sections?: Json | null
+          title?: string
+          total_items?: number | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shopping_list_history_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shopping_lists: {
+        Row: {
+          adherence_rate: number | null
+          checked_items: number | null
+          created_at: string | null
+          id: string
+          raw_ingredients: string[] | null
+          sections: Json | null
+          total_items: number | null
+          updated_at: string | null
+          user_id: string
+        }
+        Insert: {
+          adherence_rate?: number | null
+          checked_items?: number | null
+          created_at?: string | null
+          id?: string
+          raw_ingredients?: string[] | null
+          sections?: Json | null
+          total_items?: number | null
+          updated_at?: string | null
+          user_id: string
+        }
+        Update: {
+          adherence_rate?: number | null
+          checked_items?: number | null
+          created_at?: string | null
+          id?: string
+          raw_ingredients?: string[] | null
+          sections?: Json | null
+          total_items?: number | null
+          updated_at?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shopping_lists_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      support_tickets: {
+        Row: {
+          ai_reply: string | null
+          created_at: string | null
+          id: string
+          message: string
+          status: string
+          subject: string
+          updated_at: string | null
+          user_id: string
+        }
+        Insert: {
+          ai_reply?: string | null
+          created_at?: string | null
+          id?: string
+          message: string
+          status?: string
+          subject: string
+          updated_at?: string | null
+          user_id: string
+        }
+        Update: {
+          ai_reply?: string | null
+          created_at?: string | null
+          id?: string
+          message?: string
+          status?: string
+          subject?: string
+          updated_at?: string | null
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "support_tickets_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       trainer_invites: {
         Row: {
-          id: string;
-          trainer_id: string;
-          invite_code: string;
-          status: string;
-          used_by_id: string | null;
-          used_at: string | null;
-          expires_at: string;
-          created_at: string | null;
-        };
+          created_at: string | null
+          expires_at: string
+          id: string
+          invite_code: string
+          status: string
+          trainer_id: string
+          used_at: string | null
+          used_by_id: string | null
+        }
         Insert: {
-          id?: string;
-          trainer_id: string;
-          invite_code: string;
-          status?: string;
-          used_by_id?: string | null;
-          used_at?: string | null;
-          expires_at: string;
-          created_at?: string | null;
-        };
+          created_at?: string | null
+          expires_at: string
+          id?: string
+          invite_code: string
+          status?: string
+          trainer_id: string
+          used_at?: string | null
+          used_by_id?: string | null
+        }
         Update: {
-          id?: string;
-          trainer_id?: string;
-          invite_code?: string;
-          status?: string;
-          used_by_id?: string | null;
-          used_at?: string | null;
-          expires_at?: string;
-          created_at?: string | null;
-        };
+          created_at?: string | null
+          expires_at?: string
+          id?: string
+          invite_code?: string
+          status?: string
+          trainer_id?: string
+          used_at?: string | null
+          used_by_id?: string | null
+        }
         Relationships: [
           {
-            foreignKeyName: "trainer_invites_trainer_id_fkey";
-            columns: ["trainer_id"];
-            isOneToOne: false;
-            referencedRelation: "profiles";
-            referencedColumns: ["id"];
-          }
-        ];
-      };
-    };
-    Views: {};
+            foreignKeyName: "trainer_invites_trainer_id_fkey"
+            columns: ["trainer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "trainer_invites_used_by_id_fkey"
+            columns: ["used_by_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trainer_licenses: {
+        Row: {
+          add_ons: Json
+          billing_cycle: string | null
+          created_at: string | null
+          expires_at: string | null
+          id: string
+          is_active: boolean
+          max_clients: number
+          tier: string
+          trainer_id: string
+          updated_at: string | null
+        }
+        Insert: {
+          add_ons?: Json
+          billing_cycle?: string | null
+          created_at?: string | null
+          expires_at?: string | null
+          id?: string
+          is_active?: boolean
+          max_clients?: number
+          tier?: string
+          trainer_id: string
+          updated_at?: string | null
+        }
+        Update: {
+          add_ons?: Json
+          billing_cycle?: string | null
+          created_at?: string | null
+          expires_at?: string | null
+          id?: string
+          is_active?: boolean
+          max_clients?: number
+          tier?: string
+          trainer_id?: string
+          updated_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trainer_licenses_trainer_id_fkey"
+            columns: ["trainer_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trainer_ui_configs: {
+        Row: {
+          home_layout: Json
+          id: string
+          trainer_id: string
+          updated_at: string | null
+        }
+        Insert: {
+          home_layout?: Json
+          id?: string
+          trainer_id: string
+          updated_at?: string | null
+        }
+        Update: {
+          home_layout?: Json
+          id?: string
+          trainer_id?: string
+          updated_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trainer_ui_configs_trainer_id_fkey"
+            columns: ["trainer_id"]
+            isOneToOne: true
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_preferences: {
+        Row: {
+          disliked_ingredients: string[] | null
+          disliked_recipe_ids: number[] | null
+          disliked_tags: string[] | null
+          last_swipe_timestamp: string | null
+          liked_ingredients: string[] | null
+          liked_recipe_ids: number[] | null
+          liked_tags: string[] | null
+          look_alike_dictionary: Json | null
+          preferred_tags: Json | null
+          updated_at: string | null
+          user_id: string
+        }
+        Insert: {
+          disliked_ingredients?: string[] | null
+          disliked_recipe_ids?: number[] | null
+          disliked_tags?: string[] | null
+          last_swipe_timestamp?: string | null
+          liked_ingredients?: string[] | null
+          liked_recipe_ids?: number[] | null
+          liked_tags?: string[] | null
+          look_alike_dictionary?: Json | null
+          preferred_tags?: Json | null
+          updated_at?: string | null
+          user_id: string
+        }
+        Update: {
+          disliked_ingredients?: string[] | null
+          disliked_recipe_ids?: number[] | null
+          disliked_tags?: string[] | null
+          last_swipe_timestamp?: string | null
+          liked_ingredients?: string[] | null
+          liked_recipe_ids?: number[] | null
+          liked_tags?: string[] | null
+          look_alike_dictionary?: Json | null
+          preferred_tags?: Json | null
+          updated_at?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
     Functions: {
       consume_trainer_invite: {
+        Args: { p_invite_code: string; p_user_id: string }
+        Returns: Json
+      }
+      get_my_trainer_id: { Args: never; Returns: string }
+      increment_rate_limit: {
         Args: {
-          p_invite_code: string;
-          p_user_id: string;
-        };
-        Returns: Json;
-      };
-    };
-    Enums: {};
-  };
+          p_endpoint: string
+          p_limit: number
+          p_user_id: string
+          p_window_seconds: number
+        }
+        Returns: boolean
+      }
+      mark_notification_as_read: {
+        Args: { p_notification_id: string }
+        Returns: boolean
+      }
+      record_swipe: {
+        Args: { p_recipe_id: number; p_action: string }
+        Returns: Json
+      }
+      get_recipe_recommendations: {
+        Args: { p_limit?: number }
+        Returns: Json[]
+      }
+    }
+    Enums: {
+      [_ in never]: never
+    }
+    CompositeTypes: {
+      [_ in never]: never
+    }
+  }
 }
+
+type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+      Row: infer R
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])
+    ? (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R
+      }
+      ? R
+      : never
+    : never
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Insert: infer I
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Insert: infer I
+      }
+      ? I
+      : never
+    : never
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never) = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Update: infer U
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Update: infer U
+      }
+      ? U
+      : never
+    : never
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    | keyof DefaultSchema["Enums"]
+    | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    : never) = never,
+> = DefaultSchemaEnumNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
+    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+    : never
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never) = never,
+> = PublicCompositeTypeNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals
+}
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+    : never
+
+export const Constants = {
+  graphql_public: {
+    Enums: {},
+  },
+  public: {
+    Enums: {},
+  },
+} as const

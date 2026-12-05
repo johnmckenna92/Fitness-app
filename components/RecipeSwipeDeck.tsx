@@ -1,22 +1,31 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  Animated,
   Dimensions,
-  PanResponder,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import Animated, {
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { UnifiedRecipe } from "../types/recipe";
-import { formatDuration, getMacrosPerServing } from "../utils/formatters";
+import { formatDuration, getMacrosPerServing, sanitizeRecipeTags } from "../utils/formatters";
 import { useTheme } from "../ctx/ThemeContext";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.28;
+const SPRING_CONFIG = { damping: 15, stiffness: 120 };
 
 export interface RecipeSwipeDeckProps {
   recipes: UnifiedRecipe[];
@@ -33,10 +42,14 @@ export function RecipeSwipeDeck({
   onAddToProtocol,
   onDeckEmpty,
 }: RecipeSwipeDeckProps) {
-  const { colors } = useTheme();
+  useTheme();
   const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = useState(0);
   const hasFiredEmptyRef = useRef(false);
+  const isAnimating = useSharedValue(false);
+
+  const translateX = useSharedValue(0);
+  const translateY = useSharedValue(0);
 
   useEffect(() => {
     hasFiredEmptyRef.current = false;
@@ -69,141 +82,166 @@ export function RecipeSwipeDeck({
     setCurrentIndex(0);
   }
 
-  const pan = useMemo(() => new Animated.ValueXY(), []);
+  useLayoutEffect(() => {
+    translateX.set(0);
+    translateY.set(0);
+    isAnimating.set(false);
+  }, [currentIndex, recipes, translateX, translateY, isAnimating]);
 
-  // Swipe engine delegates directly to parent handler which runs the unified EMA preference engine
-  const triggerSwipeRightEngine = useCallback(
-    (recipe: UnifiedRecipe) => {
-      onSwipeRight(recipe);
+  const completeSwipe = useCallback(
+    (action: "like" | "dislike") => {
+      const cur = recipes[currentIndex];
+      if (cur) {
+        if (action === "like") {
+          onSwipeRight(cur);
+        } else {
+          onSwipeLeft(cur);
+        }
+      }
+      setCurrentIndex((p) => p + 1);
     },
-    [onSwipeRight]
+    [currentIndex, recipes, onSwipeRight, onSwipeLeft]
   );
 
-  const triggerSwipeLeftEngine = useCallback(
-    (recipe: UnifiedRecipe) => {
-      onSwipeLeft(recipe);
-    },
-    [onSwipeLeft]
-  );
-
-  const panResponder = useMemo(
+  const panGesture = useMemo(
     () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 6 || Math.abs(g.dy) > 6,
-        onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], {
-          useNativeDriver: false,
-        }),
-        onPanResponderRelease: (_, g) => {
-          const cur = recipes[currentIndex];
-          if (!cur) return;
-
-          if (g.dx > SWIPE_THRESHOLD || g.vx > 0.75) {
-            Animated.timing(pan, {
-              toValue: { x: SCREEN_WIDTH + 150, y: g.dy },
-              duration: 220,
-              useNativeDriver: false,
-            }).start(() => {
-              triggerSwipeRightEngine(cur);
-              setCurrentIndex((p) => p + 1);
-              requestAnimationFrame(() => {
-                pan.setValue({ x: 0, y: 0 });
-              });
-            });
-          } else if (g.dx < -SWIPE_THRESHOLD || g.vx < -0.75) {
-            Animated.timing(pan, {
-              toValue: { x: -SCREEN_WIDTH - 150, y: g.dy },
-              duration: 220,
-              useNativeDriver: false,
-            }).start(() => {
-              triggerSwipeLeftEngine(cur);
-              setCurrentIndex((p) => p + 1);
-              requestAnimationFrame(() => {
-                pan.setValue({ x: 0, y: 0 });
-              });
-            });
+      Gesture.Pan()
+        .onUpdate((event) => {
+          if (isAnimating.value) return;
+          translateX.set(event.translationX);
+          translateY.set(event.translationY);
+        })
+        .onEnd((event) => {
+          if (isAnimating.value) return;
+          if (translateX.value > SWIPE_THRESHOLD || event.velocityX > 750) {
+            isAnimating.set(true);
+            translateX.set(
+              withTiming(SCREEN_WIDTH + 150, { duration: 200 }, (finished) => {
+                if (finished) {
+                  runOnJS(completeSwipe)("like");
+                } else {
+                  isAnimating.set(false);
+                }
+              })
+            );
+          } else if (translateX.value < -SWIPE_THRESHOLD || event.velocityX < -750) {
+            isAnimating.set(true);
+            translateX.set(
+              withTiming(-SCREEN_WIDTH - 150, { duration: 200 }, (finished) => {
+                if (finished) {
+                  runOnJS(completeSwipe)("dislike");
+                } else {
+                  isAnimating.set(false);
+                }
+              })
+            );
           } else {
-            Animated.spring(pan, {
-              toValue: { x: 0, y: 0 },
-              friction: 6,
-              tension: 40,
-              useNativeDriver: false,
-            }).start();
+            translateX.set(withSpring(0, SPRING_CONFIG));
+            translateY.set(withSpring(0, SPRING_CONFIG));
           }
-        },
-      }),
-    [currentIndex, recipes, triggerSwipeRightEngine, triggerSwipeLeftEngine, pan]
+        }),
+    [translateX, translateY, isAnimating, completeSwipe]
   );
 
   const handleManualAction = (action: "like" | "dislike") => {
-    const cur = recipes[currentIndex];
-    if (!cur) return;
-
+    if (isAnimating.value || currentIndex >= recipes.length) return;
+    isAnimating.set(true);
     const toX = action === "like" ? SCREEN_WIDTH + 150 : -SCREEN_WIDTH - 150;
-    Animated.timing(pan, {
-      toValue: { x: toX, y: 0 },
-      duration: 220,
-      useNativeDriver: false,
-    }).start(() => {
-      if (action === "like") triggerSwipeRightEngine(cur);
-      else triggerSwipeLeftEngine(cur);
-      setCurrentIndex((p) => p + 1);
-      requestAnimationFrame(() => {
-        pan.setValue({ x: 0, y: 0 });
-      });
-    });
+    translateX.set(
+      withTiming(toX, { duration: 220 }, (finished) => {
+        if (finished) {
+          runOnJS(completeSwipe)(action);
+        } else {
+          isAnimating.set(false);
+        }
+      })
+    );
   };
 
-  const rotate = pan.x.interpolate({
-    inputRange: [-SCREEN_WIDTH * 1.5, 0, SCREEN_WIDTH * 1.5],
-    outputRange: ["-22deg", "0deg", "22deg"],
+  const topCardAnimatedStyle = useAnimatedStyle(() => {
+    const rotate = interpolate(
+      translateX.value,
+      [-SCREEN_WIDTH * 1.5, 0, SCREEN_WIDTH * 1.5],
+      [-22, 0, 22],
+      Extrapolation.CLAMP
+    );
+    return {
+      transform: [
+        { translateX: translateX.value },
+        { translateY: translateY.value },
+        { rotate: `${rotate}deg` },
+      ],
+    };
   });
 
-  const likeOpacity = pan.x.interpolate({
-    inputRange: [20, SWIPE_THRESHOLD],
-    outputRange: [0, 1],
-    extrapolate: "clamp",
-  });
+  const likeOpacityStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      translateX.value,
+      [20, SWIPE_THRESHOLD],
+      [0, 1],
+      Extrapolation.CLAMP
+    ),
+  }));
 
-  const dislikeOpacity = pan.x.interpolate({
-    inputRange: [-SWIPE_THRESHOLD, -20],
-    outputRange: [1, 0],
-    extrapolate: "clamp",
-  });
+  const dislikeOpacityStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(
+      translateX.value,
+      [-SWIPE_THRESHOLD, -20],
+      [1, 0],
+      Extrapolation.CLAMP
+    ),
+  }));
 
   if (!recipes || currentIndex >= recipes.length) return null;
   const visibleCards = recipes.slice(currentIndex, currentIndex + 3);
 
   return (
-    <View style={[styles.deckContainer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+    <GestureHandlerRootView style={[styles.deckContainer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
       <View style={styles.cardArea}>
         {visibleCards
           .map((recipe, idx) => {
             const isTop = idx === 0;
             const scale = 1 - idx * 0.04;
-            const translateY = idx * 10;
+            const translateYOffset = idx * 10;
+
+            if (isTop) {
+              return (
+                <GestureDetector key={String(recipe.id)} gesture={panGesture}>
+                  <Animated.View
+                    style={[
+                      styles.cardContainer,
+                      styles.topCard,
+                      topCardAnimatedStyle,
+                      { zIndex: 10 },
+                    ]}
+                    className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+                  >
+                    <Animated.View style={[styles.badge, styles.likeBadge, likeOpacityStyle]}>
+                      <Text style={styles.likeBadgeText}>LIKE</Text>
+                    </Animated.View>
+                    <Animated.View style={[styles.badge, styles.dislikeBadge, dislikeOpacityStyle]}>
+                      <Text style={styles.dislikeBadgeText}>PASS</Text>
+                    </Animated.View>
+                    <CardContent recipe={recipe} isBackground={false} />
+                  </Animated.View>
+                </GestureDetector>
+              );
+            }
+
             return (
               <Animated.View
                 key={String(recipe.id)}
                 style={[
                   styles.cardContainer,
-                  isTop ? styles.topCard : styles.bgCard,
+                  styles.bgCard,
                   {
-                    transform: isTop
-                      ? [{ translateX: pan.x }, { translateY: pan.y }, { rotate }]
-                      : [{ scale }, { translateY }],
+                    transform: [{ scale }, { translateY: translateYOffset }],
                     zIndex: -idx,
                   },
                 ]}
                 className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
-                {...(isTop ? panResponder.panHandlers : {})}
               >
-                <CardContent
-                  recipe={recipe}
-                  likeOpacity={isTop ? likeOpacity : undefined}
-                  dislikeOpacity={isTop ? dislikeOpacity : undefined}
-                  isBackground={!isTop}
-                />
+                <CardContent recipe={recipe} isBackground={true} />
               </Animated.View>
             );
           })
@@ -225,7 +263,6 @@ export function RecipeSwipeDeck({
             onPress={() => onAddToProtocol(recipes[currentIndex])}
             activeOpacity={0.8}
           >
-            <Ionicons name="add" size={16} color={colors.primaryText} />
             <Text style={styles.addToListText} className="text-emerald-700 dark:text-emerald-400 font-bold">Add to List</Text>
           </TouchableOpacity>
         )}
@@ -237,7 +274,7 @@ export function RecipeSwipeDeck({
           <Ionicons name="heart" size={26} color="#10b981" />
         </TouchableOpacity>
       </View>
-    </View>
+    </GestureHandlerRootView>
   );
 }
 
@@ -265,19 +302,15 @@ function resolveSecureDeckCover(recipe: UnifiedRecipe): string | null {
 
 function CardContent({
   recipe,
-  likeOpacity,
-  dislikeOpacity,
   isBackground = false,
 }: {
   recipe: UnifiedRecipe;
-  likeOpacity?: Animated.AnimatedInterpolation<number>;
-  dislikeOpacity?: Animated.AnimatedInterpolation<number>;
   isBackground?: boolean;
 }) {
   const coverImage = resolveSecureDeckCover(recipe);
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const hasImageError = Boolean(coverImage && failedUri === coverImage);
-  const rawTags = (recipe.tags || []).slice(0, 3);
+  const rawTags = sanitizeRecipeTags(recipe.tags as unknown[]).slice(0, 3);
   const timeFormatted = recipe.cook_time
     ? formatDuration(recipe.cook_time)
     : recipe.prep_time
@@ -290,18 +323,6 @@ function CardContent({
 
   return (
     <View style={styles.cardInner} className="bg-white dark:bg-zinc-900">
-      {likeOpacity && (
-        <Animated.View style={[styles.badge, styles.likeBadge, { opacity: likeOpacity }]}>
-          <Text style={styles.likeBadgeText}>LIKE</Text>
-        </Animated.View>
-      )}
-
-      {dislikeOpacity && (
-        <Animated.View style={[styles.badge, styles.dislikeBadge, { opacity: dislikeOpacity }]}>
-          <Text style={styles.dislikeBadgeText}>PASS</Text>
-        </Animated.View>
-      )}
-
       {/* Hardware-Accelerated expo-image bound to recipe.images[0] */}
       <View style={styles.imageWrapper}>
         {coverImage && !hasImageError ? (
@@ -328,8 +349,8 @@ function CardContent({
             <Text style={styles.timeText}>{timeFormatted}</Text>
           </View>
           <View style={[styles.timeBadge, styles.proteinBadge]}>
-            <Ionicons name="flame" size={13} color="#4ade80" />
-            <Text style={[styles.timeText, { color: "#4ade80", fontWeight: "800" }]}>
+            <Ionicons name="flame" size={13} color="#10b981" />
+            <Text style={[styles.timeText, { color: "#10b981", fontWeight: "800" }]}>
               {protein}g PRO
             </Text>
           </View>
@@ -348,8 +369,8 @@ function CardContent({
           </View>
           <View style={styles.macroDivider} className="bg-zinc-300 dark:bg-zinc-800" />
           <View style={styles.macroCol}>
-            <Text style={[styles.macroNum, { color: "#4ade80" }]}>{protein}g</Text>
-            <Text style={[styles.macroName, { color: "#4ade80" }]}>PROTEIN</Text>
+            <Text style={[styles.macroNum, { color: "#10b981" }]}>{protein}g</Text>
+            <Text style={[styles.macroName, { color: "#10b981" }]}>PROTEIN</Text>
           </View>
           <View style={styles.macroDivider} className="bg-zinc-300 dark:bg-zinc-800" />
           <View style={styles.macroCol}>
@@ -498,7 +519,7 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
@@ -516,7 +537,7 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1.5,
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -528,7 +549,7 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   addToListText: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 0.5,

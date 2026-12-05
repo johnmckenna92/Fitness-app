@@ -5,14 +5,21 @@ module.exports = {
   darkMode: "class",
   theme: {
     extend: {
+      fontFamily: {
+        sans: ["PlusJakartaSans_400Regular", "System"],
+        medium: ["PlusJakartaSans_500Medium", "System"],
+        semibold: ["PlusJakartaSans_600SemiBold", "System"],
+        bold: ["PlusJakartaSans_700Bold", "System"],
+        extrabold: ["PlusJakartaSans_800ExtraBold", "System"],
+      },
       colors: {
         brand: {
           50: "#f0fdf4",
           100: "#dcfce7",
-          400: "#4ade80",
-          500: "#4ade80",
-          600: "#22c55e",
-          700: "#16a34a",
+          400: "#34d399",
+          500: "#10b981",
+          600: "#16a34a",
+          700: "#15803d",
           900: "#14532d",
         },
       },

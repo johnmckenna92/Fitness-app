@@ -1,23 +1,16 @@
 import React from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme, ThemeMode } from "../../ctx/ThemeContext";
 
-interface AppSettingsCardProps {
-  unitSystem: "metric" | "imperial";
-  onToggleUnitSystem: (system: "metric" | "imperial") => void;
-}
-
-export function AppSettingsCard({
-  unitSystem,
-  onToggleUnitSystem,
-}: AppSettingsCardProps) {
+export function AppSettingsCard() {
   const { theme, setTheme, colors, isDark } = useTheme();
 
   const themeSegments: { id: ThemeMode; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
     { id: "light", label: "Light", icon: "sunny-outline" },
     { id: "dark", label: "Dark", icon: "moon-outline" },
-    { id: "system", label: "Auto", icon: "hardware-chip-outline" },
+    { id: "system", label: "Auto", icon: "phone-portrait-outline" },
   ];
 
   return (
@@ -32,7 +25,7 @@ export function AppSettingsCard({
       </View>
 
       <Text style={[styles.label, { color: colors.textSecondary }]}>INTERFACE THEME</Text>
-      <View style={[styles.segmentedControl, { backgroundColor: isDark ? "#020617" : "#f1f5f9", borderColor: colors.borderSubtle }]}>
+      <View style={[styles.segmentedControl, { backgroundColor: isDark ? colors.background : "#f1f5f9", borderColor: colors.borderSubtle }]}>
         {themeSegments.map((item) => {
           const isSelected = theme === item.id;
           return (
@@ -66,79 +59,20 @@ export function AppSettingsCard({
           );
         })}
       </View>
-
-      <View style={styles.divider} />
-
-      <Text style={[styles.label, { color: colors.textSecondary }]}>MEASUREMENT UNITS</Text>
-      <View style={[styles.segmentedControl, { backgroundColor: isDark ? "#020617" : "#f1f5f9", borderColor: colors.borderSubtle }]}>
-        <TouchableOpacity
-          style={[
-            styles.segmentBtn,
-            unitSystem === "metric" && [styles.segmentBtnActive, { backgroundColor: colors.card }],
-          ]}
-          onPress={() => onToggleUnitSystem("metric")}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name="barbell-outline"
-            size={15}
-            color={unitSystem === "metric" ? colors.primary : colors.textSecondary}
-            style={{ marginRight: 6 }}
-          />
-          <Text
-            style={[
-              styles.segmentText,
-              {
-                color: unitSystem === "metric" ? colors.primary : colors.textSecondary,
-                fontWeight: unitSystem === "metric" ? "700" : "500",
-              },
-            ]}
-          >
-            Metric (kg, cm)
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.segmentBtn,
-            unitSystem === "imperial" && [styles.segmentBtnActive, { backgroundColor: colors.card }],
-          ]}
-          onPress={() => onToggleUnitSystem("imperial")}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name="speedometer-outline"
-            size={15}
-            color={unitSystem === "imperial" ? colors.primary : colors.textSecondary}
-            style={{ marginRight: 6 }}
-          />
-          <Text
-            style={[
-              styles.segmentText,
-              {
-                color: unitSystem === "imperial" ? colors.primary : colors.textSecondary,
-                fontWeight: unitSystem === "imperial" ? "700" : "500",
-              },
-            ]}
-          >
-            Imperial (lbs, in)
-          </Text>
-        </TouchableOpacity>
-      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 24, borderWidth: 1, padding: 18, elevation: 3 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 16 },
-  titleGroup: { flexDirection: "row", alignItems: "center", gap: 10 },
-  iconCircle: { width: 32, height: 32, borderRadius: 16, justifyContent: "center", alignItems: "center" },
-  title: { fontSize: 16, fontWeight: "800", letterSpacing: -0.2 },
-  label: { fontSize: 10, fontWeight: "800", letterSpacing: 0.6, marginBottom: 8 },
+  card: { borderRadius: 24, borderWidth: 1, padding: 22, elevation: 3 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 },
+  titleGroup: { flexDirection: "row", alignItems: "center", gap: 12 },
+  iconCircle: { width: 36, height: 36, borderRadius: 18, justifyContent: "center", alignItems: "center" },
+  title: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17, letterSpacing: -0.2 },
+  label: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7, marginBottom: 10 },
   segmentedControl: { flexDirection: "row", borderRadius: 14, borderWidth: 1, padding: 4, marginBottom: 6 },
-  segmentBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", paddingVertical: 8, borderRadius: 10 },
+  segmentBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 44, paddingVertical: 11, borderRadius: 10 },
   segmentBtnActive: { shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.1, shadowRadius: 4, elevation: 2 },
-  segmentText: { fontSize: 13 },
-  divider: { height: 1, backgroundColor: "rgba(148, 163, 184, 0.15)", marginVertical: 14 },
+  segmentText: { fontFamily: FONT_FAMILY.semibold, fontSize: 13 },
 });
+

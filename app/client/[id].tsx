@@ -9,6 +9,7 @@ import { Profile } from '../../ctx/AuthContext';
 import { Image } from 'expo-image';
 import Toast from 'react-native-toast-message';
 import { showAppAlert } from '../../components/CustomAlert';
+import { triggerSaveTick } from '../../components/ui/SaveTickOverlay';
 import { fetchClientShoppingList, ShoppingAnalyticsSummary } from '../../services/shoppingListService';
 
 export default function ClientDetailScreen() {
@@ -42,11 +43,7 @@ export default function ClientDetailScreen() {
 
               if (error) throw error;
 
-              Toast.show({
-                type: "success",
-                text1: "Access Revoked",
-                text2: "Client account has been locked.",
-              });
+              triggerSaveTick();
 
               router.back();
             } catch (err: any) {
@@ -74,7 +71,7 @@ export default function ClientDetailScreen() {
           fetchClientShoppingList(id),
         ]);
         if (!profileRes.error && profileRes.data) {
-          setClient(profileRes.data);
+          setClient(profileRes.data as any);
         }
         setShoppingSummary(shoppingRes);
       } catch (e) {

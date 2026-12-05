@@ -24,6 +24,8 @@ const ITEM_WIDTH = SCREEN_WIDTH - TOTAL_PADDING;
 export interface RecipeCatalogProps {
   recipes: Recipe[];
   onAddToProtocol: (recipe: Recipe) => void;
+  bookmarkedIds?: Set<string>;
+  onToggleBookmark?: (recipe: Recipe) => void;
   onEndReached?: () => void;
   isFetchingMore?: boolean;
   ListHeaderComponent?: React.JSX.Element | undefined;
@@ -36,9 +38,13 @@ export interface RecipeCatalogProps {
 const RecipeGridItem = memo(function RecipeGridItem({
   recipe,
   onAddToProtocol,
+  isBookmarked,
+  onToggleBookmark,
 }: {
   recipe: Recipe;
   onAddToProtocol: (recipe: Recipe) => void;
+  isBookmarked: boolean;
+  onToggleBookmark?: (recipe: Recipe) => void;
 }) {
   const { colors, isDark } = useTheme();
   const rawCover = recipe.images && recipe.images.length > 0 ? recipe.images[0] : recipe.image_url;
@@ -76,10 +82,37 @@ const RecipeGridItem = memo(function RecipeGridItem({
             </View>
           )}
 
+          {onToggleBookmark && (
+            <TouchableOpacity
+              onPress={(e) => {
+                e.stopPropagation();
+                onToggleBookmark(recipe);
+              }}
+              activeOpacity={0.8}
+              style={styles.bookmarkBtn}
+              accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark recipe"}
+            >
+              <Ionicons
+                name={isBookmarked ? "bookmark" : "bookmark-outline"}
+                size={18}
+                color={isBookmarked ? colors.primary : "#ffffff"}
+              />
+            </TouchableOpacity>
+          )}
+
           {Boolean(timeFormatted) && (
             <View style={styles.cookTimeTag}>
-              <Ionicons name="time-outline" size={12} color={colors.text} />
-              <Text style={[styles.cookTimeTagText, { color: colors.text }]}>{timeFormatted}</Text>
+              <Ionicons name="time-outline" size={12} color="#ffffff" />
+              <Text style={[styles.cookTimeTagText, { color: "#ffffff" }]}>{timeFormatted}</Text>
+            </View>
+          )}
+
+          {typeof recipe.similarity === "number" && recipe.similarity > 0 && (
+            <View style={[styles.cookTimeTag, { right: 8, left: undefined, backgroundColor: "rgba(16, 185, 129, 0.9)" }]}>
+              <Ionicons name="checkmark-circle-outline" size={11} color="#ffffff" />
+              <Text style={[styles.cookTimeTagText, { color: "#ffffff", fontWeight: "800", marginLeft: 3 }]}>
+                {Math.round(recipe.similarity * 100)}% Match
+              </Text>
             </View>
           )}
         </View>
@@ -123,8 +156,8 @@ const RecipeGridItem = memo(function RecipeGridItem({
               activeOpacity={0.8}
               onPress={() => onAddToProtocol(recipe)}
             >
-              <Ionicons name="add" size={16} color={actionTextColor} />
-              <Text style={[styles.actionBtnText, { color: actionTextColor }]}>Add to List</Text>
+              <Ionicons name="calendar-outline" size={15} color={actionTextColor} />
+              <Text style={[styles.actionBtnText, { color: actionTextColor }]}>Add to Planner</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -136,6 +169,8 @@ const RecipeGridItem = memo(function RecipeGridItem({
 export function RecipeCatalog({
   recipes,
   onAddToProtocol,
+  bookmarkedIds,
+  onToggleBookmark,
   onEndReached,
   isFetchingMore = false,
   ListHeaderComponent,
@@ -162,8 +197,14 @@ export function RecipeCatalog({
     <FlatList
       data={recipes}
       keyExtractor={(item) => String(item.id)}
+      numColumns={1}
       renderItem={({ item }) => (
-        <RecipeGridItem recipe={item} onAddToProtocol={onAddToProtocol} />
+        <RecipeGridItem
+          recipe={item}
+          onAddToProtocol={onAddToProtocol}
+          isBookmarked={Boolean(bookmarkedIds?.has(String(item.id)))}
+          onToggleBookmark={onToggleBookmark}
+        />
       )}
       contentContainerStyle={[
         styles.listContainer,
@@ -224,6 +265,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 8,
+  },
+  bookmarkBtn: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: "rgba(2, 6, 23, 0.72)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   cookTimeTagText: { fontSize: 11, fontWeight: "700" },
   cardContent: { padding: 16 },

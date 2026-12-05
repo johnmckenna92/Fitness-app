@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import BottomSheet, { BottomSheetView } from "@gorhom/bottom-sheet";
+import { useScrollToTop } from "@react-navigation/native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { router, useFocusEffect } from "expo-router";
+import { router, useFocusEffect, useNavigation } from "expo-router";
+import { Check, ChevronDown, Trash2 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -22,11 +24,18 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { showAppAlert } from "../../components/CustomAlert";
+import { EditFoodLogSheet } from "../../components/home/EditFoodLogSheet";
+import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
+import { useAppStore } from "../../store/useAppStore";
+import { getLocalDateString, updateDailyLog } from "../../services/dailyLogsService";
+import { DailyLog } from "../../types/database";
 
 import Toast from "react-native-toast-message";
-import { getDailyTargets, useAuth } from "../../ctx/AuthContext";
+import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
 import { supabase } from "../../lib/supabase";
 import { UnifiedRecipe } from "../../types/recipe";
 import {
@@ -34,6 +43,8 @@ import {
   recordCircuitFailure,
   recordCircuitSuccess,
 } from "../../utils/circuitBreaker";
+import { formatMetricAmount } from "../../utils/formatters";
+import { setIsIntentionalBackground } from "../_layout";
 
 export interface LogFoodScreenProps {
   initialRecipe?: UnifiedRecipe;
@@ -76,6 +87,20 @@ interface FatSecretFoodOption {
   image_url?: string;
 }
 
+interface DailyLogItem {
+  id: string;
+  meal_type: string;
+  food_name: string;
+  serving_size: number;
+  serving_unit?: string | null;
+  barcode?: string | null;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  logged_at: string;
+}
+
 function parseNutritionFromDescription(desc?: string) {
   if (!desc) {
     return { calories: 0, fats: 0, carbs: 0, protein: 0, grams: 100 };
@@ -102,14 +127,23 @@ export default function LogFoodScreen({
 }: LogFoodScreenProps = {}) {
   const insets = useSafeAreaInsets();
   const mainScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const navigation = useNavigation();
+  void navigation;
+  try {
+    useScrollToTop(mainScrollRef);
+  } catch {
+    // Graceful fallback if navigation container is not yet mounted
+  }
 
-  const { profile, session, isPro, isTrainingDay } = useAuth();
-  const { colors } = useTheme();
+  const { session, suppressLockForPicker } = useAuth();
+  const { effectiveTargets: targets } = useDailyBlueprint();
+  const { colors, isDark } = useTheme();
   const [permission, requestPermission] = useCameraPermissions();
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<FatSecretFoodOption[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [editingLogItem, setEditingLogItem] = useState<DailyLog | null>(null);
   const [isScannerActive, setIsScannerActive] = useState(false);
   const [isSheetOpen, setIsSheetOpen] = useState(() =>
     Boolean(initialRecipe || recipe),
@@ -172,6 +206,8 @@ export default function LogFoodScreen({
 
   const [quantity, setQuantity] = useState<number>(1);
   const [isSaving, setIsSaving] = useState(false);
+  const [isServingPickerOpen, setIsServingPickerOpen] = useState(false);
+  const [todayLogs, setTodayLogs] = useState<DailyLogItem[]>([]);
 
   const [dailyConsumed, setDailyConsumed] = useState({
     calories: 0,
@@ -189,20 +225,7 @@ export default function LogFoodScreen({
   }, [initialRecipe, recipe]);
   const snapPoints = useMemo(() => ["76%"], []);
 
-  const targets = useMemo(() => {
-    const isProUser = Boolean(
-      isPro || profile?.is_pro || profile?.subscription_status === "pro",
-    );
-    const baseline = {
-      calories: profile?.target_calories || 2200,
-      protein: profile?.target_protein || 140,
-      carbs: profile?.target_carbs || 200,
-      fats: profile?.target_fats || 65,
-    };
-    return isProUser ? getDailyTargets(profile, isTrainingDay) : baseline;
-  }, [profile, isPro, isTrainingDay]);
-
-  // Fetch today's consumed macros
+  // Fetch today's consumed macros and itemized logs
   const fetchTodayLogs = useCallback(async () => {
     if (!session?.user?.id) return;
     try {
@@ -211,9 +234,10 @@ export default function LogFoodScreen({
 
       const { data, error } = await supabase
         .from("daily_logs")
-        .select("calories, protein, carbs, fats")
+        .select("id, meal_type, food_name, serving_size, calories, protein, carbs, fats, logged_at")
         .eq("user_id", session.user.id)
-        .gte("logged_at", today.toISOString());
+        .gte("logged_at", today.toISOString())
+        .order("logged_at", { ascending: true });
 
       if (error) {
         console.error("Failed to load today's daily logs:", error);
@@ -221,7 +245,9 @@ export default function LogFoodScreen({
       }
 
       if (data) {
-        const totals = data.reduce(
+        const items = data as DailyLogItem[];
+        setTodayLogs(items);
+        const totals = items.reduce(
           (acc, item) => ({
             calories: acc.calories + (Number(item.calories) || 0),
             protein: acc.protein + (Number(item.protein) || 0),
@@ -231,11 +257,65 @@ export default function LogFoodScreen({
           { calories: 0, protein: 0, carbs: 0, fats: 0 },
         );
         setDailyConsumed(totals);
+        const todayStr = getLocalDateString();
+        useAppStore.setState((state) => ({
+          dailyLogsByDate: {
+            ...state.dailyLogsByDate,
+            [todayStr]: items as any,
+          },
+          loadedLogDates: {
+            ...state.loadedLogDates,
+            [todayStr]: true,
+          },
+        }));
       }
     } catch (e) {
       console.error("Error fetching logs:", e);
     }
   }, [session]);
+
+  const handleDeleteLogItem = useCallback(
+    async (item: DailyLogItem) => {
+      if (!session?.user?.id) return;
+      const previousLogs = todayLogs;
+      const previousConsumed = dailyConsumed;
+
+      const nextLogs = todayLogs.filter((log) => log.id !== item.id);
+      const nextTotals = nextLogs.reduce(
+        (acc, log) => ({
+          calories: acc.calories + (Number(log.calories) || 0),
+          protein: acc.protein + (Number(log.protein) || 0),
+          carbs: acc.carbs + (Number(log.carbs) || 0),
+          fats: acc.fats + (Number(log.fats) || 0),
+        }),
+        { calories: 0, protein: 0, carbs: 0, fats: 0 },
+      );
+
+      setTodayLogs(nextLogs);
+      setDailyConsumed(nextTotals);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+
+      try {
+        const { error } = await supabase
+          .from("daily_logs")
+          .delete()
+          .eq("id", item.id)
+          .eq("user_id", session.user.id);
+
+        if (error) throw error;
+      } catch (err: any) {
+        console.error("Failed to delete log item:", err);
+        setTodayLogs(previousLogs);
+        setDailyConsumed(previousConsumed);
+        Toast.show({
+          type: "error",
+          text1: "Delete Failed",
+          text2: err?.message || "Could not remove food log.",
+        });
+      }
+    },
+    [session, todayLogs, dailyConsumed],
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -285,8 +365,16 @@ export default function LogFoodScreen({
 
         if (error || data?.error) {
           recordCircuitFailure("fatsecret", error || data);
-          console.warn("[FatSecret Search Error]", error || data?.error);
+          console.warn("[Food Search Error]", error || data?.error);
           setSearchResults([]);
+          Toast.show({
+            type: "info",
+            position: "bottom",
+            bottomOffset: 95,
+            text1: "Search Unavailable",
+            text2: data?.error || "Could not reach food database. Please try again.",
+            visibilityTime: 2500,
+          });
           return;
         }
 
@@ -329,8 +417,7 @@ export default function LogFoodScreen({
       if (breakerStatus.isOpen) {
         showAppAlert(
           "Service Unavailable",
-          breakerStatus.reason ||
-            "FatSecret lookup is temporarily paused to prevent server throttling.",
+          "Food lookup is temporarily paused to prevent server throttling. Please try again shortly.",
         );
         return;
       }
@@ -346,22 +433,26 @@ export default function LogFoodScreen({
         const { data: result, error } = await supabase.functions.invoke(
           "fatsecret-lookup",
           {
-            body: { barcode: cleanBarcode },
+            body: { barcode: cleanBarcode, region: "GB" },
           },
         );
 
-        if (error || !result || result.error) {
-          const errMsg = String(
-            result?.error || error?.message || "",
-          ).toLowerCase();
-          const isNotFound =
-            errMsg.includes("not found") || errMsg.includes("invalid barcode");
-          if (!isNotFound) {
-            recordCircuitFailure("fatsecret", error || result);
-          }
+        if (error) {
+          recordCircuitFailure("fatsecret", error);
+          showAppAlert("API Error", error.message || "Failed to lookup barcode");
+          return;
+        }
+
+        if (result?.error) {
+          recordCircuitFailure("fatsecret", result);
+          showAppAlert("API Error", result.error + "\n" + (result.details || ""));
+          return;
+        }
+
+        if (!result) {
           showAppAlert(
             "Food Not Found",
-            result?.error || "Food not found in database for this barcode.",
+            "Food not found in database for this barcode.",
           );
           return;
         }
@@ -464,6 +555,11 @@ export default function LogFoodScreen({
           body: { food_id: item.food_id },
         });
 
+        if (data?.error) {
+          showAppAlert("API Error", data.error + "\n" + (data.details || ""));
+          return;
+        }
+
         if (data?.food) {
           const food = data.food;
           const rawServings = food.servings?.serving;
@@ -526,8 +622,7 @@ export default function LogFoodScreen({
     if (breakerStatus.isOpen) {
       showAppAlert(
         "Search Temporarily Unavailable",
-        breakerStatus.reason ||
-          "FatSecret lookup is temporarily paused to prevent server throttling.",
+        "Food lookup is temporarily paused to prevent server throttling. Please try again shortly.",
       );
       return;
     }
@@ -542,16 +637,24 @@ export default function LogFoodScreen({
         },
       );
 
-      if (error || !data || data.error) {
-        recordCircuitFailure("fatsecret", error || data);
-        Toast.show({
-          type: "info",
-          position: "bottom",
-          bottomOffset: 95,
-          text1: "No Foods Found",
-          text2: data?.error || `No food items found matching "${trimmed}".`,
-          visibilityTime: 2500,
-        });
+      if (error) {
+        recordCircuitFailure("fatsecret", error);
+        showAppAlert(
+          "API Error",
+          error.message || "Failed to search food database.",
+        );
+        setSearchResults([]);
+        return;
+      }
+
+      if (data?.error) {
+        recordCircuitFailure("fatsecret", data);
+        showAppAlert("API Error", data.error + "\n" + (data.details || ""));
+        setSearchResults([]);
+        return;
+      }
+
+      if (!data) {
         setSearchResults([]);
         return;
       }
@@ -596,6 +699,7 @@ export default function LogFoodScreen({
 
   const handleCloseSheet = useCallback(() => {
     bottomSheetRef.current?.close();
+    setIsServingPickerOpen(false);
     setIsSheetOpen(false);
     setSelectedFood(null);
     setSelectedServing(null);
@@ -638,12 +742,7 @@ export default function LogFoodScreen({
         Haptics.NotificationFeedbackType.Success,
       ).catch(() => {});
 
-      Toast.show({
-        type: "success",
-        text1: "Food Logged Successfully",
-        text2: `Added ${selectedFood.name} (${calories} kcal) to ${mealTypeLabel}`,
-        visibilityTime: 2500,
-      });
+      triggerSaveTick();
 
       handleCloseSheet();
       setSearchQuery("");
@@ -701,7 +800,21 @@ export default function LogFoodScreen({
         {/* Top Header Bar */}
         <View style={[styles.headerBar, { paddingTop: insets.top + 8 }]}>
           <TouchableOpacity
-            style={styles.closeButton}
+            style={[
+              styles.closeButton,
+              {
+                backgroundColor: isScannerActive
+                  ? isDark
+                    ? "rgba(15, 23, 42, 0.85)"
+                    : "rgba(255, 255, 255, 0.92)"
+                  : colors.card,
+                borderColor: isScannerActive
+                  ? isDark
+                    ? "rgba(255, 255, 255, 0.15)"
+                    : "rgba(15, 23, 42, 0.12)"
+                  : colors.cardBorder,
+              },
+            ]}
             onPress={() => {
               if (isScannerActive) {
                 setIsScannerActive(false);
@@ -711,9 +824,23 @@ export default function LogFoodScreen({
             }}
             activeOpacity={0.7}
           >
-            <Ionicons name="arrow-back" size={22} color="#f8fafc" />
+            <Ionicons name="arrow-back" size={22} color={colors.text} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>
+          <Text
+            style={[
+              styles.headerTitle,
+              {
+                color: isScannerActive ? "#ffffff" : colors.text,
+                ...(isScannerActive
+                  ? {
+                      textShadowColor: "rgba(0, 0, 0, 0.65)",
+                      textShadowOffset: { width: 0, height: 1 },
+                      textShadowRadius: 4,
+                    }
+                  : {}),
+              },
+            ]}
+          >
             {isScannerActive ? "SCAN BARCODE" : "LOG FOOD"}
           </Text>
           <View style={{ width: 40 }} />
@@ -746,23 +873,50 @@ export default function LogFoodScreen({
                     <View style={[styles.corner, styles.cornerBR]} />
                     <View style={styles.scanLaser} />
                   </View>
-                  <Text style={styles.scanHint}>
+                  <Text
+                    style={[
+                      styles.scanHint,
+                      {
+                        backgroundColor: isDark
+                          ? "rgba(15, 23, 42, 0.85)"
+                          : "rgba(255, 255, 255, 0.92)",
+                        color: colors.text,
+                      },
+                    ]}
+                  >
                     Align barcode within the frame
                   </Text>
                 </View>
               </CameraView>
             ) : (
-              <View style={styles.permissionFallback}>
-                <Ionicons name="camera-outline" size={54} color="#4ade80" />
-                <Text style={styles.permissionTitle}>
+              <View
+                style={[
+                  styles.permissionFallback,
+                  { backgroundColor: colors.background },
+                ]}
+              >
+                <Ionicons name="camera-outline" size={54} color={colors.primary} />
+                <Text style={[styles.permissionTitle, { color: colors.text }]}>
                   Camera Access Required
                 </Text>
-                <Text style={styles.permissionText}>
+                <Text
+                  style={[
+                    styles.permissionText,
+                    { color: colors.textSecondary },
+                  ]}
+                >
                   Camera permission is needed to scan food barcodes directly.
                 </Text>
                 <TouchableOpacity
-                  style={styles.permissionButton}
-                  onPress={requestPermission}
+                  style={[
+                    styles.permissionButton,
+                    { backgroundColor: colors.primary },
+                  ]}
+                  onPress={() => {
+                    suppressLockForPicker();
+                    setIsIntentionalBackground(true);
+                    void requestPermission();
+                  }}
                   activeOpacity={0.8}
                 >
                   <Text style={styles.permissionButtonText}>
@@ -775,7 +929,15 @@ export default function LogFoodScreen({
             <TouchableOpacity
               style={[
                 styles.cancelScannerBtn,
-                { bottom: Math.max(insets.bottom + 20, 40) },
+                {
+                  bottom: Math.max(insets.bottom + 20, 40),
+                  backgroundColor: isDark
+                    ? "rgba(15, 23, 42, 0.9)"
+                    : "rgba(255, 255, 255, 0.94)",
+                  borderColor: isDark
+                    ? "rgba(255, 255, 255, 0.2)"
+                    : "rgba(15, 23, 42, 0.14)",
+                },
               ]}
               onPress={() => setIsScannerActive(false)}
               activeOpacity={0.8}
@@ -783,10 +945,12 @@ export default function LogFoodScreen({
               <Ionicons
                 name="close-circle"
                 size={20}
-                color="#ffffff"
+                color={colors.text}
                 style={{ marginRight: 8 }}
               />
-              <Text style={styles.cancelScannerText}>Cancel Scanner</Text>
+              <Text style={[styles.cancelScannerText, { color: colors.text }]}>
+                Cancel Scanner
+              </Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -795,17 +959,17 @@ export default function LogFoodScreen({
             {/* Search Bar Section */}
             <View style={styles.searchSection}>
               <View style={styles.searchRow}>
-                <View style={styles.searchBarContainer}>
+                <View style={[styles.searchBarContainer, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}>
                   <Ionicons
                     name="search"
                     size={20}
-                    color="#94a3b8"
+                    color={colors.textMuted}
                     style={{ marginRight: 10 }}
                   />
                   <TextInput
-                    style={styles.searchInput}
+                    style={[styles.searchInput, { color: colors.text }]}
                     placeholder="Search food name or brand..."
-                    placeholderTextColor="#64748b"
+                    placeholderTextColor={colors.textMuted}
                     value={searchQuery}
                     onChangeText={handleSearchChange}
                     onSubmitEditing={handleManualSearch}
@@ -816,7 +980,7 @@ export default function LogFoodScreen({
                   {isSearching ? (
                     <ActivityIndicator
                       size="small"
-                      color="#4ade80"
+                      color={colors.primary}
                       style={{ marginLeft: 6 }}
                     />
                   ) : searchQuery.length > 0 ? (
@@ -824,22 +988,27 @@ export default function LogFoodScreen({
                       onPress={() => handleSearchChange("")}
                       hitSlop={8}
                     >
-                      <Ionicons name="close-circle" size={18} color="#64748b" />
+                      <Ionicons name="close-circle" size={18} color={colors.textMuted} />
                     </TouchableOpacity>
                   ) : null}
                 </View>
 
                 <TouchableOpacity
-                  style={styles.scanBarcodeButton}
+                  style={[
+                    styles.scanBarcodeButton,
+                    { backgroundColor: colors.primary, shadowColor: colors.primary },
+                  ]}
                   onPress={() => {
                     if (!permission?.granted) {
-                      requestPermission();
+                      suppressLockForPicker();
+                      setIsIntentionalBackground(true);
+                      void requestPermission();
                     }
                     setIsScannerActive(true);
                   }}
                   activeOpacity={0.8}
                 >
-                  <Ionicons name="barcode-outline" size={24} color="#0a0a0a" />
+                  <Ionicons name="barcode-outline" size={24} color="#ffffff" />
                 </TouchableOpacity>
               </View>
             </View>
@@ -848,10 +1017,10 @@ export default function LogFoodScreen({
             {searchResults.length > 0 && !isSheetOpen ? (
               <View style={styles.resultsContainer}>
                 <View style={styles.resultsHeaderRow}>
-                  <Text style={styles.resultsHeaderText}>
-                    FATSECRET FOOD RESULTS
+                  <Text style={[styles.resultsHeaderText, { color: colors.textSecondary }]}>
+                    FOOD SEARCH RESULTS
                   </Text>
-                  <Text style={styles.resultsCountBadge}>
+                  <Text style={[styles.resultsCountBadge, { color: colors.primaryText }]}>
                     {searchResults.length} found
                   </Text>
                 </View>
@@ -868,36 +1037,36 @@ export default function LogFoodScreen({
                     );
                     return (
                       <TouchableOpacity
-                        style={styles.resultItemRow}
+                        style={[styles.resultItemRow, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
                         onPress={() => handleSelectSearchResult(item)}
                         activeOpacity={0.7}
                       >
                         {item.image_url ? (
                           <Image
                             source={{ uri: item.image_url }}
-                            style={styles.resultItemThumb}
+                            style={[styles.resultItemThumb, { backgroundColor: colors.surfaceSubtle }]}
                             contentFit="cover"
                             transition={200}
                           />
                         ) : (
-                          <View style={styles.resultItemIconFallback}>
+                          <View style={[styles.resultItemIconFallback, { backgroundColor: colors.surfaceSubtle }]}>
                             <Ionicons
                               name="fast-food-outline"
                               size={18}
-                              color="#4ade80"
+                              color={colors.primary}
                             />
                           </View>
                         )}
 
                         <View style={styles.resultItemDetails}>
                           <Text
-                            style={styles.resultItemTitle}
+                            style={[styles.resultItemTitle, { color: colors.text }]}
                             numberOfLines={1}
                           >
                             {item.food_name}
                           </Text>
                           <Text
-                            style={styles.resultItemSubtitle}
+                            style={[styles.resultItemSubtitle, { color: colors.textSecondary }]}
                             numberOfLines={1}
                           >
                             {item.brand_name ? `${item.brand_name} • ` : ""}
@@ -913,7 +1082,7 @@ export default function LogFoodScreen({
                         <Ionicons
                           name="chevron-forward"
                           size={18}
-                          color="#475569"
+                          color={colors.textMuted}
                         />
                       </TouchableOpacity>
                     );
@@ -928,16 +1097,16 @@ export default function LogFoodScreen({
                 showsVerticalScrollIndicator={false}
               >
                 {/* Daily Macro Progress Section */}
-                <View style={styles.macroProgressContainer}>
+                <View style={[styles.macroProgressContainer, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
                   <View style={styles.macroHeaderRow}>
-                    <Text style={styles.macroSectionTitle}>DAILY TARGETS</Text>
-                    <Text style={styles.macroCaloriesBadge}>
+                    <Text style={[styles.macroSectionTitle, { color: colors.textSecondary }]}>DAILY TARGETS</Text>
+                    <Text style={[styles.macroCaloriesBadge, { color: colors.text }]}>
                       {dailyConsumed.calories} / {targets.calories} kcal
                     </Text>
                   </View>
 
                   {/* Progress Bar (Calories) */}
-                  <View style={styles.progressBarTrack}>
+                  <View style={[styles.progressBarTrack, { backgroundColor: colors.surfaceSubtle }]}>
                     <View
                       style={[
                         styles.progressBarFill,
@@ -950,7 +1119,7 @@ export default function LogFoodScreen({
                                 100,
                             ),
                           )}%`,
-                          backgroundColor: "#4ade80",
+                          backgroundColor: colors.primary,
                         },
                       ]}
                     />
@@ -958,39 +1127,39 @@ export default function LogFoodScreen({
 
                   {/* Specific Macro Breakdown Progress */}
                   <View style={styles.macroPillRow}>
-                    <View style={styles.macroPill}>
+                    <View style={[styles.macroPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, borderWidth: 1 }]}>
                       <View
                         style={[
                           styles.macroDot,
                           { backgroundColor: "#f87171" },
                         ]}
                       />
-                      <Text style={styles.macroPillLabel}>P:</Text>
-                      <Text style={styles.macroPillValue}>
+                      <Text style={[styles.macroPillLabel, { color: colors.textSecondary }]}>P:</Text>
+                      <Text style={[styles.macroPillValue, { color: colors.text }]}>
                         {Math.round(dailyConsumed.protein)}/{targets.protein}g
                       </Text>
                     </View>
-                    <View style={styles.macroPill}>
+                    <View style={[styles.macroPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, borderWidth: 1 }]}>
                       <View
                         style={[
                           styles.macroDot,
                           { backgroundColor: "#38bdf8" },
                         ]}
                       />
-                      <Text style={styles.macroPillLabel}>C:</Text>
-                      <Text style={styles.macroPillValue}>
+                      <Text style={[styles.macroPillLabel, { color: colors.textSecondary }]}>C:</Text>
+                      <Text style={[styles.macroPillValue, { color: colors.text }]}>
                         {Math.round(dailyConsumed.carbs)}/{targets.carbs}g
                       </Text>
                     </View>
-                    <View style={styles.macroPill}>
+                    <View style={[styles.macroPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, borderWidth: 1 }]}>
                       <View
                         style={[
                           styles.macroDot,
-                          { backgroundColor: "#4ade80" },
+                          { backgroundColor: colors.primary },
                         ]}
                       />
-                      <Text style={styles.macroPillLabel}>F:</Text>
-                      <Text style={styles.macroPillValue}>
+                      <Text style={[styles.macroPillLabel, { color: colors.textSecondary }]}>F:</Text>
+                      <Text style={[styles.macroPillValue, { color: colors.text }]}>
                         {Math.round(dailyConsumed.fats)}/{targets.fats}g
                       </Text>
                     </View>
@@ -999,18 +1168,9 @@ export default function LogFoodScreen({
 
                 {/* Quick Select Categories */}
                 <View style={styles.quickSelectHeader}>
-                  <Text style={styles.mealSelectPrompt}>
+                  <Text style={[styles.mealSelectPrompt, { color: colors.textSecondary }]}>
                     Quick Select Meal Category
                   </Text>
-                  {selectedMealCategory && (
-                    <TouchableOpacity
-                      onPress={() => setSelectedMealCategory(null)}
-                    >
-                      <Text style={styles.clearCategoryText}>
-                        Clear ({selectedMealCategory})
-                      </Text>
-                    </TouchableOpacity>
-                  )}
                 </View>
 
                 <View style={styles.mealGrid}>
@@ -1025,7 +1185,7 @@ export default function LogFoodScreen({
                       icon: "restaurant-outline",
                       color: "#38bdf8",
                     },
-                    { label: "Dinner", icon: "moon-outline", color: "#4ade80" },
+                    { label: "Dinner", icon: "moon-outline", color: colors.primary },
                     { label: "Snacks", icon: "cafe-outline", color: "#ec4899" },
                   ].map((meal) => {
                     const isSelected = selectedMealCategory === meal.label;
@@ -1034,6 +1194,10 @@ export default function LogFoodScreen({
                         key={meal.label}
                         style={[
                           styles.mealCard,
+                          {
+                            backgroundColor: colors.card,
+                            borderColor: colors.cardBorder,
+                          },
                           isSelected && {
                             borderColor: meal.color,
                             backgroundColor: `${meal.color}15`,
@@ -1041,15 +1205,9 @@ export default function LogFoodScreen({
                         ]}
                         activeOpacity={0.7}
                         onPress={() => {
-                          setSelectedMealCategory(meal.label);
-                          Toast.show({
-                            type: "info",
-                            position: "bottom",
-                            bottomOffset: 95,
-                            text1: `${meal.label} Selected`,
-                            text2: "Search food name or scan barcode to log.",
-                            visibilityTime: 2000,
-                          });
+                          setSelectedMealCategory((prev) =>
+                            prev === meal.label ? null : meal.label
+                          );
                         }}
                       >
                         <View
@@ -1067,12 +1225,111 @@ export default function LogFoodScreen({
                         <Text
                           style={[
                             styles.mealCardTitle,
+                            { color: colors.text },
                             isSelected && { color: meal.color },
                           ]}
                         >
                           {meal.label}
                         </Text>
                       </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                {/* Today's Protocol Breakdown */}
+                <View style={styles.breakdownSection}>
+                  <View style={styles.breakdownSectionHeader}>
+                    <Text style={[styles.macroSectionTitle, { color: colors.textSecondary }]}>
+                      TODAY&apos;S PROTOCOL BREAKDOWN
+                    </Text>
+                    <Text style={[styles.breakdownCountText, { color: colors.textMuted }]}>
+                      {todayLogs.length} {todayLogs.length === 1 ? "item" : "items"}
+                    </Text>
+                  </View>
+
+                  {[
+                    { dbType: "Breakfast", label: "Breakfast", accent: "#f59e0b" },
+                    { dbType: "Lunch", label: "Lunch", accent: "#38bdf8" },
+                    { dbType: "Dinner", label: "Dinner", accent: colors.primary },
+                    { dbType: "Snack", label: "Snacks", accent: "#ec4899" },
+                  ].map((group) => {
+                    const groupItems = todayLogs.filter((it) => it.meal_type === group.dbType);
+                    const subtotals = groupItems.reduce(
+                      (acc, it) => ({
+                        calories: acc.calories + (Number(it.calories) || 0),
+                        protein: acc.protein + (Number(it.protein) || 0),
+                        carbs: acc.carbs + (Number(it.carbs) || 0),
+                        fats: acc.fats + (Number(it.fats) || 0),
+                      }),
+                      { calories: 0, protein: 0, carbs: 0, fats: 0 },
+                    );
+
+                    return (
+                      <View
+                        key={group.dbType}
+                        style={[styles.breakdownCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                      >
+                        <View style={styles.breakdownCardHeader}>
+                          <View style={styles.breakdownTitleRow}>
+                            <View style={[styles.breakdownAccentDot, { backgroundColor: group.accent }]} />
+                            <Text style={[styles.breakdownMealTitle, { color: colors.text }]}>{group.label}</Text>
+                            <View style={[styles.breakdownCountBadge, { backgroundColor: colors.surfaceSubtle }]}>
+                              <Text style={[styles.breakdownCountBadgeText, { color: colors.textSecondary }]}>
+                                {groupItems.length}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text style={[styles.breakdownSubtotalCal, { color: colors.primaryText }]}>
+                            {Math.round(subtotals.calories)} kcal
+                          </Text>
+                        </View>
+
+                        <Text style={[styles.breakdownSubtotalMacros, { color: colors.textSecondary }]}>
+                          {Number(subtotals.protein.toFixed(1))}g Pro · {Number(subtotals.carbs.toFixed(1))}g Carb · {Number(subtotals.fats.toFixed(1))}g Fat
+                        </Text>
+
+                        {groupItems.length === 0 ? (
+                          <Text style={[styles.breakdownEmptyText, { color: colors.textMuted }]}>No items logged</Text>
+                        ) : (
+                          <View style={[styles.breakdownItemsList, { borderTopColor: colors.borderSubtle }]}>
+                            {groupItems.map((item, idx) => {
+                              const isServing = item.serving_unit === "serving" || (Number(item.serving_size) > 0 && Number(item.serving_size) <= 10 && !item.barcode);
+                              const portionText = isServing
+                                ? `${Number(item.serving_size) || 1} ${Number(item.serving_size) === 1 ? "serving" : "servings"}`
+                                : `${item.serving_size}g`;
+                              return (
+                                <TouchableOpacity
+                                  key={item.id}
+                                  activeOpacity={0.75}
+                                  onPress={() => setEditingLogItem(item as unknown as DailyLog)}
+                                  style={[
+                                    styles.breakdownItemRow,
+                                    idx > 0 && { borderTopWidth: 1, borderTopColor: colors.borderSubtle },
+                                  ]}
+                                >
+                                  <View style={styles.breakdownItemInfo}>
+                                    <Text style={[styles.breakdownItemName, { color: colors.text }]} numberOfLines={1}>
+                                      {item.food_name}
+                                    </Text>
+                                    <Text style={[styles.breakdownItemMeta, { color: colors.textSecondary }]}>
+                                      {portionText} · {Math.round(Number(item.calories) || 0)} kcal · {Number((Number(item.protein) || 0).toFixed(1))}g Pro · {Number((Number(item.carbs) || 0).toFixed(1))}g Carb · {Number((Number(item.fats) || 0).toFixed(1))}g Fat
+                                    </Text>
+                                  </View>
+
+                                  <TouchableOpacity
+                                    onPress={() => handleDeleteLogItem(item)}
+                                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                    style={[styles.breakdownDeleteBtn, { backgroundColor: colors.destructiveBg }]}
+                                    accessibilityLabel={`Delete ${item.food_name}`}
+                                  >
+                                    <Trash2 size={15} color={colors.destructive} />
+                                  </TouchableOpacity>
+                                </TouchableOpacity>
+                              );
+                            })}
+                          </View>
+                        )}
+                      </View>
                     );
                   })}
                 </View>
@@ -1086,6 +1343,7 @@ export default function LogFoodScreen({
           ref={bottomSheetRef}
           index={-1}
           snapPoints={snapPoints}
+          bottomInset={insets.bottom}
           enablePanDownToClose
           onChange={(index) => {
             const open = index >= 0;
@@ -1095,124 +1353,111 @@ export default function LogFoodScreen({
             }
           }}
           onClose={handleCloseSheet}
-          backgroundStyle={styles.bottomSheetBackground}
-          handleIndicatorStyle={styles.sheetIndicator}
+          backgroundStyle={[
+            styles.bottomSheetBackground,
+            { backgroundColor: colors.card, borderColor: colors.cardBorder },
+          ]}
+          handleIndicatorStyle={[styles.sheetIndicator, { backgroundColor: colors.border }]}
         >
-          <BottomSheetView style={styles.sheetContent}>
+          <BottomSheetView style={[styles.sheetContent, { paddingBottom: Math.max(insets.bottom + 12, 24) }]}>
             {selectedFood && (
               <>
                 <View style={styles.sheetHeader}>
                   {selectedFood.imageUrl ? (
                     <Image
                       source={{ uri: selectedFood.imageUrl }}
-                      style={styles.sheetFoodImage}
+                      style={[styles.sheetFoodImage, { backgroundColor: colors.surfaceSubtle }]}
                       contentFit="cover"
                       transition={200}
                     />
                   ) : (
-                    <View style={styles.sheetPlaceholderIcon}>
+                    <View style={[styles.sheetPlaceholderIcon, { backgroundColor: colors.surfaceSubtle }]}>
                       <Ionicons
                         name="fast-food-outline"
                         size={24}
-                        color="#4ade80"
+                        color={colors.primary}
                       />
                     </View>
                   )}
                   <View style={styles.sheetHeaderDetails}>
-                    <Text style={styles.sheetFoodTitle} numberOfLines={1}>
+                    <Text style={[styles.sheetFoodTitle, { color: colors.text }]} numberOfLines={1}>
                       {selectedFood.name}
                     </Text>
-                    <Text style={styles.sheetFoodSubtitle}>
+                    <Text style={[styles.sheetFoodSubtitle, { color: colors.textSecondary }]}>
                       Baseline: {selectedFood.baseCalories} kcal per{" "}
-                      {selectedFood.baseGrams}g
+                      {formatMetricAmount(selectedFood.baseGrams)}g
                     </Text>
                   </View>
                   <TouchableOpacity
                     onPress={handleCloseSheet}
-                    style={styles.sheetCloseBtn}
+                    style={[styles.sheetCloseBtn, { backgroundColor: colors.surfaceSubtle }]}
                   >
-                    <Ionicons name="close" size={20} color="#94a3b8" />
+                    <Ionicons name="close" size={20} color={colors.textSecondary} />
                   </TouchableOpacity>
                 </View>
 
                 {/* Dynamic FatSecret Serving Sizes & Quantity Stepper */}
-                <View style={styles.portionBox}>
-                  <Text style={styles.portionLabel}>SERVING SIZE</Text>
+                <View style={[styles.portionBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
+                  <Text style={[styles.portionLabel, { color: colors.textSecondary }]}>SERVING SIZE</Text>
 
-                  {/* Horizontal scroll list of available servings */}
-                  <View style={styles.servingScrollContainer}>
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={styles.servingScrollContent}
-                      keyboardShouldPersistTaps="handled"
-                    >
-                      {(selectedFood.availableServings &&
-                      selectedFood.availableServings.length > 0
-                        ? selectedFood.availableServings
-                        : selectedServing
-                          ? [selectedServing]
-                          : [
-                              {
-                                serving_id: "default",
-                                serving_description: `${selectedFood.baseGrams || 100}g`,
-                                calories: selectedFood.baseCalories,
-                              },
-                            ]
-                      ).map((srv, idx) => {
-                        const isSelected =
-                          selectedServing?.serving_id === srv.serving_id ||
-                          (!selectedServing && idx === 0) ||
-                          (selectedServing?.serving_description ===
-                            srv.serving_description &&
-                            selectedServing?.calories === srv.calories);
-                        const label =
-                          srv.serving_description ||
-                          srv.measurement_description ||
-                          `${srv.metric_serving_amount || 100}g`;
-                        return (
-                          <TouchableOpacity
-                            key={srv.serving_id || `srv-${idx}`}
-                            style={[
-                              styles.servingPill,
-                              isSelected && styles.servingPillSelected,
-                            ]}
-                            onPress={() => setSelectedServing(srv)}
-                            activeOpacity={0.7}
+                  {/* Serving Size Dropdown Trigger */}
+                  {(() => {
+                    const rawServingLabel =
+                      selectedServing?.serving_description ||
+                      selectedServing?.measurement_description ||
+                      `${formatMetricAmount(selectedServing?.metric_serving_amount || selectedFood.baseGrams || 100)}g`;
+                    const activeServingLabel = formatMetricAmount(rawServingLabel);
+                    const activeServingCalories = Math.round(
+                      Number(selectedServing?.calories ?? selectedFood.baseCalories) || 0,
+                    );
+                    const activeMetricAmount = formatMetricAmount(selectedServing?.metric_serving_amount);
+                    const activeMetricUnit = selectedServing?.metric_serving_unit || "g";
+
+                    return (
+                      <TouchableOpacity
+                        style={[
+                          styles.servingDropdownTrigger,
+                          {
+                            backgroundColor: colors.card,
+                            borderColor: colors.cardBorder,
+                          },
+                        ]}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setIsServingPickerOpen(true);
+                        }}
+                        activeOpacity={0.75}
+                      >
+                        <View style={styles.servingDropdownTextWrap}>
+                          <Text
+                            style={[styles.servingDropdownTitle, { color: colors.text }]}
+                            numberOfLines={2}
                           >
-                            <Text
-                              style={[
-                                styles.servingPillText,
-                                isSelected && styles.servingPillTextSelected,
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {label}
-                            </Text>
-                            {srv.calories !== undefined &&
-                            srv.calories !== null ? (
-                              <Text
-                                style={[
-                                  styles.servingPillCalText,
-                                  isSelected &&
-                                    styles.servingPillCalTextSelected,
-                                ]}
-                              >
-                                {Math.round(Number(srv.calories))} kcal
-                              </Text>
-                            ) : null}
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </ScrollView>
-                  </View>
+                            {activeServingLabel}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.servingDropdownSub,
+                              { color: colors.primaryText },
+                            ]}
+                          >
+                            {activeServingCalories} kcal
+                            {activeMetricAmount
+                              ? ` · ${activeMetricAmount}${activeMetricUnit}`
+                              : ""}
+                          </Text>
+                        </View>
+                        <ChevronDown size={18} color={colors.textSecondary} />
+                      </TouchableOpacity>
+                    );
+                  })()}
 
                   {/* Quantity Input / Stepper */}
-                  <View style={styles.quantityRow}>
-                    <Text style={styles.quantityLabel}>Quantity</Text>
-                    <View style={styles.portionStepper}>
+                  <View style={[styles.quantityRow, { borderTopColor: colors.borderSubtle }]}>
+                    <Text style={[styles.quantityLabel, { color: colors.textSecondary }]}>Quantity</Text>
+                    <View style={[styles.portionStepper, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
                       <TouchableOpacity
-                        style={styles.portionStepBtn}
+                        style={[styles.portionStepBtn, { backgroundColor: colors.surfaceSubtle }]}
                         onPress={() =>
                           setQuantity((q) =>
                             Math.max(
@@ -1223,12 +1468,12 @@ export default function LogFoodScreen({
                         }
                         activeOpacity={0.7}
                       >
-                        <Ionicons name="remove" size={20} color="#f8fafc" />
+                        <Ionicons name="remove" size={20} color={colors.text} />
                       </TouchableOpacity>
 
                       <View style={styles.portionDisplay}>
                         <TextInput
-                          style={styles.quantityInput}
+                          style={[styles.quantityInput, { color: colors.text }]}
                           keyboardType="decimal-pad"
                           value={String(quantity)}
                           onChangeText={(txt) => {
@@ -1241,11 +1486,11 @@ export default function LogFoodScreen({
                           }}
                           selectTextOnFocus
                         />
-                        <Text style={styles.portionUnit}>servings</Text>
+                        <Text style={[styles.portionUnit, { color: colors.textMuted }]}>servings</Text>
                       </View>
 
                       <TouchableOpacity
-                        style={styles.portionStepBtn}
+                        style={[styles.portionStepBtn, { backgroundColor: colors.surfaceSubtle }]}
                         onPress={() =>
                           setQuantity(
                             (q) =>
@@ -1254,7 +1499,7 @@ export default function LogFoodScreen({
                         }
                         activeOpacity={0.7}
                       >
-                        <Ionicons name="add" size={20} color="#f8fafc" />
+                        <Ionicons name="add" size={20} color={colors.text} />
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -1262,40 +1507,40 @@ export default function LogFoodScreen({
 
                 {/* Dynamic Macro Preview */}
                 <View style={styles.macroPreviewGrid}>
-                  <View style={styles.macroPreviewCard}>
-                    <Text style={styles.macroPreviewVal}>
+                  <View style={[styles.macroPreviewCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
+                    <Text style={[styles.macroPreviewVal, { color: colors.text }]}>
                       {computedCalories}
                     </Text>
-                    <Text style={styles.macroPreviewLabel}>CALORIES</Text>
+                    <Text style={[styles.macroPreviewLabel, { color: colors.textSecondary }]}>CALORIES</Text>
                   </View>
-                  <View style={styles.macroPreviewCard}>
+                  <View style={[styles.macroPreviewCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
                     <Text
-                      style={[styles.macroPreviewVal, { color: "#f87171" }]}
+                      style={[styles.macroPreviewVal, { color: "#ef4444" }]}
                     >
                       {computedProtein}g
                     </Text>
-                    <Text style={styles.macroPreviewLabel}>PROTEIN</Text>
+                    <Text style={[styles.macroPreviewLabel, { color: colors.textSecondary }]}>PROTEIN</Text>
                   </View>
-                  <View style={styles.macroPreviewCard}>
+                  <View style={[styles.macroPreviewCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
                     <Text
-                      style={[styles.macroPreviewVal, { color: "#38bdf8" }]}
+                      style={[styles.macroPreviewVal, { color: "#0ea5e9" }]}
                     >
                       {computedCarbs}g
                     </Text>
-                    <Text style={styles.macroPreviewLabel}>CARBS</Text>
+                    <Text style={[styles.macroPreviewLabel, { color: colors.textSecondary }]}>CARBS</Text>
                   </View>
-                  <View style={styles.macroPreviewCard}>
+                  <View style={[styles.macroPreviewCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
                     <Text
-                      style={[styles.macroPreviewVal, { color: "#4ade80" }]}
+                      style={[styles.macroPreviewVal, { color: colors.primaryText }]}
                     >
                       {computedFats}g
                     </Text>
-                    <Text style={styles.macroPreviewLabel}>FATS</Text>
+                    <Text style={[styles.macroPreviewLabel, { color: colors.textSecondary }]}>FATS</Text>
                   </View>
                 </View>
 
                 {/* Meal Selection Direct Action Buttons */}
-                <Text style={styles.sheetPrompt}>
+                <Text style={[styles.sheetPrompt, { color: colors.textSecondary }]}>
                   Select Meal to Confirm & Save
                 </Text>
                 <View style={styles.sheetMealGrid}>
@@ -1306,18 +1551,29 @@ export default function LogFoodScreen({
                         key={meal}
                         style={[
                           styles.sheetMealButton,
-                          isPreselected && styles.sheetMealButtonHighlighted,
+                          {
+                            backgroundColor: isPreselected
+                              ? colors.primary
+                              : colors.surfaceSubtle,
+                            borderWidth: 1,
+                            borderColor: isPreselected
+                              ? colors.primary
+                              : colors.cardBorder,
+                          },
                         ]}
                         onPress={() => handleSaveToMeal(meal)}
                         disabled={isSaving}
                         activeOpacity={0.8}
                       >
                         {isSaving ? (
-                          <ActivityIndicator size="small" color="#f8fafc" />
+                          <ActivityIndicator size="small" color={isPreselected ? "#0a0a0a" : colors.text} />
                         ) : (
                           <Text
                             style={[
                               styles.sheetMealButtonText,
+                              {
+                                color: isPreselected ? "#0a0a0a" : colors.text,
+                              },
                               isPreselected &&
                                 styles.sheetMealButtonTextHighlighted,
                             ]}
@@ -1333,6 +1589,152 @@ export default function LogFoodScreen({
             )}
           </BottomSheetView>
         </BottomSheet>
+
+        {/* Serving Size Picker BottomSheetModal */}
+        <BottomSheetModal
+          visible={isServingPickerOpen && Boolean(selectedFood)}
+          onClose={() => setIsServingPickerOpen(false)}
+        >
+          <View
+            style={[
+              styles.servingPickerSheet,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.cardBorder,
+                paddingBottom: Math.max(insets.bottom + 16, 28),
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.servingPickerHeader,
+                { borderBottomColor: colors.borderSubtle },
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.servingPickerTitle, { color: colors.text }]}>
+                  Select Serving Size
+                </Text>
+                {selectedFood ? (
+                  <Text
+                    style={[
+                      styles.servingPickerSubtitle,
+                      { color: colors.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {selectedFood.name}
+                  </Text>
+                ) : null}
+              </View>
+              <TouchableOpacity
+                onPress={() => setIsServingPickerOpen(false)}
+                style={[styles.sheetCloseBtn, { backgroundColor: colors.surfaceSubtle }]}
+              >
+                <Ionicons name="close" size={20} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.servingPickerScroll}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {(selectedFood?.availableServings &&
+              selectedFood.availableServings.length > 0
+                ? selectedFood.availableServings
+                : selectedServing
+                  ? [selectedServing]
+                  : selectedFood
+                    ? [
+                        {
+                          serving_id: "default",
+                          serving_description: `${selectedFood.baseGrams || 100}g`,
+                          calories: selectedFood.baseCalories,
+                          protein: selectedFood.baseProtein,
+                          carbohydrate: selectedFood.baseCarbs,
+                          fat: selectedFood.baseFats,
+                        },
+                      ]
+                    : []
+              ).map((srv, idx) => {
+                const isSelected =
+                  selectedServing?.serving_id === srv.serving_id ||
+                  (!selectedServing && idx === 0) ||
+                  (selectedServing?.serving_description === srv.serving_description &&
+                    selectedServing?.calories === srv.calories);
+                const rawLabel =
+                  srv.serving_description ||
+                  srv.measurement_description ||
+                  `${formatMetricAmount(srv.metric_serving_amount || 100)}g`;
+                const label = formatMetricAmount(rawLabel);
+                const srvCals = Math.round(Number(srv.calories) || 0);
+                const srvProt = Number(srv.protein) || 0;
+                const srvCarbs = Number(srv.carbohydrate) || 0;
+                const srvFat = Number(srv.fat) || 0;
+
+                return (
+                  <TouchableOpacity
+                    key={srv.serving_id || `srv-opt-${idx}`}
+                    style={[
+                      styles.servingPickerOption,
+                      {
+                        backgroundColor: isSelected
+                          ? "rgba(74, 222, 128, 0.12)"
+                          : colors.card,
+                        borderColor: isSelected ? colors.primary : colors.cardBorder,
+                      },
+                    ]}
+                    onPress={() => {
+                      setSelectedServing(srv);
+                      setIsServingPickerOpen(false);
+                      void Haptics.selectionAsync().catch(() => {});
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <View style={styles.servingPickerOptionBody}>
+                      <Text
+                        style={[
+                          styles.servingPickerOptionTitle,
+                          { color: isSelected ? colors.primaryText : colors.text },
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.servingPickerOptionMeta,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        {srvCals} kcal · {srvProt}g P · {srvCarbs}g C · {srvFat}g F
+                      </Text>
+                    </View>
+                    {isSelected ? (
+                      <Check size={18} color={colors.primaryText} />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </BottomSheetModal>
+
+        <EditFoodLogSheet
+          visible={Boolean(editingLogItem)}
+          entry={editingLogItem}
+          onClose={() => setEditingLogItem(null)}
+          onSave={async (logId, patch) => {
+            if (!session?.user?.id) return;
+            await updateDailyLog(session.user.id, logId, patch);
+            await fetchTodayLogs();
+            triggerSaveTick();
+          }}
+          onDelete={async (logId) => {
+            const target = todayLogs.find((it) => it.id === logId);
+            if (target) await handleDeleteLogItem(target);
+          }}
+        />
       </GestureHandlerRootView>
     </SafeAreaView>
   );
@@ -1344,7 +1746,7 @@ const FRAME_SIZE = width * 0.65;
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
   },
   headerBar: {
     position: "absolute",
@@ -1419,7 +1821,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     width: 24,
     height: 24,
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
   },
   cornerTL: {
     top: 0,
@@ -1452,8 +1854,8 @@ const styles = StyleSheet.create({
   scanLaser: {
     width: "85%",
     height: 2,
-    backgroundColor: "#4ade80",
-    shadowColor: "#4ade80",
+    backgroundColor: "#10b981",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.9,
     shadowRadius: 6,
@@ -1492,7 +1894,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   permissionButton: {
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
     paddingHorizontal: 22,
     paddingVertical: 12,
     borderRadius: 12,
@@ -1540,10 +1942,10 @@ const styles = StyleSheet.create({
     width: 50,
     height: 50,
     borderRadius: 14,
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#4ade80",
+    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
     shadowRadius: 6,
@@ -1568,7 +1970,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   resultsCountBadge: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 12,
     fontWeight: "600",
   },
@@ -1617,9 +2019,10 @@ const styles = StyleSheet.create({
     fontWeight: "500",
   },
   defaultContentContainer: {
-    flex: 1,
+    flexGrow: 1,
     paddingHorizontal: 20,
     paddingTop: 8,
+    paddingBottom: 40,
   },
   macroProgressContainer: {
     backgroundColor: "#171717",
@@ -1700,7 +2103,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   clearCategoryText: {
-    color: "#4ade80",
+    color: "#10b981",
     fontSize: 11,
     fontWeight: "700",
   },
@@ -1793,12 +2196,12 @@ const styles = StyleSheet.create({
     marginLeft: 10,
   },
   portionBox: {
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
     borderRadius: 14,
     padding: 12,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
   },
   portionLabel: {
     color: "#94a3b8",
@@ -1819,7 +2222,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.1)",
     alignItems: "center",
@@ -1827,7 +2230,7 @@ const styles = StyleSheet.create({
   },
   servingPillSelected: {
     backgroundColor: "rgba(74, 222, 128, 0.15)",
-    borderColor: "#4ade80",
+    borderColor: "#10b981",
   },
   servingPillText: {
     color: "#cbd5e1",
@@ -1835,7 +2238,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   servingPillTextSelected: {
-    color: "#4ade80",
+    color: "#10b981",
     fontWeight: "800",
   },
   servingPillCalText: {
@@ -1869,7 +2272,7 @@ const styles = StyleSheet.create({
   portionStepper: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#0f172a",
+    backgroundColor: "#171717",
     borderRadius: 12,
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.1)",
@@ -1880,7 +2283,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: "#1e293b",
+    backgroundColor: "#262626",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1918,14 +2321,14 @@ const styles = StyleSheet.create({
   },
   macroPreviewCard: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: "#0a0a0a",
     paddingVertical: 12,
     paddingHorizontal: 6,
     borderRadius: 12,
     alignItems: "center",
     marginHorizontal: 4,
     borderWidth: 1,
-    borderColor: "#1e293b",
+    borderColor: "#262626",
   },
   macroPreviewVal: {
     color: "#f8fafc",
@@ -1960,7 +2363,7 @@ const styles = StyleSheet.create({
     marginHorizontal: 3,
   },
   sheetMealButtonHighlighted: {
-    backgroundColor: "#4ade80",
+    backgroundColor: "#10b981",
   },
   sheetMealButtonText: {
     color: "#f8fafc",
@@ -1970,5 +2373,173 @@ const styles = StyleSheet.create({
   sheetMealButtonTextHighlighted: {
     color: "#0a0a0a",
     fontWeight: "800",
+  },
+  servingDropdownTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 10,
+    gap: 10,
+  },
+  servingDropdownTextWrap: {
+    flex: 1,
+  },
+  servingDropdownTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 19,
+  },
+  servingDropdownSub: {
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 2,
+  },
+  servingPickerSheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    maxHeight: "75%",
+  },
+  servingPickerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 14,
+    marginBottom: 12,
+    borderBottomWidth: 1,
+    gap: 12,
+  },
+  servingPickerTitle: {
+    fontSize: 17,
+    fontWeight: "800",
+  },
+  servingPickerSubtitle: {
+    fontSize: 12,
+    fontWeight: "500",
+    marginTop: 2,
+  },
+  servingPickerScroll: {
+    maxHeight: 360,
+  },
+  servingPickerOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 8,
+    gap: 10,
+  },
+  servingPickerOptionBody: {
+    flex: 1,
+  },
+  servingPickerOptionTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    lineHeight: 19,
+  },
+  servingPickerOptionMeta: {
+    fontSize: 12,
+    fontWeight: "500",
+    marginTop: 3,
+  },
+  breakdownSection: {
+    marginTop: 14,
+    gap: 10,
+  },
+  breakdownSectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 2,
+  },
+  breakdownCountText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  breakdownCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+  },
+  breakdownCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  breakdownTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  breakdownAccentDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  breakdownMealTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  breakdownCountBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  breakdownCountBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  breakdownSubtotalCal: {
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  breakdownSubtotalMacros: {
+    fontSize: 11,
+    fontWeight: "600",
+    marginTop: 4,
+  },
+  breakdownEmptyText: {
+    fontSize: 12,
+    fontStyle: "italic",
+    marginTop: 8,
+  },
+  breakdownItemsList: {
+    marginTop: 10,
+    borderTopWidth: 1,
+  },
+  breakdownItemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 10,
+    gap: 10,
+  },
+  breakdownItemInfo: {
+    flex: 1,
+  },
+  breakdownItemName: {
+    fontSize: 13,
+    fontWeight: "700",
+    marginBottom: 2,
+  },
+  breakdownItemMeta: {
+    fontSize: 11,
+    fontWeight: "500",
+  },
+  breakdownDeleteBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
   },
 });

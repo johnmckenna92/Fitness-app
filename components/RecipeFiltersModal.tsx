@@ -1,22 +1,16 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Dimensions,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import React, { useMemo, useState } from "react";
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../ctx/ThemeContext";
+import { BottomSheetModal } from "./BottomSheetModal";
+
+export type RecipeSortOption = "recommended" | "fewest_ingredients" | "highest_protein" | "under_30_mins";
 
 export interface FilterState {
-  selectedTag: string | null;
-  simplicitySort: boolean;
-  under30Mins: boolean;
-  sortByProtein?: boolean;
+  mealType: string | null;
+  protein: string | null;
+  sortBy: RecipeSortOption;
   dietaryPreference?: string | null;
 }
 
@@ -26,468 +20,133 @@ interface Props {
   onClose: () => void;
   onApply: (f: FilterState) => void;
   onReset: () => void;
+  getMatchingCount?: (f: FilterState) => number;
 }
 
-const TAG_GROUPS = {
-  proteins: ["chicken", "beef", "salmon", "turkey", "eggs", "tofu"],
-  meals: ["breakfast", "lunch", "dinner", "snack"],
-  cuisines: ["asian", "mediterranean", "mexican", "italian"],
-};
-
-const DIETARY = [
-  "high-protein",
-  "low-carb",
-  "keto",
-  "vegetarian",
-  "vegan",
-  "pescatarian",
-  "gluten-free",
-  "dairy-free",
+const MEAL_TYPES = [
+  { id: "breakfast", label: "Breakfast" },
+  { id: "lunch", label: "Lunch" },
+  { id: "dinner", label: "Dinner" },
+  { id: "snack", label: "Snack" },
 ];
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
-const MODAL_WIDTH = Math.min(SCREEN_WIDTH - 32, 420);
+const PROTEINS = [
+  { id: "chicken", label: "Chicken" },
+  { id: "beef", label: "Beef" },
+  { id: "fish", label: "Fish" },
+  { id: "plant-based", label: "Plant-Based" },
+];
 
-export function RecipeFiltersModal({ visible, filters, onClose, onApply, onReset }: Props) {
+const SORT_OPTIONS: { id: RecipeSortOption; label: string }[] = [
+  { id: "recommended", label: "Recommended" },
+  { id: "fewest_ingredients", label: "Fewest Ingredients" },
+  { id: "highest_protein", label: "Highest Protein" },
+  { id: "under_30_mins", label: "Under 30 Mins" },
+];
+
+export function RecipeFiltersModal({ visible, filters, onClose, onApply, onReset, getMatchingCount }: Props) {
+  const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const [local, setLocal] = useState<FilterState>(filters);
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect */
-    setLocal(filters);
-  }, [filters, visible]);
-
-  const updateLocalState = useCallback(
-    (updater: (prev: FilterState) => FilterState) => {
-      setLocal((prev) => {
-        const next = updater(prev);
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-        }
-        debounceTimerRef.current = setTimeout(() => {
-          onApply(next);
-        }, 400);
-        return next;
-      });
-    },
-    [onApply]
-  );
-
-  useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleApplyNow = () => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setLocal(filters);
     }
+  }
+
+  const matchingCount = useMemo(() => (getMatchingCount ? getMatchingCount(local) : null), [getMatchingCount, local]);
+
+  const handleApply = () => {
     onApply(local);
     onClose();
   };
 
-  const handleResetNow = () => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-    }
-    const resetFilters: FilterState = {
-      selectedTag: null,
-      simplicitySort: false,
-      under30Mins: false,
-      sortByProtein: false,
-      dietaryPreference: null,
-    };
+  const handleReset = () => {
+    const resetFilters: FilterState = { mealType: null, protein: null, sortBy: "recommended", dietaryPreference: null };
     setLocal(resetFilters);
     onReset();
+    onClose();
   };
 
+  const activeTextColor = isDark ? colors.background : colors.surface;
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={s.overlay}>
-        <Pressable style={s.backdrop} onPress={onClose} />
-        <View
-          style={[
-            s.modalCard,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.cardBorder,
-            },
-          ]}
-        >
-          {/* Header */}
-          <View style={[s.header, { borderBottomColor: colors.borderSubtle }]}>
-            <View>
-              <Text style={[s.badge, { color: colors.primaryText }]}>PREFERENCES & DISCOVERY</Text>
-              <Text style={[s.title, { color: colors.text }]}>Recipe Filters</Text>
-            </View>
-            <TouchableOpacity
-              style={[s.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
-              onPress={onClose}
-              activeOpacity={0.7}
-            >
-              <Ionicons name="close" size={20} color={colors.textSecondary} />
-            </TouchableOpacity>
+    <BottomSheetModal visible={visible} onClose={onClose}>
+      <View style={[s.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder, paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
+        <View style={[s.header, { borderBottomColor: colors.borderSubtle }]}>
+          <View>
+            <Text style={[s.eyebrow, { color: colors.primaryText }]}>FILTER & SORT</Text>
+            <Text style={[s.title, { color: colors.text }]}>Recipe Filters</Text>
           </View>
-
-          <ScrollView
-            style={s.body}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={s.scrollContent}
-          >
-            {/* Quick Presets Section */}
-            <Text style={[s.sec, { color: colors.textSecondary }]}>SMART OPTIMIZATIONS</Text>
-            <View style={s.toggleGroup}>
-              <TouchableOpacity
-                style={[
-                  s.row,
-                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                  local.under30Mins && {
-                    borderColor: colors.primary,
-                    backgroundColor: isDark ? "rgba(74, 222, 128, 0.08)" : "rgba(74, 222, 128, 0.08)",
-                  },
-                ]}
-                activeOpacity={0.7}
-                onPress={() =>
-                  updateLocalState((p) => ({ ...p, under30Mins: !p.under30Mins }))
-                }
-              >
-                <View style={s.rowTextWrap}>
-                  <Text style={[s.rowTitle, { color: colors.text }]}>Under 30 Minutes Prep</Text>
-                  <Text style={[s.rowSub, { color: colors.textSecondary }]}>
-                    Prioritizes rapid, weekday-friendly meals
-                  </Text>
-                </View>
-                <Ionicons
-                  name={local.under30Mins ? "checkbox" : "square-outline"}
-                  size={22}
-                  color={local.under30Mins ? colors.primary : colors.textMuted}
-                />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  s.row,
-                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                  local.simplicitySort && {
-                    borderColor: colors.primary,
-                    backgroundColor: isDark ? "rgba(74, 222, 128, 0.08)" : "rgba(74, 222, 128, 0.08)",
-                  },
-                ]}
-                activeOpacity={0.7}
-                onPress={() =>
-                  updateLocalState((p) => ({ ...p, simplicitySort: !p.simplicitySort }))
-                }
-              >
-                <View style={s.rowTextWrap}>
-                  <Text style={[s.rowTitle, { color: colors.text }]}>Fewest Ingredients First</Text>
-                  <Text style={[s.rowSub, { color: colors.textSecondary }]}>
-                    Clean, minimalist shopping lists
-                  </Text>
-                </View>
-                <Ionicons
-                  name={local.simplicitySort ? "checkbox" : "square-outline"}
-                  size={22}
-                  color={local.simplicitySort ? colors.primary : colors.textMuted}
-                />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  s.row,
-                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                  local.sortByProtein && {
-                    borderColor: colors.primary,
-                    backgroundColor: isDark ? "rgba(74, 222, 128, 0.08)" : "rgba(74, 222, 128, 0.08)",
-                  },
-                ]}
-                activeOpacity={0.7}
-                onPress={() =>
-                  updateLocalState((p) => ({ ...p, sortByProtein: !p.sortByProtein }))
-                }
-              >
-                <View style={s.rowTextWrap}>
-                  <Text style={[s.rowTitle, { color: colors.text }]}>Maximize Protein Density</Text>
-                  <Text style={[s.rowSub, { color: colors.textSecondary }]}>
-                    Sorts highest protein ratio first
-                  </Text>
-                </View>
-                <Ionicons
-                  name={local.sortByProtein ? "checkbox" : "square-outline"}
-                  size={22}
-                  color={local.sortByProtein ? colors.primary : colors.textMuted}
-                />
-              </TouchableOpacity>
-            </View>
-
-            {/* Dietary Protocols */}
-            <Text style={[s.sec, { color: colors.textSecondary }]}>DIETARY PROTOCOL</Text>
-            <View style={s.tagWrap}>
-              {DIETARY.map((d) => {
-                const isSelected = local.dietaryPreference === d;
-                return (
-                  <TouchableOpacity
-                    key={d}
-                    style={[
-                      s.pill,
-                      { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                      isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
-                    ]}
-                    activeOpacity={0.7}
-                    onPress={() =>
-                      updateLocalState((p) => ({
-                        ...p,
-                        dietaryPreference: isSelected ? null : d,
-                      }))
-                    }
-                  >
-                    <Text
-                      style={[
-                        s.pillText,
-                        { color: colors.textSecondary },
-                        isSelected && { color: "#0a0a0a", fontWeight: "800" },
-                      ]}
-                    >
-                      {d.toUpperCase()}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* Protein & Ingredient Tags */}
-            <Text style={[s.sec, { color: colors.textSecondary }]}>PRIMARY PROTEIN</Text>
-            <View style={s.tagWrap}>
-              {TAG_GROUPS.proteins.map((t) => {
-                const isSelected = local.selectedTag === t;
-                return (
-                  <TouchableOpacity
-                    key={t}
-                    style={[
-                      s.pill,
-                      { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                      isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
-                    ]}
-                    activeOpacity={0.7}
-                    onPress={() =>
-                      updateLocalState((p) => ({
-                        ...p,
-                        selectedTag: isSelected ? null : t,
-                      }))
-                    }
-                  >
-                    <Text
-                      style={[
-                        s.pillText,
-                        { color: colors.textSecondary },
-                        isSelected && { color: "#0a0a0a", fontWeight: "800" },
-                      ]}
-                    >
-                      {t.toUpperCase()}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-
-            {/* Meal Types */}
-            <Text style={[s.sec, { color: colors.textSecondary }]}>MEAL TYPE</Text>
-            <View style={s.tagWrap}>
-              {TAG_GROUPS.meals.map((t) => {
-                const isSelected = local.selectedTag === t;
-                return (
-                  <TouchableOpacity
-                    key={t}
-                    style={[
-                      s.pill,
-                      { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                      isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
-                    ]}
-                    activeOpacity={0.7}
-                    onPress={() =>
-                      updateLocalState((p) => ({
-                        ...p,
-                        selectedTag: isSelected ? null : t,
-                      }))
-                    }
-                  >
-                    <Text
-                      style={[
-                        s.pillText,
-                        { color: colors.textSecondary },
-                        isSelected && { color: "#0a0a0a", fontWeight: "800" },
-                      ]}
-                    >
-                      {t.toUpperCase()}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </ScrollView>
-
-          {/* Action Footer */}
-          <View style={[s.footer, { borderTopColor: colors.borderSubtle }]}>
-            <TouchableOpacity
-              style={[
-                s.resetBtn,
-                { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
-              ]}
-              activeOpacity={0.8}
-              onPress={handleResetNow}
-            >
-              <Text style={[s.resetText, { color: colors.textSecondary }]}>RESET ALL</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[s.applyBtn, { backgroundColor: colors.primary }]}
-              activeOpacity={0.8}
-              onPress={handleApplyNow}
-            >
-              <Text style={s.applyText}>DONE</Text>
-            </TouchableOpacity>
+          <TouchableOpacity style={[s.closeBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]} onPress={onClose} activeOpacity={0.7}>
+            <Ionicons name="close" size={20} color={colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
+        <ScrollView style={s.body} showsVerticalScrollIndicator={false} contentContainerStyle={s.scrollContent} keyboardShouldPersistTaps="handled">
+          <Text style={[s.sectionLabel, { color: colors.textSecondary }]}>MEAL TYPE</Text>
+          <View style={s.chipWrap}>
+            {MEAL_TYPES.map((item) => {
+              const isSelected = local.mealType === item.id;
+              return (
+                <TouchableOpacity key={item.id} style={[s.chip, { backgroundColor: colors.card, borderColor: colors.cardBorder }, isSelected && { backgroundColor: colors.primary, borderColor: colors.primary }]} activeOpacity={0.75} onPress={() => setLocal((p) => ({ ...p, mealType: isSelected ? null : item.id }))}>
+                  <Text style={[s.chipText, { color: colors.textSecondary }, isSelected && { color: activeTextColor, fontWeight: "800" }]}>{item.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
+          <Text style={[s.sectionLabel, { color: colors.textSecondary }]}>PROTEIN</Text>
+          <View style={s.chipWrap}>
+            {PROTEINS.map((item) => {
+              const isSelected = local.protein === item.id;
+              return (
+                <TouchableOpacity key={item.id} style={[s.chip, { backgroundColor: colors.card, borderColor: colors.cardBorder }, isSelected && { backgroundColor: colors.primary, borderColor: colors.primary }]} activeOpacity={0.75} onPress={() => setLocal((p) => ({ ...p, protein: isSelected ? null : item.id }))}>
+                  <Text style={[s.chipText, { color: colors.textSecondary }, isSelected && { color: activeTextColor, fontWeight: "800" }]}>{item.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <Text style={[s.sectionLabel, { color: colors.textSecondary }]}>SORT</Text>
+          <View style={s.chipWrap}>
+            {SORT_OPTIONS.map((item) => {
+              const isSelected = local.sortBy === item.id;
+              return (
+                <TouchableOpacity key={item.id} style={[s.chip, { backgroundColor: colors.card, borderColor: colors.cardBorder }, isSelected && { backgroundColor: colors.primary, borderColor: colors.primary }]} activeOpacity={0.75} onPress={() => setLocal((p) => ({ ...p, sortBy: isSelected && item.id !== "recommended" ? "recommended" : item.id }))}>
+                  <Text style={[s.chipText, { color: colors.textSecondary }, isSelected && { color: activeTextColor, fontWeight: "800" }]}>{item.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
+        <View style={[s.footer, { borderTopColor: colors.borderSubtle }]}>
+          <TouchableOpacity style={[s.resetBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]} activeOpacity={0.8} onPress={handleReset}>
+            <Text style={[s.resetText, { color: colors.textSecondary }]}>Reset</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[s.applyBtn, { backgroundColor: colors.primary }]} activeOpacity={0.85} onPress={handleApply}>
+            <Text style={[s.applyText, { color: activeTextColor }]}>{matchingCount !== null ? `Apply (${matchingCount})` : "Apply"}</Text>
+          </TouchableOpacity>
         </View>
       </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const s = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.7)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 16,
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-  modalCard: {
-    width: MODAL_WIDTH,
-    maxHeight: "85%",
-    borderRadius: 24,
-    borderWidth: 1,
-    padding: 20,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.35,
-    shadowRadius: 20,
-    elevation: 10,
-  },
-  header: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-  },
-  badge: {
-    fontSize: 9,
-    fontWeight: "900",
-    letterSpacing: 0.8,
-    marginBottom: 4,
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: "800",
-    letterSpacing: -0.3,
-  },
-  closeBtn: {
-    padding: 6,
-    borderRadius: 8,
-  },
-  body: {
-    maxHeight: 420,
-  },
-  scrollContent: {
-    paddingBottom: 8,
-  },
-  sec: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 0.8,
-    marginTop: 14,
-    marginBottom: 8,
-  },
-  toggleGroup: {
-    gap: 8,
-  },
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  rowTextWrap: {
-    flex: 1,
-    paddingRight: 10,
-  },
-  rowTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  rowSub: {
-    fontSize: 10,
-    fontWeight: "500",
-    marginTop: 2,
-  },
-  tagWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  pill: {
-    paddingVertical: 7,
-    paddingHorizontal: 11,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  pillText: {
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-  },
-  footer: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 18,
-    paddingTop: 14,
-    borderTopWidth: 1,
-  },
-  resetBtn: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 12,
-    alignItems: "center",
-    borderWidth: 1,
-  },
-  resetText: {
-    fontSize: 12,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-  },
-  applyBtn: {
-    flex: 2,
-    paddingVertical: 13,
-    borderRadius: 12,
-    alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  applyText: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: "#0a0a0a",
-    letterSpacing: 0.5,
-  },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: 1, borderLeftWidth: 1, borderRightWidth: 1, paddingHorizontal: 20, paddingTop: 20 },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingBottom: 14, borderBottomWidth: 1 },
+  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 0.8, marginBottom: 2 },
+  title: { fontSize: 20, fontWeight: "800", letterSpacing: -0.3 },
+  closeBtn: { width: 36, height: 36, borderRadius: 18, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  body: { maxHeight: 420 },
+  scrollContent: { paddingTop: 8, paddingBottom: 16 },
+  sectionLabel: { fontSize: 12, fontWeight: "800", letterSpacing: 0.7, marginTop: 16, marginBottom: 10 },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { minHeight: 40, paddingHorizontal: 14, paddingVertical: 9, borderRadius: 12, borderWidth: 1, justifyContent: "center", alignItems: "center" },
+  chipText: { fontSize: 14, fontWeight: "600" },
+  footer: { flexDirection: "row", gap: 10, paddingTop: 14, borderTopWidth: 1 },
+  resetBtn: { flex: 1, minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center", borderWidth: 1 },
+  resetText: { fontSize: 14, fontWeight: "700" },
+  applyBtn: { flex: 2, minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  applyText: { fontSize: 15, fontWeight: "800" },
 });

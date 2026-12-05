@@ -9,6 +9,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import Toast from "react-native-toast-message";
+import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { supabase } from "../lib/supabase";
@@ -40,11 +41,7 @@ export default function LockScreen() {
 
       await refreshProfile();
 
-      Toast.show({
-        type: "success",
-        text1: "Account Reactivated",
-        text2: "Standalone free tier active. All your historical logs are preserved.",
-      });
+      triggerSaveTick();
 
       router.replace("/(tabs)");
     } catch (err: any) {

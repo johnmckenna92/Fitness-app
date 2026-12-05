@@ -1,7 +1,38 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as LocalAuthentication from 'expo-local-authentication';
 import { supabase } from '../lib/supabase';
 import { Session } from '@supabase/supabase-js';
+import { getIsIntentionalBackground } from '../utils/intentionalBackground';
+import { useAppStore } from '../store/useAppStore';
+import { resetRecipeServiceMemory } from '../services/recipeService';
+
+const PRESERVED_DEVICE_KEYS = new Set([
+  '@app_theme_mode',
+  '@app_prefs_biometrics_enabled',
+  '@app_prefs_biometrics_prompted',
+  '@user_units_system',
+]);
+
+const PRESERVED_DEVICE_PREFIXES = ['@app_notif_prefs_'];
+
+const USER_SCOPED_KEY_PREFIXES = [
+  '@shopping_list_',
+  '@protocol_weekly_ingredients',
+  '@user_recipe_preferences_v1',
+  '@taste_engine_calibrated',
+  '@weekly_recipes_added_',
+  '@ai_coach_sessions_v2',
+  '@macrostack_rolling_activity_v1',
+  '@daily_swipes_',
+  '@local_device_steps_',
+  '@recipe_cache_',
+  '@bookmarked_recipes_',
+  '@weigh_in_schedule_',
+  '@meal_plan_cache_',
+  '@active_shop_staples_',
+];
 
 export interface TrainerProfile {
   id?: string;
@@ -42,6 +73,30 @@ export interface Profile {
   activity_level?: string | null;
   swipes_today?: number | null;
   last_swipe_date?: string | null;
+  hard_exclusions?: string[] | null;
+  dietary_preferences?: string | string[] | null;
+  daily_url_extractions_used?: number | null;
+  daily_image_extractions_used?: number | null;
+  last_extraction_date?: string | null;
+  training_days?: number[] | null;
+  training_day_mode?: 'manual' | 'adaptive' | string | null;
+  dynamic_activity_enabled?: boolean | null;
+  step_goal?: number | null;
+  trainer_weigh_in_schedule?: number[] | null;
+  weigh_in_schedule?: number[] | null;
+  trainer_data_sharing_consented_at?: string | null;
+  coach_memory_summary?: string | null;
+  is_banned?: boolean | null;
+  banned_reason?: string | null;
+  trial_tier?: 'pro' | 'athlete' | string | null;
+  trial_ends_at?: string | null;
+  is_super_admin?: boolean | null;
+}
+
+export function isActiveTrainerLinkedProfile(
+  profile: Pick<Profile, 'trainer_id' | 'client_state'> | null | undefined
+): boolean {
+  return Boolean(profile?.trainer_id && profile?.client_state !== 'deactivated');
 }
 
 export interface DailyTargets {
@@ -118,6 +173,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [isPickerSuppressed, setIsPickerSuppressed] = useState(false);
   const [isTrainingDay, setIsTrainingDay] = useState<boolean>(true);
   const appState = useRef(AppState.currentState);
+  const backgroundedAtRef = useRef<number | null>(null);
 
   const checkProStatus = async (userId?: string): Promise<boolean> => {
     const targetId = userId || session?.user?.id;
@@ -129,18 +185,34 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
     setIsProLoading(true);
     try {
-      const { data, error } = await supabase
+      const { data: rawData, error } = await (supabase as any)
         .from('profiles')
-        .select('is_pro, trainer_id, subscription_status')
+        .select('is_pro, trainer_id, client_state, subscription_tier, subscription_status, trial_tier, trial_ends_at')
         .eq('id', targetId)
         .single();
+      const data = rawData as any;
 
       if (error) {
         console.error('Error fetching is_pro status:', error);
         return false;
       }
 
-      const proStatus = Boolean(data?.is_pro || data?.subscription_status === 'pro' || data?.trainer_id);
+      const trialEnds = (data as any)?.trial_ends_at;
+      const hasActiveTrial = Boolean(
+        (data as any)?.trial_tier &&
+        trialEnds &&
+        new Date(trialEnds).getTime() > Date.now()
+      );
+
+      const proStatus = Boolean(
+        data?.is_pro ||
+        (data as any)?.subscription_tier === 'pro' ||
+        (data as any)?.subscription_tier === 'athlete' ||
+        (data as any)?.subscription_status === 'pro' ||
+        (data as any)?.subscription_status === 'athlete' ||
+        hasActiveTrial ||
+        isActiveTrainerLinkedProfile(data as any)
+      );
       setIsPro(proStatus);
       return proStatus;
     } catch (err) {
@@ -163,7 +235,21 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       if (!error && data) {
         const unwrappedTrainer = Array.isArray((data as any)?.trainer) ? (data as any).trainer[0] : (data as any)?.trainer;
         setProfile({ ...data, trainer: unwrappedTrainer } as unknown as Profile);
-        const proStatus = Boolean(data.is_pro || data.subscription_status === 'pro' || data.trainer_id);
+        const trialEnds = (data as any).trial_ends_at;
+        const hasActiveTrial = Boolean(
+          (data as any).trial_tier &&
+          trialEnds &&
+          new Date(trialEnds).getTime() > Date.now()
+        );
+        const proStatus = Boolean(
+          data.is_pro ||
+          (data as any).subscription_tier === 'pro' ||
+          (data as any).subscription_tier === 'athlete' ||
+          data.subscription_status === 'pro' ||
+          data.subscription_status === 'athlete' ||
+          hasActiveTrial ||
+          isActiveTrainerLinkedProfile(data as any)
+        );
         setIsPro(proStatus);
       }
     } catch (err) {
@@ -181,22 +267,67 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   const signOut = async () => {
+    const prevUserId = session?.user?.id;
+
+    // 1. Cancel any pending debounced recipe/swipe syncs in memory
+    resetRecipeServiceMemory();
+
+    // 2. Purge all user-scoped AsyncStorage keys while preserving global device preferences
+    try {
+      const allKeys = await AsyncStorage.getAllKeys();
+      const keysToPurge = allKeys.filter((key) => {
+        if (PRESERVED_DEVICE_KEYS.has(key)) return false;
+        if (PRESERVED_DEVICE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+          return false;
+        }
+        if (prevUserId && key.includes(prevUserId)) return true;
+        return USER_SCOPED_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+      });
+      if (keysToPurge.length > 0) {
+        await AsyncStorage.multiRemove(keysToPurge);
+      }
+    } catch (err) {
+      console.warn('[AuthContext] Failed to purge user AsyncStorage keys on signOut:', err);
+    }
+
+    // 3. Reset Zustand store (dailyLogsByDate, selectedDate, trainerAddOns, homeLayout, stepsRAG)
+    useAppStore.getState().resetStore();
+
+    // 4. Sign out of Supabase and reset AuthContext state
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
     setIsPro(false);
     setIsProLoading(false);
     setIsLocked(false);
+    setIsTrainingDay(true);
   };
 
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
-      if (
+    const subscription = AppState.addEventListener('change', async (nextAppState: AppStateStatus) => {
+      if (nextAppState.match(/inactive|background/)) {
+        if (backgroundedAtRef.current === null) {
+          backgroundedAtRef.current = Date.now();
+        }
+      } else if (
         appState.current?.match(/inactive|background/) &&
         nextAppState === 'active'
       ) {
-        if (session && !isPickerSuppressed) {
-          setIsLocked(true);
+        const elapsedMs =
+          backgroundedAtRef.current !== null ? Date.now() - backgroundedAtRef.current : 0;
+        backgroundedAtRef.current = null;
+
+        if (session && elapsedMs >= 15_000 && !isPickerSuppressed && !getIsIntentionalBackground()) {
+          try {
+            const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
+            if (enrolledLevel === LocalAuthentication.SecurityLevel.NONE) {
+              setIsLocked(false);
+            } else {
+              setIsLocked(true);
+            }
+          } catch {
+            setIsLocked(false);
+          }
         }
       }
       appState.current = nextAppState;
@@ -216,16 +347,23 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       if (newSession?.user) {
         setIsProLoading(true);
         try {
-          // Immediately execute supabase.from('profiles').select('is_pro, trainer_id, subscription_status').eq('id', newSession.user.id).single()
+          // Immediately execute supabase.from('profiles').select('is_pro, trainer_id, subscription_tier').eq('id', newSession.user.id).single()
           const { data, error } = await supabase
             .from('profiles')
-            .select('is_pro, trainer_id, subscription_status')
+            .select('is_pro, trainer_id, client_state, subscription_tier')
             .eq('id', newSession.user.id)
             .single();
 
           if (isMounted) {
             if (!error && data) {
-              setIsPro(Boolean(data.is_pro || data.subscription_status === 'pro' || data.trainer_id));
+              setIsPro(Boolean(
+                data.is_pro ||
+                (data as any).subscription_tier === 'pro' ||
+                (data as any).subscription_tier === 'athlete' ||
+                (data as any).subscription_status === 'pro' ||
+                (data as any).subscription_status === 'athlete' ||
+                isActiveTrainerLinkedProfile(data as any)
+              ));
             } else {
               setIsPro(false);
             }
@@ -241,7 +379,14 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           if (isMounted && profileData) {
             const unwrappedTrainer = Array.isArray((profileData as any)?.trainer) ? (profileData as any).trainer[0] : (profileData as any)?.trainer;
             setProfile({ ...profileData, trainer: unwrappedTrainer } as unknown as Profile);
-            setIsPro(Boolean(profileData.is_pro || (profileData as any).subscription_status === 'pro' || profileData.trainer_id));
+            setIsPro(Boolean(
+              profileData.is_pro ||
+              (profileData as any).subscription_tier === 'pro' ||
+              (profileData as any).subscription_tier === 'athlete' ||
+              (profileData as any).subscription_status === 'pro' ||
+              (profileData as any).subscription_status === 'athlete' ||
+              isActiveTrainerLinkedProfile(profileData as any)
+            ));
           }
         } catch (e) {
           console.error('Error fetching pro status on session change:', e);

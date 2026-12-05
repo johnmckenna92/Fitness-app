@@ -1,17 +1,17 @@
 {
   "expo": {
-    "name": "fitness-app",
-    "slug": "fitness-app",
+    "name": "MacroStack",
+    "slug": "macrostack",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "fitnessapp",
+    "scheme": "macrostack",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSHealthShareUsageDescription": "Allow KineticLab to read steps and active calories for health goal tracking.",
-        "NSHealthUpdateUsageDescription": "Allow KineticLab to sync your workout and activity data."
+        "NSHealthShareUsageDescription": "Allow MacroStack to read steps and active calories for health goal tracking.",
+        "NSHealthUpdateUsageDescription": "Allow MacroStack to sync your workout and activity data."
       }
     },
     "android": {
@@ -25,9 +25,10 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.health.READ_STEPS",
+        "android.permission.health.READ_ACTIVE_CALORIES_BURNED"
       ],
-      "package": "com.anonymous.fitnessapp"
+      "package": "uk.co.macrostack.app"
     },
     "web": {
       "bundler": "metro",
@@ -48,14 +49,14 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Fitness App to access your camera to scan food labels."
+          "cameraPermission": "Allow MacroStack to access your camera to scan food labels."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "The app accesses your photos to let you upload PT plans.",
-          "cameraPermission": "The app accesses your camera to let you photograph PT plans."
+          "photosPermission": "MacroStack accesses your photos to let you import meal plans and recipes.",
+          "cameraPermission": "MacroStack accesses your camera to let you photograph meal plans and recipes."
         }
       ],
       "@react-native-community/datetimepicker",
@@ -63,14 +64,20 @@
       [
         "react-native-health",
         {
-          "NSHealthShareUsageDescription": "Allow KineticLab to read steps and active calories for health goal tracking.",
-          "NSHealthUpdateUsageDescription": "Allow KineticLab to sync your workout and activity data."
+          "NSHealthShareUsageDescription": "Allow MacroStack to read steps and active calories for health goal tracking.",
+          "NSHealthUpdateUsageDescription": "Allow MacroStack to sync your workout and activity data."
         }
       ],
+      "react-native-health-connect",
+      "expo-notifications",
+      "expo-status-bar",
+      "expo-web-browser",
       [
-        "react-native-health-connect",
+        "expo-build-properties",
         {
-          "permissions": ["READ_STEPS", "READ_ACTIVE_CALORIES_BURNED", "READ_TOTAL_CALORIES_BURNED"]
+          "android": {
+            "minSdkVersion": 26
+          }
         }
       ]
     ],

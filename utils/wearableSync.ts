@@ -1,23 +1,71 @@
-import { Platform } from "react-native";
+import { Linking, Platform } from "react-native";
+import { setIsIntentionalBackground } from "./intentionalBackground";
+
+export type WearableSyncStatus =
+  | "synced"
+  | "permission_required"
+  | "sdk_unavailable"
+  | "provider_update_required"
+  | "error";
 
 export interface WearableSyncResult {
   steps: number;
   calories: number;
+  status: WearableSyncStatus;
   error?: string;
+}
+
+export interface FetchWearableOptions {
+  interactive?: boolean;
 }
 
 /**
  * Requests permissions and fetches today's live steps and active calories.
  * Zero mock data: defaults strictly to 0 on null/failure.
  */
-export async function fetchLiveWearableData(): Promise<WearableSyncResult> {
+export async function fetchLiveWearableData(
+  options: FetchWearableOptions = {}
+): Promise<WearableSyncResult> {
+  const { interactive = false } = options;
+
   if (Platform.OS === "ios") {
     return fetchAppleHealthData();
   }
   if (Platform.OS === "android") {
-    return fetchHealthConnectData();
+    return fetchHealthConnectData(interactive);
   }
-  return { steps: 0, calories: 0, error: "Wearable sync not supported on this platform." };
+  return {
+    steps: 0,
+    calories: 0,
+    status: "error",
+    error: "Wearable sync not supported on this platform.",
+  };
+}
+
+/**
+ * Opens OS settings for health permissions.
+ * On Android, attempts to open Health Connect settings directly.
+ * Suppresses biometric lock before opening external OS settings.
+ */
+export async function openWearablePermissionsSettings(): Promise<void> {
+  setIsIntentionalBackground(true);
+  if (Platform.OS === "android") {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const healthConnect = require("react-native-health-connect");
+      if (typeof healthConnect.openHealthConnectSettings === "function") {
+        healthConnect.openHealthConnectSettings();
+        return;
+      }
+    } catch (err) {
+      console.warn("[wearableSync] Failed to open Health Connect settings:", err);
+    }
+  }
+  try {
+    await Linking.openSettings();
+  } catch (err) {
+    console.warn("[wearableSync] Failed to open app settings:", err);
+  }
 }
 
 async function fetchAppleHealthData(): Promise<WearableSyncResult> {
@@ -30,12 +78,18 @@ async function fetchAppleHealthData(): Promise<WearableSyncResult> {
       return resolve({
         steps: 0,
         calories: 0,
+        status: "error",
         error: "HealthKit module unavailable: " + (err?.message || "Not installed"),
       });
     }
 
     if (!AppleHealthKit || typeof AppleHealthKit.initHealthKit !== "function") {
-      return resolve({ steps: 0, calories: 0, error: "HealthKit unavailable." });
+      return resolve({
+        steps: 0,
+        calories: 0,
+        status: "error",
+        error: "HealthKit unavailable.",
+      });
     }
 
     const permissions = {
@@ -50,7 +104,12 @@ async function fetchAppleHealthData(): Promise<WearableSyncResult> {
 
     AppleHealthKit.initHealthKit(permissions, (initErr: string | null) => {
       if (initErr) {
-        return resolve({ steps: 0, calories: 0, error: `HealthKit permission error: ${initErr}` });
+        return resolve({
+          steps: 0,
+          calories: 0,
+          status: "permission_required",
+          error: `HealthKit permission error: ${initErr}`,
+        });
       }
 
       const now = new Date();
@@ -71,6 +130,7 @@ async function fetchAppleHealthData(): Promise<WearableSyncResult> {
           resolve({
             steps,
             calories: Math.max(0, Math.round(calories)),
+            status: stepErr || calsErr ? "error" : "synced",
             error: stepErr || calsErr ? `HealthKit read error: ${stepErr || calsErr}` : undefined,
           });
         });
@@ -79,35 +139,125 @@ async function fetchAppleHealthData(): Promise<WearableSyncResult> {
   });
 }
 
-async function fetchHealthConnectData(): Promise<WearableSyncResult> {
+async function fetchHealthConnectData(interactive: boolean): Promise<WearableSyncResult> {
   try {
     let healthConnect: any;
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       healthConnect = require("react-native-health-connect");
     } catch (err: any) {
-      return { steps: 0, calories: 0, error: "Health Connect unavailable: " + (err?.message || "Not installed") };
+      return {
+        steps: 0,
+        calories: 0,
+        status: "error",
+        error: "Health Connect unavailable: " + (err?.message || "Not installed"),
+      };
     }
 
-    const { initialize, requestPermission, readRecords } = healthConnect;
-    if (!initialize || !requestPermission || !readRecords) {
-      return { steps: 0, calories: 0, error: "Health Connect APIs unavailable." };
+    const {
+      initialize,
+      getSdkStatus,
+      getGrantedPermissions,
+      requestPermission,
+      aggregateRecord,
+      readRecords,
+      SdkAvailabilityStatus,
+    } = healthConnect;
+
+    if (!initialize || !getGrantedPermissions || !requestPermission) {
+      return {
+        steps: 0,
+        calories: 0,
+        status: "error",
+        error: "Health Connect APIs unavailable.",
+      };
     }
 
+    // 1. Check SDK availability status
+    if (typeof getSdkStatus === "function" && SdkAvailabilityStatus) {
+      try {
+        const sdkStatus = await getSdkStatus();
+        if (sdkStatus === SdkAvailabilityStatus.SDK_UNAVAILABLE) {
+          return {
+            steps: 0,
+            calories: 0,
+            status: "sdk_unavailable",
+            error: "Health Connect is not available on this device.",
+          };
+        }
+        if (sdkStatus === SdkAvailabilityStatus.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED) {
+          return {
+            steps: 0,
+            calories: 0,
+            status: "provider_update_required",
+            error: "Health Connect requires an update via Google Play.",
+          };
+        }
+      } catch (sdkErr: any) {
+        console.warn("[wearableSync] getSdkStatus warning:", sdkErr?.message);
+      }
+    }
+
+    // 2. Initialize Health Connect client
     const isInitialized = await initialize();
     if (!isInitialized) {
-      return { steps: 0, calories: 0, error: "Failed to initialize Health Connect." };
+      return {
+        steps: 0,
+        calories: 0,
+        status: "error",
+        error: "Failed to initialize Health Connect.",
+      };
     }
 
-    const granted = await requestPermission([
-      { accessType: "read", recordType: "Steps" },
-      { accessType: "read", recordType: "ActiveCaloriesBurned" },
-    ]);
-
-    if (!granted || (Array.isArray(granted) && granted.length === 0)) {
-      return { steps: 0, calories: 0, error: "Health Connect permissions denied." };
+    // 3. Inspect currently granted permissions
+    let grantedList: any[] = [];
+    try {
+      grantedList = await getGrantedPermissions();
+    } catch (gpErr: any) {
+      console.warn("[wearableSync] getGrantedPermissions warning:", gpErr?.message);
     }
 
+    const isStepsGranted = (list: any[]) =>
+      Array.isArray(list) &&
+      list.some(
+        (p: any) =>
+          p?.recordType === "Steps" && (p?.accessType === "read" || p?.accessType === 1)
+      );
+
+    let hasStepsPermission = isStepsGranted(grantedList);
+
+    // 4. If permissions are missing, only prompt if interactive is explicitly true
+    if (!hasStepsPermission) {
+      if (!interactive) {
+        return {
+          steps: 0,
+          calories: 0,
+          status: "permission_required",
+          error: "Health Connect permission required.",
+        };
+      }
+
+      // Suppress biometric lock before opening the native permission sheet
+      setIsIntentionalBackground(true);
+
+      const requested = await requestPermission([
+        { accessType: "read", recordType: "Steps" },
+        { accessType: "read", recordType: "ActiveCaloriesBurned" },
+      ]);
+
+      hasStepsPermission = isStepsGranted(requested);
+
+      if (!hasStepsPermission) {
+        return {
+          steps: 0,
+          calories: 0,
+          status: "permission_required",
+          error: "Health Connect permissions denied. Enable access in Health Connect Settings.",
+        };
+      }
+    }
+
+    // 5. Query daily aggregated metrics
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
     const timeRangeFilter = {
@@ -118,38 +268,200 @@ async function fetchHealthConnectData(): Promise<WearableSyncResult> {
 
     let steps = 0;
     try {
-      const res = await readRecords("Steps", { timeRangeFilter });
-      const records = res?.records || res?.result || [];
-      if (Array.isArray(records)) {
-        steps = records.reduce((acc: number, it: any) => acc + (typeof it?.count === "number" ? it.count : 0), 0);
+      if (typeof aggregateRecord === "function") {
+        const aggRes = await aggregateRecord({
+          recordType: "Steps",
+          timeRangeFilter,
+        });
+        if (typeof aggRes?.COUNT_TOTAL === "number") {
+          steps = aggRes.COUNT_TOTAL;
+        } else {
+          throw new Error("Missing COUNT_TOTAL");
+        }
+      } else {
+        throw new Error("aggregateRecord not available");
       }
-    } catch (e: any) {
-      console.warn("[wearableSync] Steps read error:", e);
+    } catch {
+      // Fallback to readRecords
+      try {
+        const res = await readRecords("Steps", { timeRangeFilter });
+        const records = res?.records || res?.result || [];
+        if (Array.isArray(records)) {
+          steps = records.reduce(
+            (acc: number, it: any) => acc + (typeof it?.count === "number" ? it.count : 0),
+            0
+          );
+        }
+      } catch (e: any) {
+        console.warn("[wearableSync] Steps read fallback error:", e);
+      }
     }
 
     let calories = 0;
     try {
-      const res = await readRecords("ActiveCaloriesBurned", { timeRangeFilter });
-      const records = res?.records || res?.result || [];
-      if (Array.isArray(records)) {
-        calories = records.reduce((acc: number, it: any) => {
-          const kcal = typeof it?.energy?.inKilocalories === "number"
-            ? it.energy.inKilocalories
-            : typeof it?.energy?.inCalories === "number"
-            ? it.energy.inCalories / 1000
-            : 0;
-          return acc + kcal;
-        }, 0);
+      if (typeof aggregateRecord === "function") {
+        const aggRes = await aggregateRecord({
+          recordType: "ActiveCaloriesBurned",
+          timeRangeFilter,
+        });
+        const kcal = aggRes?.ACTIVE_CALORIES_TOTAL?.inKilocalories;
+        if (typeof kcal === "number") {
+          calories = kcal;
+        } else {
+          throw new Error("Missing ACTIVE_CALORIES_TOTAL");
+        }
+      } else {
+        throw new Error("aggregateRecord not available");
       }
-    } catch (e: any) {
-      console.warn("[wearableSync] Calories read error:", e);
+    } catch {
+      // Fallback to readRecords
+      try {
+        const res = await readRecords("ActiveCaloriesBurned", { timeRangeFilter });
+        const records = res?.records || res?.result || [];
+        if (Array.isArray(records)) {
+          calories = records.reduce((acc: number, it: any) => {
+            const kcal =
+              typeof it?.energy?.inKilocalories === "number"
+                ? it.energy.inKilocalories
+                : typeof it?.energy?.inCalories === "number"
+                ? it.energy.inCalories / 1000
+                : 0;
+            return acc + kcal;
+          }, 0);
+        }
+      } catch (e: any) {
+        console.warn("[wearableSync] Calories read fallback error:", e);
+      }
     }
 
     return {
       steps: Math.max(0, Math.round(steps)),
       calories: Math.max(0, Math.round(calories)),
+      status: "synced",
     };
   } catch (err: any) {
-    return { steps: 0, calories: 0, error: err?.message || "Health Connect sync failed." };
+    return {
+      steps: 0,
+      calories: 0,
+      status: "error",
+      error: err?.message || "Health Connect sync failed.",
+    };
   }
+}
+
+function toLocalDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Backfills the last `days` (default 14) of daily step totals from Android Health Connect.
+ * Stays within Health Connect's default 30-day historical read window (no extra permission needed).
+ * Strictly local-only: callers persist to on-device cache, never to Supabase.
+ */
+export async function fetchHealthConnectStepsBackfill(
+  days: number = 14
+): Promise<Record<string, number>> {
+  const result: Record<string, number> = {};
+  if (Platform.OS !== "android") return result;
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const healthConnect = require("react-native-health-connect");
+    const {
+      initialize,
+      getGrantedPermissions,
+      aggregateRecord,
+      readRecords,
+    } = healthConnect || {};
+
+    if (!initialize || !getGrantedPermissions) return result;
+
+    const isInitialized = await initialize();
+    if (!isInitialized) return result;
+
+    const grantedList = await getGrantedPermissions().catch(() => []);
+    const hasStepsPermission =
+      Array.isArray(grantedList) &&
+      grantedList.some(
+        (p: any) =>
+          p?.recordType === "Steps" && (p?.accessType === "read" || p?.accessType === 1)
+      );
+
+    if (!hasStepsPermission) return result;
+
+    const now = new Date();
+    const safeDays = Math.min(Math.max(1, days), 30);
+
+    for (let offset = 0; offset < safeDays; offset++) {
+      const targetDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+      const startOfDay = new Date(
+        targetDay.getFullYear(),
+        targetDay.getMonth(),
+        targetDay.getDate(),
+        0,
+        0,
+        0,
+        0
+      );
+      const endOfDay =
+        offset === 0
+          ? now
+          : new Date(
+              targetDay.getFullYear(),
+              targetDay.getMonth(),
+              targetDay.getDate(),
+              23,
+              59,
+              59,
+              999
+            );
+
+      const timeRangeFilter = {
+        operator: "between" as const,
+        startTime: startOfDay.toISOString(),
+        endTime: endOfDay.toISOString(),
+      };
+
+      let daySteps = 0;
+      try {
+        if (typeof aggregateRecord === "function") {
+          const aggRes = await aggregateRecord({
+            recordType: "Steps",
+            timeRangeFilter,
+          });
+          if (typeof aggRes?.COUNT_TOTAL === "number") {
+            daySteps = aggRes.COUNT_TOTAL;
+          } else {
+            throw new Error("Missing COUNT_TOTAL");
+          }
+        } else {
+          throw new Error("aggregateRecord unavailable");
+        }
+      } catch {
+        try {
+          if (typeof readRecords === "function") {
+            const res = await readRecords("Steps", { timeRangeFilter });
+            const records = res?.records || res?.result || [];
+            if (Array.isArray(records)) {
+              daySteps = records.reduce(
+                (acc: number, it: any) => acc + (typeof it?.count === "number" ? it.count : 0),
+                0
+              );
+            }
+          }
+        } catch {
+          daySteps = 0;
+        }
+      }
+
+      result[toLocalDateKey(targetDay)] = Math.max(0, Math.round(daySteps));
+    }
+  } catch (err) {
+    console.warn("[wearableSync] 14-day backfill warning:", err);
+  }
+
+  return result;
 }

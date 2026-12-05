@@ -129,7 +129,7 @@ export function TrainerBrandingCard({
       </View>
 
       <TouchableOpacity
-        style={[styles.trainerBox, { backgroundColor: isDark ? "#020617" : "#f8fafc", borderColor: colors.borderSubtle }]}
+        style={[styles.trainerBox, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}
         onPress={handleOpenCoachProfile}
         activeOpacity={0.7}
       >
@@ -217,13 +217,13 @@ export function TrainerBrandingCard({
       </View>
 
       <Text style={[styles.notesSubtext, { color: colors.textMuted }]}>
-        Prescribed by your coach. Gemini strictly adheres to these rules.
+        Prescribed by your coach. The system strictly adheres to these rules.
       </Text>
 
       <View
         style={[
           styles.ptNotesBox,
-          { backgroundColor: isDark ? "#020617" : "#f8fafc", borderColor: colors.borderSubtle },
+          { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle },
         ]}
       >
         <Text style={[styles.ptNotesText, { color: ptNotes?.trim() ? colors.text : colors.textMuted }]}>

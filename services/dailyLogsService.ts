@@ -1,0 +1,358 @@
+import { supabase } from "../lib/supabase";
+import { DailyLog, MealType } from "../types/database";
+
+export interface MacroTotals {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+}
+
+export interface MealBreakdownGroup {
+  mealType: MealType;
+  logs: DailyLog[];
+  totals: MacroTotals;
+}
+
+export const MEAL_CATEGORIES: MealType[] = ["Breakfast", "Lunch", "Dinner", "Snack"];
+
+export function getLocalDateString(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function parseLocalDateString(dateStr: string): Date {
+  const parts = dateStr.split("-").map((n) => parseInt(n, 10));
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    return new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0, 0);
+  }
+  return new Date();
+}
+
+export function getLocalDayBoundsISO(dateStr: string): {
+  startIso: string;
+  nextDayStartIso: string;
+} {
+  const parts = dateStr.split("-").map((n) => parseInt(n, 10));
+  const year = parts[0] || new Date().getFullYear();
+  const month = (parts[1] || new Date().getMonth() + 1) - 1;
+  const day = parts[2] || new Date().getDate();
+
+  const start = new Date(year, month, day, 0, 0, 0, 0);
+  const nextDay = new Date(year, month, day + 1, 0, 0, 0, 0);
+
+  return {
+    startIso: start.toISOString(),
+    nextDayStartIso: nextDay.toISOString(),
+  };
+}
+
+export async function fetchDailyLogs(
+  userId: string,
+  dateStr: string = getLocalDateString()
+): Promise<DailyLog[]> {
+  if (!userId) return [];
+  const { startIso, nextDayStartIso } = getLocalDayBoundsISO(dateStr);
+
+  const { data, error } = await (supabase as any)
+    .from("daily_logs")
+    .select("id, user_id, meal_type, food_name, barcode, calories, protein, carbs, fats, serving_size, serving_unit, logged_at")
+    .eq("user_id", userId)
+    .gte("logged_at", startIso)
+    .lt("logged_at", nextDayStartIso)
+    .order("logged_at", { ascending: true });
+
+  if (error) {
+    // Graceful fallback if serving_unit column has not been migrated yet
+    if (error.message?.toLowerCase().includes("serving_unit")) {
+      const fallback = await supabase
+        .from("daily_logs")
+        .select("id, user_id, meal_type, food_name, barcode, calories, protein, carbs, fats, serving_size, logged_at")
+        .eq("user_id", userId)
+        .gte("logged_at", startIso)
+        .lt("logged_at", nextDayStartIso)
+        .order("logged_at", { ascending: true });
+      if (fallback.error) throw fallback.error;
+      return (fallback.data ?? []) as DailyLog[];
+    }
+    throw error;
+  }
+
+  return (data ?? []) as DailyLog[];
+}
+
+export async function fetchDailyLogsRange(
+  userId: string,
+  startDateStr: string,
+  endDateStr: string
+): Promise<DailyLog[]> {
+  if (!userId) return [];
+  const { startIso } = getLocalDayBoundsISO(startDateStr);
+  const { nextDayStartIso } = getLocalDayBoundsISO(endDateStr);
+
+  const { data, error } = await supabase
+    .from("daily_logs")
+    .select("id, user_id, meal_type, food_name, barcode, calories, protein, carbs, fats, serving_size, logged_at")
+    .eq("user_id", userId)
+    .gte("logged_at", startIso)
+    .lt("logged_at", nextDayStartIso)
+    .order("logged_at", { ascending: true });
+
+  if (error) throw error;
+  return (data ?? []) as DailyLog[];
+}
+
+export async function deleteDailyLog(userId: string, logId: string): Promise<void> {
+  const { error } = await supabase
+    .from("daily_logs")
+    .delete()
+    .eq("id", logId)
+    .eq("user_id", userId);
+
+  if (error) {
+    throw error;
+  }
+}
+
+export async function updateDailyLog(
+  userId: string,
+  logId: string,
+  patch: {
+    meal_type?: MealType;
+    calories?: number;
+    protein?: number;
+    carbs?: number;
+    fats?: number;
+    serving_size?: number;
+  }
+): Promise<void> {
+  const payload: Record<string, any> = {};
+  if (patch.meal_type !== undefined) payload.meal_type = patch.meal_type;
+  if (patch.calories !== undefined) payload.calories = Math.round(patch.calories);
+  if (patch.protein !== undefined) payload.protein = Math.round(patch.protein);
+  if (patch.carbs !== undefined) payload.carbs = Math.round(patch.carbs);
+  if (patch.fats !== undefined) payload.fats = Math.round(patch.fats);
+  if (patch.serving_size !== undefined) payload.serving_size = patch.serving_size;
+
+  const { error } = await (supabase as any)
+    .from("daily_logs")
+    .update(payload)
+    .eq("id", logId)
+    .eq("user_id", userId);
+
+  if (error) {
+    throw error;
+  }
+}
+
+export async function insertDailyLog(
+  userId: string,
+  entry: {
+    meal_type: MealType;
+    food_name: string;
+    calories: number;
+    protein: number;
+    carbs: number;
+    fats: number;
+    serving_size?: number;
+    serving_unit?: "g" | "serving";
+    logged_at?: string;
+  }
+): Promise<void> {
+  const basePayload = {
+    user_id: userId,
+    meal_type: entry.meal_type,
+    food_name: entry.food_name,
+    calories: Math.round(entry.calories),
+    protein: Math.round(entry.protein),
+    carbs: Math.round(entry.carbs),
+    fats: Math.round(entry.fats),
+    serving_size: entry.serving_size ?? 1,
+    logged_at: entry.logged_at ?? new Date().toISOString(),
+  };
+
+  const { error } = await supabase.from("daily_logs").insert(
+    entry.serving_unit
+      ? ({ ...basePayload, serving_unit: entry.serving_unit } as any)
+      : basePayload
+  );
+
+  if (error) {
+    if (entry.serving_unit && error.message?.toLowerCase().includes("serving_unit")) {
+      const fallback = await supabase.from("daily_logs").insert(basePayload);
+      if (fallback.error) throw fallback.error;
+      return;
+    }
+    throw error;
+  }
+}
+
+export function summarizeDailyLogs(logs: DailyLog[]): {
+  totals: MacroTotals;
+  byMealType: MealBreakdownGroup[];
+} {
+  const totals: MacroTotals = { calories: 0, protein: 0, carbs: 0, fats: 0 };
+  const grouped: Record<MealType, DailyLog[]> = {
+    Breakfast: [],
+    Lunch: [],
+    Dinner: [],
+    Snack: [],
+  };
+
+  for (const log of logs) {
+    const cal = Number(log.calories) || 0;
+    const prot = Number(log.protein) || 0;
+    const carb = Number(log.carbs) || 0;
+    const fat = Number(log.fats) || 0;
+
+    totals.calories += cal;
+    totals.protein += prot;
+    totals.carbs += carb;
+    totals.fats += fat;
+
+    const normalizedType: MealType =
+      log.meal_type === "Breakfast" ||
+      log.meal_type === "Lunch" ||
+      log.meal_type === "Dinner" ||
+      log.meal_type === "Snack"
+        ? log.meal_type
+        : "Snack";
+
+    grouped[normalizedType].push(log);
+  }
+
+  const byMealType: MealBreakdownGroup[] = MEAL_CATEGORIES.map((mealType) => {
+    const mealLogs = grouped[mealType];
+    const mealTotals = mealLogs.reduce<MacroTotals>(
+      (acc, item) => ({
+        calories: acc.calories + (Number(item.calories) || 0),
+        protein: acc.protein + (Number(item.protein) || 0),
+        carbs: acc.carbs + (Number(item.carbs) || 0),
+        fats: acc.fats + (Number(item.fats) || 0),
+      }),
+      { calories: 0, protein: 0, carbs: 0, fats: 0 }
+    );
+    return {
+      mealType,
+      logs: mealLogs,
+      totals: mealTotals,
+    };
+  });
+
+  return { totals, byMealType };
+}
+
+export interface WeightLogEntry {
+  id: string;
+  user_id: string;
+  weight_kg: number;
+  logged_at: string;
+}
+
+export async function fetchRecentWeightLogs(
+  userId: string,
+  limit: number = 14
+): Promise<WeightLogEntry[]> {
+  if (!userId) return [];
+  try {
+    const { data, error } = await (supabase as any)
+      .from("weight_logs")
+      .select("id, user_id, weight_kg, logged_at")
+      .eq("user_id", userId)
+      .order("logged_at", { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      return [];
+    }
+    return (data ?? []) as WeightLogEntry[];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchWeightLogsUpToDate(
+  userId: string,
+  dateStr: string = getLocalDateString(),
+  limit: number = 14
+): Promise<WeightLogEntry[]> {
+  if (!userId) return [];
+  try {
+    const { nextDayStartIso } = getLocalDayBoundsISO(dateStr);
+    const { data, error } = await (supabase as any)
+      .from("weight_logs")
+      .select("id, user_id, weight_kg, logged_at")
+      .eq("user_id", userId)
+      .lt("logged_at", nextDayStartIso)
+      .order("logged_at", { ascending: false })
+      .limit(limit);
+
+    if (error) {
+      return [];
+    }
+    return (data ?? []) as WeightLogEntry[];
+  } catch {
+    return [];
+  }
+}
+
+export async function hasWeightLogForDate(
+  userId: string,
+  dateStr: string = getLocalDateString()
+): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const { startIso, nextDayStartIso } = getLocalDayBoundsISO(dateStr);
+    const { data, error } = await (supabase as any)
+      .from("weight_logs")
+      .select("id")
+      .eq("user_id", userId)
+      .gte("logged_at", startIso)
+      .lt("logged_at", nextDayStartIso)
+      .limit(1);
+
+    if (error) {
+      return false;
+    }
+    return Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function recordWeightLog(
+  userId: string,
+  weightKg: number,
+  loggedAtIso: string = new Date().toISOString(),
+  options?: { updateProfileBaseline?: boolean }
+): Promise<void> {
+  const safeWeight = Math.round(weightKg * 10) / 10;
+  const shouldUpdateProfile = options?.updateProfileBaseline !== false;
+
+  if (shouldUpdateProfile) {
+    const { error: profileError } = await supabase
+      .from("profiles")
+      .update({
+        weight: safeWeight,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", userId);
+
+    if (profileError) {
+      throw profileError;
+    }
+  }
+
+  // Best-effort insert into weight_logs (if manual SQL migration has been applied)
+  try {
+    await (supabase as any).from("weight_logs").insert({
+      user_id: userId,
+      weight_kg: safeWeight,
+      logged_at: loggedAtIso,
+    });
+  } catch {
+    // Non-blocking if weight_logs table is not yet provisioned
+  }
+}

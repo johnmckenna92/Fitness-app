@@ -21,8 +21,8 @@ export default function TrainerTabLayout() {
           paddingBottom: Math.max(insets.bottom, 8),
           paddingTop: 8,
         },
-        tabBarActiveTintColor: colors?.primary ?? '#4ade80',
-        tabBarInactiveTintColor: colors?.textMuted ?? '#64748b',
+        tabBarActiveTintColor: colors.primary,
+        tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: {
           fontSize: 10,
           fontWeight: '700',

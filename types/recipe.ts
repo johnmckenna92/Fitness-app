@@ -1,5 +1,6 @@
 export interface UnifiedRecipe {
   id: string | number;
+  user_id?: string | null;
   source?: "local" | "fatsecret";
   name?: string;
   title?: string;
@@ -24,10 +25,12 @@ export interface UnifiedRecipe {
   badgeType?: "success" | "warning";
   has_valid_image?: boolean;
   created_at?: string;
+  similarity?: number;
 }
 
 export interface Recipe {
   id: number | string;
+  user_id?: string | null;
   title: string;
   name?: string;
   source?: "local" | "fatsecret";
@@ -63,5 +66,6 @@ export interface Recipe {
   badgeType?: "success" | "warning";
   has_valid_image?: boolean;
   created_at?: string;
+  similarity?: number;
 }
 

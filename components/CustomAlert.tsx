@@ -129,8 +129,8 @@ export function CustomAlert({
               const isCancel = btn.style === "cancel";
               const isDestructive = btn.style === "destructive";
 
-              let btnClass = "bg-[#4ade80]";
-              let textClass = "text-[#0a0a0a]";
+              let btnClass = "bg-brand-600 dark:bg-brand-500";
+              let textClass = "text-white";
 
               if (isCancel) {
                 btnClass = "bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700";

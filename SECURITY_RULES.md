@@ -1,0 +1,8 @@
+# MACROSTACK SECURITY & COMPLIANCE RULES
+*THESE RULES ARE IMMUTABLE. NEVER BREAK THEM UNDER ANY CIRCUMSTANCES.*
+
+1.  **Zero-Medical Compliance (Health Data RAG Bypass & Telemetry Integrity):** Raw health data (step counts, heart rates, sleep) MUST NEVER be saved to Supabase to avoid HIPAA/GDPR medical data liabilities. Process locally on-device and emit ONLY status strings (e.g., 'green', 'amber'). Enforce least-privilege health scopes (read-only for steps and active calories); never prompt for permissions from automatic lifecycle hooks; and NEVER emit synthetic 'red' RAG rows to the cloud when health permissions are missing or denied.
+2.  **Edge-Level Proxy (Code 21 Evasion):** All outbound FatSecret API requests MUST route through the static GCP e2-micro proxy (`34.63.211.58:7777`) using `Deno.createHttpClient`. Never make direct external fetches from the Edge Function.
+3.  **Strict B2B2C Data Isolation (UK GDPR):** Clients access only their own rows (`auth.uid() = user_id`). Trainers access logs via strict subquery matching `profiles.trainer_id = auth.uid()`.
+4.  **Coach Linking Immortality:** A client's `trainer_id` is an immutable historical record. NEVER set it to `null`. Roster removal updates `client_state` to `'deactivated'`.
+5.  **Secure AI Execution:** Gemini OCR, URL Extraction, and AI generation MUST execute strictly in Supabase Edge Functions. Never bundle Google API keys in the Expo frontend.

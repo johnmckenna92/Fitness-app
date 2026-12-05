@@ -1,46 +1,87 @@
 import { create } from "zustand";
 import { AppState as RNAppState, AppStateStatus } from "react-native";
 import { supabase } from "../lib/supabase";
+import { DailyLog } from "../types/database";
+import {
+  WeightLogEntry,
+  deleteDailyLog,
+  fetchDailyLogs,
+  fetchWeightLogsUpToDate,
+  getLocalDateString,
+  parseLocalDateString,
+  updateDailyLog,
+} from "../services/dailyLogsService";
 import { StepsRAGStatus, syncHealthRAGToCloud } from "../utils/healthSync";
+import { WearableSyncStatus } from "../utils/wearableSync";
+
+export type DashboardWidgetType =
+  | "DaySelectorWidget"
+  | "MacrosWidget"
+  | "CoachInsightWidget"
+  | "MealBreakdownWidget"
+  | "WeightProgressWidget"
+  | "StepsRAGWidget"
+  | "CookingModeBanner"
+  | "RecentMealsWidget"
+  | "MeetCoachWidget"
+  | "NotesFromCoachWidget"
+  | "ActiveShopWidget"
+  | "WeeklyReviewWidget";
 
 export interface UIWidgetConfig {
   id: string;
-  type: "MacrosWidget" | "StepsRAGWidget" | "CookingModeBanner" | "RecentMealsWidget";
+  type: DashboardWidgetType | string;
+  title?: string;
   order: number;
   visible: boolean;
+  isPinned?: boolean;
   props: Record<string, any>;
   requiredAddon?: string;
 }
 
 export const DEFAULT_HOME_LAYOUT: UIWidgetConfig[] = [
   {
-    id: "macros_summary",
-    type: "MacrosWidget",
+    id: "day_selector",
+    type: "DaySelectorWidget",
     order: 0,
     visible: true,
-    props: { showRemaining: true },
+    isPinned: true,
+    props: { windowDays: 7, sticky: true, allowFutureDays: false },
+  },
+  {
+    id: "macros_summary",
+    type: "MacrosWidget",
+    order: 1,
+    visible: true,
+    props: { showRemaining: true, variant: "ring" },
   },
   {
     id: "steps_rag_card",
     type: "StepsRAGWidget",
-    order: 1,
-    visible: true,
-    props: { colorScheme: "traffic" },
-  },
-  {
-    id: "cooking_mode_banner",
-    type: "CookingModeBanner",
     order: 2,
     visible: true,
-    props: {},
-    requiredAddon: "cooking_mode",
+    props: { compact: true },
   },
   {
-    id: "recent_meals",
-    type: "RecentMealsWidget",
+    id: "weight_progress",
+    type: "WeightProgressWidget",
     order: 3,
     visible: true,
-    props: { maxItems: 4 },
+    props: { showDelta: true, compact: true },
+  },
+  {
+    id: "weekly_review",
+    type: "WeeklyReviewWidget",
+    order: 4,
+    visible: true,
+    props: {},
+  },
+  {
+    id: "active_shop",
+    type: "ActiveShopWidget",
+    order: 5,
+    visible: true,
+    props: { compact: true },
   },
 ];
 
@@ -49,15 +90,49 @@ interface AppState {
   trainerAddOns: string[];
   stepsRAG: StepsRAGStatus | null;
   localSteps: number;
+  dailyStepsByDate: Record<string, number>;
   isLoadingConfig: boolean;
   isSyncingHealth: boolean;
+  healthSyncStatus: WearableSyncStatus | "idle";
   healthSyncError: string | null;
   error: string | null;
   currentTrainerId: string | null;
 
+  // Date-aware Historical Logs State
+  selectedDate: string;
+  dailyLogsByDate: Record<string, DailyLog[]>;
+  weightLogsByDate: Record<string, WeightLogEntry[]>;
+  loadedLogDates: Record<string, boolean>;
+  loadedWeightDates: Record<string, boolean>;
+  isLoadingLogs: boolean;
+
+  setSelectedDate: (dateStr: string) => void;
+  loadDailyLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<DailyLog[]>;
+  loadWeightLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<WeightLogEntry[]>;
+  prefetchAdjacentDays: (userId: string, dateStr: string) => void;
+  removeDailyLogOptimistic: (userId: string, dateStr: string, logId: string) => Promise<void>;
+  updateDailyLogOptimistic: (
+    userId: string,
+    dateStr: string,
+    logId: string,
+    patch: {
+      meal_type?: DailyLog["meal_type"];
+      calories?: number;
+      protein?: number;
+      carbs?: number;
+      fats?: number;
+      serving_size?: number;
+    }
+  ) => Promise<void>;
+
   fetchDynamicConfig: (trainerId?: string | null) => Promise<void>;
-  syncHealth: (userId: string, targetSteps?: number) => Promise<void>;
+  syncHealth: (
+    userId: string,
+    targetSteps?: number,
+    options?: { interactive?: boolean }
+  ) => Promise<void>;
   setLocalSteps: (steps: number) => void;
+  resetStore: () => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -65,11 +140,175 @@ export const useAppStore = create<AppState>((set, get) => ({
   trainerAddOns: [],
   stepsRAG: null,
   localSteps: 0,
+  dailyStepsByDate: {},
   isLoadingConfig: false,
   isSyncingHealth: false,
+  healthSyncStatus: "idle",
   healthSyncError: null,
   error: null,
   currentTrainerId: null,
+
+  selectedDate: getLocalDateString(),
+  dailyLogsByDate: {},
+  weightLogsByDate: {},
+  loadedLogDates: {},
+  loadedWeightDates: {},
+  isLoadingLogs: false,
+
+  setSelectedDate: (dateStr: string) => {
+    set({ selectedDate: dateStr });
+  },
+
+  loadDailyLogsForDate: async (userId: string, dateStr?: string, forceRefresh = false) => {
+    const targetDate = dateStr || get().selectedDate || getLocalDateString();
+    if (!userId) return [];
+
+    const hasCached = Boolean(get().loadedLogDates[targetDate]);
+    if (!hasCached && !forceRefresh) {
+      set({ isLoadingLogs: true });
+    }
+
+    try {
+      const logs = await fetchDailyLogs(userId, targetDate);
+      set((state) => ({
+        dailyLogsByDate: {
+          ...state.dailyLogsByDate,
+          [targetDate]: logs,
+        },
+        loadedLogDates: {
+          ...state.loadedLogDates,
+          [targetDate]: true,
+        },
+        isLoadingLogs: false,
+      }));
+      return logs;
+    } catch (err: any) {
+      console.warn("[useAppStore] Failed loading daily logs:", err?.message);
+      set({ isLoadingLogs: false });
+      return get().dailyLogsByDate[targetDate] ?? [];
+    }
+  },
+
+  loadWeightLogsForDate: async (userId: string, dateStr?: string, forceRefresh = false) => {
+    const targetDate = dateStr || get().selectedDate || getLocalDateString();
+    if (!userId) return [];
+
+    const hasCached = Boolean(get().loadedWeightDates[targetDate]);
+    if (hasCached && !forceRefresh) {
+      // Stale-while-revalidate: refresh silently in background
+      void fetchWeightLogsUpToDate(userId, targetDate, 14).then((entries) => {
+        set((state) => ({
+          weightLogsByDate: {
+            ...state.weightLogsByDate,
+            [targetDate]: entries,
+          },
+          loadedWeightDates: {
+            ...state.loadedWeightDates,
+            [targetDate]: true,
+          },
+        }));
+      }).catch(() => {});
+      return get().weightLogsByDate[targetDate] ?? [];
+    }
+
+    try {
+      const entries = await fetchWeightLogsUpToDate(userId, targetDate, 14);
+      set((state) => ({
+        weightLogsByDate: {
+          ...state.weightLogsByDate,
+          [targetDate]: entries,
+        },
+        loadedWeightDates: {
+          ...state.loadedWeightDates,
+          [targetDate]: true,
+        },
+      }));
+      return entries;
+    } catch {
+      return get().weightLogsByDate[targetDate] ?? [];
+    }
+  },
+
+  prefetchAdjacentDays: (userId: string, dateStr: string) => {
+    if (!userId || !dateStr) return;
+    const todayStr = getLocalDateString();
+    const base = parseLocalDateString(dateStr);
+
+    for (const offset of [-1, 1]) {
+      const d = new Date(base);
+      d.setDate(base.getDate() + offset);
+      const adjStr = getLocalDateString(d);
+      if (adjStr > todayStr) continue;
+
+      const state = get();
+      if (!state.loadedLogDates[adjStr]) {
+        void state.loadDailyLogsForDate(userId, adjStr);
+      }
+      if (!state.loadedWeightDates[adjStr]) {
+        void state.loadWeightLogsForDate(userId, adjStr);
+      }
+    }
+  },
+
+  removeDailyLogOptimistic: async (userId: string, dateStr: string, logId: string) => {
+    const prevLogs = get().dailyLogsByDate[dateStr] ?? [];
+    const nextLogs = prevLogs.filter((l) => l.id !== logId);
+
+    set((state) => ({
+      dailyLogsByDate: {
+        ...state.dailyLogsByDate,
+        [dateStr]: nextLogs,
+      },
+    }));
+
+    try {
+      await deleteDailyLog(userId, logId);
+    } catch (err) {
+      // Rollback on failure
+      set((state) => ({
+        dailyLogsByDate: {
+          ...state.dailyLogsByDate,
+          [dateStr]: prevLogs,
+        },
+      }));
+      throw err;
+    }
+  },
+
+  updateDailyLogOptimistic: async (userId, dateStr, logId, patch) => {
+    const prevLogs = get().dailyLogsByDate[dateStr] ?? [];
+    const nextLogs = prevLogs.map((l) =>
+      l.id === logId
+        ? {
+            ...l,
+            ...patch,
+            calories: patch.calories !== undefined ? Math.round(patch.calories) : l.calories,
+            protein: patch.protein !== undefined ? Math.round(patch.protein) : l.protein,
+            carbs: patch.carbs !== undefined ? Math.round(patch.carbs) : l.carbs,
+            fats: patch.fats !== undefined ? Math.round(patch.fats) : l.fats,
+          }
+        : l
+    );
+
+    set((state) => ({
+      dailyLogsByDate: {
+        ...state.dailyLogsByDate,
+        [dateStr]: nextLogs,
+      },
+    }));
+
+    try {
+      await updateDailyLog(userId, logId, patch);
+    } catch (err) {
+      set((state) => ({
+        dailyLogsByDate: {
+          ...state.dailyLogsByDate,
+          [dateStr]: prevLogs,
+        },
+      }));
+      throw err;
+    }
+  },
 
   fetchDynamicConfig: async (trainerId?: string | null) => {
     const effectiveTrainerId = trainerId !== undefined ? (trainerId ?? null) : get().currentTrainerId;
@@ -132,20 +371,35 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  syncHealth: async (userId: string, targetSteps: number = 10000) => {
+  syncHealth: async (
+    userId: string,
+    targetSteps: number = 10000,
+    options: { interactive?: boolean } = {}
+  ) => {
+    if (get().isSyncingHealth) return;
     set({ isSyncingHealth: true, healthSyncError: null });
     try {
-      const { rag, steps, error } = await syncHealthRAGToCloud(userId, targetSteps);
-      set({
+      const { rag, steps, dailySteps, status, error } = await syncHealthRAGToCloud(
+        userId,
+        targetSteps,
+        options
+      );
+      set((state) => ({
         stepsRAG: rag,
         localSteps: steps,
+        dailyStepsByDate:
+          Object.keys(dailySteps).length > 0
+            ? { ...state.dailyStepsByDate, ...dailySteps }
+            : state.dailyStepsByDate,
+        healthSyncStatus: status,
         isSyncingHealth: false,
         healthSyncError: error ?? null,
-      });
+      }));
     } catch (err: any) {
       console.error("[useAppStore] Health sync error:", err);
       set({
         isSyncingHealth: false,
+        healthSyncStatus: "error",
         healthSyncError: err?.message || "Health sync failed",
       });
     }
@@ -153,6 +407,28 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setLocalSteps: (steps: number) => {
     set({ localSteps: steps });
+  },
+
+  resetStore: () => {
+    set({
+      homeLayout: DEFAULT_HOME_LAYOUT,
+      trainerAddOns: [],
+      stepsRAG: null,
+      localSteps: 0,
+      dailyStepsByDate: {},
+      isLoadingConfig: false,
+      isSyncingHealth: false,
+      healthSyncStatus: "idle",
+      healthSyncError: null,
+      error: null,
+      currentTrainerId: null,
+      selectedDate: getLocalDateString(),
+      dailyLogsByDate: {},
+      weightLogsByDate: {},
+      loadedLogDates: {},
+      loadedWeightDates: {},
+      isLoadingLogs: false,
+    });
   },
 }));
 
