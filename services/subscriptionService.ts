@@ -183,26 +183,3 @@ export async function recordDailySwipe(
     isDailyCalibrationComplete: newSwipesToday >= 5,
   };
 }
-
-export async function upgradeSubscriptionTier(
-  userId: string,
-  tier: "pro" | "athlete"
-): Promise<{ success: boolean; error?: string }> {
-  try {
-    const { error } = await supabase
-      .from("profiles")
-      .update({
-        subscription_tier: tier,
-        subscription_status: tier,
-        is_pro: true,
-      })
-      .eq("id", userId);
-
-    if (error) {
-      return { success: false, error: error.message };
-    }
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || "Failed to upgrade subscription" };
-  }
-}

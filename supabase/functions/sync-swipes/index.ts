@@ -87,6 +87,27 @@ Deno.serve(async (req: Request) => {
     // Initialize Service Role Client for database operations
     const serviceClient = createClient(supabaseUrl, serviceRoleKey);
 
+    // 2b. Ban check (SECURITY_RULES.md #6)
+    const { data: banProfile, error: banErr } = await serviceClient
+      .from("profiles")
+      .select("is_banned, banned_reason")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (banErr) {
+      throw new Error(`Ban check error: ${banErr.message}`);
+    }
+    if (banProfile?.is_banned) {
+      return new Response(
+        JSON.stringify({
+          error:
+            banProfile.banned_reason ||
+            "Your account has been suspended. Please contact support.",
+        }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     // 3. Data Retrieval: User's taste profile & batch recipe embeddings
     const { data: profile, error: profileError } = await serviceClient
       .from("profiles")
@@ -183,13 +204,19 @@ Deno.serve(async (req: Request) => {
       };
     });
 
-    // 6. Database Transaction: Concurrent Supabase calls
+    // 6. Database Transaction: Concurrent Supabase calls (skip zero-vector updates to avoid NaN cosine distance)
+    const ledgerPromise = serviceClient.from("swipes").insert(ledgerEntries);
+    const updatePromise =
+      magnitude > 0
+        ? serviceClient
+            .from("profiles")
+            .update({ taste_profile: finalVector })
+            .eq("id", user.id)
+        : Promise.resolve({ error: null });
+
     const [updateResult, insertResult] = await Promise.all([
-      serviceClient
-        .from("profiles")
-        .update({ taste_profile: finalVector })
-        .eq("id", user.id),
-      serviceClient.from("swipes").insert(ledgerEntries),
+      updatePromise,
+      ledgerPromise,
     ]);
 
     if (updateResult.error) {

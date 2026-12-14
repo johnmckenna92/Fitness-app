@@ -126,7 +126,7 @@ export default function TasteProfileScreen() {
   if (isFinishing) {
     return (
       <View style={[styles.centerContainer, { backgroundColor: colors.background }]}>
-        <View style={[styles.checkmarkCircle, { borderColor: colors.primary }]}>
+        <View style={[styles.checkmarkCircle, { borderColor: colors.primary, backgroundColor: colors.primaryMuted }]}>
           <Ionicons name="checkmark-sharp" size={40} color={colors.primary} />
         </View>
         <Text style={[styles.finishingTitle, { color: colors.text }]}>Taste Profile Calibrated</Text>
@@ -216,9 +216,7 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: "rgba(16, 185, 129, 0.15)",
     borderWidth: 2,
-    borderColor: "#10b981",
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 20,
@@ -245,7 +243,6 @@ const styles = StyleSheet.create({
   badge: {
     fontSize: 10,
     fontWeight: "800",
-    color: "#10b981",
     letterSpacing: 1.5,
     marginBottom: 4,
   },
@@ -276,11 +273,9 @@ const styles = StyleSheet.create({
   },
   progressBarFill: {
     height: "100%",
-    backgroundColor: "#10b981",
     borderRadius: 3,
   },
   counterText: {
-    color: "#10b981",
     fontSize: 12,
     fontWeight: "800",
     minWidth: 36,
@@ -305,7 +300,6 @@ const styles = StyleSheet.create({
   continueBtn: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#10b981",
     paddingVertical: 14,
     paddingHorizontal: 24,
     borderRadius: 12,

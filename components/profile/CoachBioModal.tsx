@@ -23,7 +23,7 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
       <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <View style={[styles.icon, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
+              <View style={[styles.icon, { backgroundColor: colors.primaryMuted }]}>
                 <Ionicons name="ribbon-outline" size={18} color={colors.primary} />
               </View>
               <Text style={[styles.title, { color: colors.text }]}>Coach Credentials</Text>
@@ -42,7 +42,7 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
                   <Text style={{ fontSize: 30, fontWeight: "800", color: colors.primaryText }}>{firstLetter}</Text>
                 </View>
               )}
-              <View style={[styles.badge, { backgroundColor: isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(16, 185, 129, 0.1)" }]}>
+              <View style={[styles.badge, { backgroundColor: colors.primaryMuted }]}>
                 <Ionicons name="shield-checkmark" size={13} color={colors.success} style={{ marginRight: 4 }} />
                 <Text style={{ color: colors.success, fontSize: 11, fontWeight: "800" }}>VERIFIED COACH</Text>
               </View>

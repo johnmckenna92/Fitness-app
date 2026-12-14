@@ -4,6 +4,7 @@ import { ArrowRight, Utensils } from "lucide-react-native";
 import React, { useCallback, useMemo } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useAuth } from "../../ctx/AuthContext";
+import { useTheme } from "../../ctx/ThemeContext";
 import { useAppStore } from "../../store/useAppStore";
 
 interface RecentMealsWidgetProps {
@@ -12,6 +13,7 @@ interface RecentMealsWidgetProps {
 
 export default function RecentMealsWidget({ maxItems = 3 }: RecentMealsWidgetProps) {
   const { session } = useAuth();
+  const { colors } = useTheme();
   const selectedDate = useAppStore((s) => s.selectedDate);
   const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
   const loadDailyLogsForDate = useAppStore((s) => s.loadDailyLogsForDate);
@@ -41,7 +43,7 @@ export default function RecentMealsWidget({ maxItems = 3 }: RecentMealsWidgetPro
     <View className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-5 shadow-sm">
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
-          <Utensils size={16} color="#10b981" />
+          <Utensils size={16} color={colors.primary} />
           <Text className="text-xs font-extrabold text-zinc-500 dark:text-zinc-400 tracking-wider">
             RECENT FOOD LOGS
           </Text>
@@ -51,7 +53,7 @@ export default function RecentMealsWidget({ maxItems = 3 }: RecentMealsWidgetPro
           onPress={() => router.push("/(tabs)/log-food" as any)}
           className="flex-row items-center gap-1 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20"
         >
-          <Ionicons name="add" size={12} color="#10b981" />
+          <Ionicons name="add" size={12} color={colors.primary} />
           <Text className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">Log Meal</Text>
         </TouchableOpacity>
       </View>
@@ -98,7 +100,7 @@ export default function RecentMealsWidget({ maxItems = 3 }: RecentMealsWidgetPro
               <Text className="text-xs font-bold text-zinc-100">
                 View all ({totalCount}) logged items
               </Text>
-              <ArrowRight size={14} color="#10b981" />
+              <ArrowRight size={14} color={colors.primary} />
             </TouchableOpacity>
           )}
         </View>

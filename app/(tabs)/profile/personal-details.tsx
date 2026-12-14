@@ -27,9 +27,10 @@ import { setIsIntentionalBackground } from "../../_layout";
 
 export default function PersonalDetailsScreen() {
   const router = useRouter();
-  const { profile, session, refreshProfile, suppressLockForPicker, isPro } = useAuth();
+  const { profile, session, refreshProfile, suppressLockForPicker } = useAuth();
   const { colors, isDark } = useTheme();
-  const { hasFeature, isActiveTrainerLinked } = useEntitlements();
+  const { hasFeature, isActiveTrainerLinked, hasProAccess } = useEntitlements();
+  const subscriptionTier: "Pro" | "Free" = hasProAccess ? "Pro" : "Free";
 
   const [fullName, setFullName] = useState("");
   const [age, setAge] = useState("");
@@ -45,17 +46,6 @@ export default function PersonalDetailsScreen() {
   const [activitySelectorVisible, setActivitySelectorVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  const rawTier = (
-    profile?.subscription_tier ||
-    profile?.subscription_status ||
-    ""
-  ).toLowerCase();
-  const subscriptionTier: "Athlete" | "Pro" | "Free" =
-    rawTier === "athlete"
-      ? "Athlete"
-      : rawTier === "pro" || profile?.is_pro || isPro
-        ? "Pro"
-        : "Free";
   const canUseDynamicActivity = hasFeature("dynamic_activity_level");
 
   useEffect(() => {
@@ -86,7 +76,7 @@ export default function PersonalDetailsScreen() {
         Toast.show({
           type: "info",
           text1: "Coach Add-On Required",
-          text2: "Ask your coach to enable Dynamic Activity Level.",
+          text2: "Ask your coach to enable the Adaptive Performance module.",
         });
       }
       return;
@@ -235,7 +225,7 @@ export default function PersonalDetailsScreen() {
                     ]}
                   >
                     <Text style={[styles.athleteBadgeText, { color: colors.primaryText }]}>
-                      {isActiveTrainerLinked ? "ADD-ON" : "ATHLETE"}
+                      {isActiveTrainerLinked ? "ADD-ON" : "PRO"}
                     </Text>
                   </View>
                 )}

@@ -43,7 +43,8 @@ export default function ImportOcrModal() {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const { profile, suppressLockForPicker } = useAuth();
-  const { hasProAccess } = useEntitlements();
+  const { hasFeature, shouldShowPaywall, isActiveTrainerLinked } = useEntitlements();
+  const hasScannerFeature = hasFeature("smart_label_scanner");
 
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
   const [agreeToShareCommunity, setAgreeToShareCommunity] = useState(false);
@@ -54,9 +55,9 @@ export default function ImportOcrModal() {
   const todayStr = new Date().toISOString().split("T")[0];
   const isQuotaCurrentDay = profile?.last_extraction_date === todayStr;
   const imageQuotaUsed = isQuotaCurrentDay ? (profile?.daily_image_extractions_used || 0) : 0;
-  const DAILY_IMAGE_LIMIT = 5;
-  const remainingQuota = hasProAccess ? Infinity : Math.max(0, DAILY_IMAGE_LIMIT - imageQuotaUsed);
-  const isQuotaExhausted = !hasProAccess && remainingQuota <= 0;
+  const DAILY_IMAGE_LIMIT = 2;
+  const remainingQuota = hasScannerFeature ? Infinity : Math.max(0, DAILY_IMAGE_LIMIT - imageQuotaUsed);
+  const isQuotaExhausted = !hasScannerFeature && remainingQuota <= 0;
 
   const [pulseAnim] = useState(() => new Animated.Value(1));
 
@@ -103,7 +104,14 @@ export default function ImportOcrModal() {
       try {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       } catch {}
-      router.push("/subscription" as any);
+      if (shouldShowPaywall()) {
+        router.push("/subscription" as any);
+      } else {
+        showAppAlert(
+          "Daily Limit Reached",
+          "You have reached your daily scan limit. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
+        );
+      }
       return false;
     }
     return true;
@@ -447,7 +455,7 @@ export default function ImportOcrModal() {
           <View
             style={[
               styles.heroIconBadge,
-              { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "#dcfce7" },
+              { backgroundColor: colors.primaryMuted },
             ]}
           >
             <Ionicons name="camera-outline" size={28} color={colors.primary} />
@@ -485,7 +493,7 @@ export default function ImportOcrModal() {
               {
                 backgroundColor: isQuotaExhausted
                   ? (isDark ? "rgba(239, 68, 68, 0.15)" : "#fee2e2")
-                  : (isDark ? "rgba(74, 222, 128, 0.12)" : "#dcfce7"),
+                  : colors.primarySoft,
                 borderColor: isQuotaExhausted ? "#ef4444" : colors.primary,
               },
             ]}
@@ -498,13 +506,19 @@ export default function ImportOcrModal() {
             <Text
               style={[
                 styles.quotaText,
-                { color: isQuotaExhausted ? "#ef4444" : (isDark ? colors.primary : "#166534") },
+                { color: isQuotaExhausted ? "#ef4444" : colors.primaryText },
               ]}
             >
-              {hasProAccess
-                ? "Unlimited Pro Scans"
+              {hasScannerFeature
+                ? isActiveTrainerLinked
+                  ? "Coach-Enabled Scanner Active (10/day)"
+                  : "Pro Scanner Active (10/day)"
                 : isQuotaExhausted
-                ? "0 of 5 Free Scans Remaining Today"
+                ? isActiveTrainerLinked
+                  ? "0 of 2 Daily Scans Remaining Today"
+                  : "0 of 2 Free Scans Remaining Today"
+                : isActiveTrainerLinked
+                ? `${remainingQuota} of ${DAILY_IMAGE_LIMIT} Daily Scans Left`
                 : `${remainingQuota} of ${DAILY_IMAGE_LIMIT} Free Daily Scans Left`}
             </Text>
           </View>
@@ -705,16 +719,20 @@ export default function ImportOcrModal() {
               Daily Limit Reached
             </Text>
             <Text style={[styles.upgradeBody, { color: colors.textSecondary }]}>
-              You have used all 5 of your free recipe image scans for today. Upgrade to Pro for unlimited image & web extractions, nutrition tracking, and full coach assistance.
+              {isActiveTrainerLinked
+                ? "You have used both of your daily recipe image scans for today. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
+                : "You have used both of your free recipe image scans for today. Upgrade to Pro for expanded image & web extractions, nutrition tracking, and full coach assistance."}
             </Text>
-            <TouchableOpacity
-              style={[styles.upgradeInlineBtn, { backgroundColor: colors.primary }]}
-              onPress={() => router.push("/subscription" as any)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.upgradeInlineBtnText}>Upgrade to Pro</Text>
-              <Ionicons name="arrow-forward" size={16} color="#0a0a0a" />
-            </TouchableOpacity>
+            {shouldShowPaywall() && (
+              <TouchableOpacity
+                style={[styles.upgradeInlineBtn, { backgroundColor: colors.primary }]}
+                onPress={() => router.push("/subscription" as any)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.upgradeInlineBtnText}>Upgrade to Pro</Text>
+                <Ionicons name="arrow-forward" size={16} color="#0a0a0a" />
+              </TouchableOpacity>
+            )}
           </View>
         )}
       </ScrollView>
@@ -746,7 +764,16 @@ export default function ImportOcrModal() {
           ]}
           onPress={
             isQuotaExhausted
-              ? () => router.push("/subscription" as any)
+              ? () => {
+                  if (shouldShowPaywall()) {
+                    router.push("/subscription" as any);
+                  } else {
+                    showAppAlert(
+                      "Daily Limit Reached",
+                      "You have reached your daily scan limit. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
+                    );
+                  }
+                }
               : selectedImages.length === 0
               ? handlePickImages
               : handleAnalyze
@@ -763,14 +790,14 @@ export default function ImportOcrModal() {
             <View style={styles.btnContentRow}>
               <Ionicons name="lock-closed" size={18} color={colors.textSecondary} />
               <Text style={[styles.primaryBtnText, { color: colors.textSecondary }]}>
-                UPGRADE FOR UNLIMITED SCANS
+                {shouldShowPaywall() ? "UPGRADE FOR MORE SCANS" : "DAILY LIMIT REACHED"}
               </Text>
             </View>
           ) : selectedImages.length === 0 ? (
             <View style={styles.btnContentRow}>
               <Ionicons name="images-outline" size={18} color={colors.text} />
               <Text style={[styles.primaryBtnText, { color: colors.text }]}>SELECT SCREENSHOTS</Text>
-              {!hasProAccess && (
+              {!hasScannerFeature && (
                 <View style={styles.quotaPill}>
                   <Text style={styles.quotaPillText}>{remainingQuota} left</Text>
                 </View>
@@ -782,7 +809,7 @@ export default function ImportOcrModal() {
               <Text style={styles.primaryBtnText}>
                 ANALYSE {selectedImages.length} {selectedImages.length === 1 ? "SCREENSHOT" : "SCREENSHOTS"}
               </Text>
-              {!hasProAccess && (
+              {!hasScannerFeature && (
                 <View style={styles.quotaPill}>
                   <Text style={styles.quotaPillText}>{remainingQuota} left</Text>
                 </View>

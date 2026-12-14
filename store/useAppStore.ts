@@ -56,30 +56,37 @@ export const DEFAULT_HOME_LAYOUT: UIWidgetConfig[] = [
     props: { showRemaining: true, variant: "ring" },
   },
   {
+    id: "meal_breakdown",
+    type: "MealBreakdownWidget",
+    order: 2,
+    visible: true,
+    props: { defaultExpanded: false, showRagBadges: true },
+  },
+  {
     id: "steps_rag_card",
     type: "StepsRAGWidget",
-    order: 2,
+    order: 3,
     visible: true,
     props: { compact: true },
   },
   {
     id: "weight_progress",
     type: "WeightProgressWidget",
-    order: 3,
+    order: 4,
     visible: true,
     props: { showDelta: true, compact: true },
   },
   {
     id: "weekly_review",
     type: "WeeklyReviewWidget",
-    order: 4,
+    order: 5,
     visible: true,
     props: {},
   },
   {
     id: "active_shop",
     type: "ActiveShopWidget",
-    order: 5,
+    order: 6,
     visible: true,
     props: { compact: true },
   },
@@ -95,11 +102,13 @@ interface AppState {
   isSyncingHealth: boolean;
   healthSyncStatus: WearableSyncStatus | "idle";
   healthSyncError: string | null;
+  healthDataOrigins: string[];
   error: string | null;
   currentTrainerId: string | null;
 
   // Date-aware Historical Logs State
   selectedDate: string;
+  lastActiveCalendarDate: string;
   dailyLogsByDate: Record<string, DailyLog[]>;
   weightLogsByDate: Record<string, WeightLogEntry[]>;
   loadedLogDates: Record<string, boolean>;
@@ -107,6 +116,7 @@ interface AppState {
   isLoadingLogs: boolean;
 
   setSelectedDate: (dateStr: string) => void;
+  syncCalendarDayOnResume: () => void;
   loadDailyLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<DailyLog[]>;
   loadWeightLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<WeightLogEntry[]>;
   prefetchAdjacentDays: (userId: string, dateStr: string) => void;
@@ -145,10 +155,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   isSyncingHealth: false,
   healthSyncStatus: "idle",
   healthSyncError: null,
+  healthDataOrigins: [],
   error: null,
   currentTrainerId: null,
 
   selectedDate: getLocalDateString(),
+  lastActiveCalendarDate: getLocalDateString(),
   dailyLogsByDate: {},
   weightLogsByDate: {},
   loadedLogDates: {},
@@ -157,6 +169,17 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   setSelectedDate: (dateStr: string) => {
     set({ selectedDate: dateStr });
+  },
+
+  syncCalendarDayOnResume: () => {
+    const todayStr = getLocalDateString();
+    const prevCalendarDate = get().lastActiveCalendarDate;
+    if (prevCalendarDate !== todayStr) {
+      set({
+        selectedDate: todayStr,
+        lastActiveCalendarDate: todayStr,
+      });
+    }
   },
 
   loadDailyLogsForDate: async (userId: string, dateStr?: string, forceRefresh = false) => {
@@ -376,10 +399,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     targetSteps: number = 10000,
     options: { interactive?: boolean } = {}
   ) => {
-    if (get().isSyncingHealth) return;
+    if (get().isSyncingHealth && !options.interactive) return;
     set({ isSyncingHealth: true, healthSyncError: null });
     try {
-      const { rag, steps, dailySteps, status, error } = await syncHealthRAGToCloud(
+      const { rag, steps, dailySteps, status, dataOrigins, error } = await syncHealthRAGToCloud(
         userId,
         targetSteps,
         options
@@ -392,6 +415,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? { ...state.dailyStepsByDate, ...dailySteps }
             : state.dailyStepsByDate,
         healthSyncStatus: status,
+        healthDataOrigins: dataOrigins,
         isSyncingHealth: false,
         healthSyncError: error ?? null,
       }));
@@ -420,9 +444,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       isSyncingHealth: false,
       healthSyncStatus: "idle",
       healthSyncError: null,
+      healthDataOrigins: [],
       error: null,
       currentTrainerId: null,
       selectedDate: getLocalDateString(),
+      lastActiveCalendarDate: getLocalDateString(),
       dailyLogsByDate: {},
       weightLogsByDate: {},
       loadedLogDates: {},

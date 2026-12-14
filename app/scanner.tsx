@@ -359,7 +359,7 @@ export default function ScannerScreen() {
               style={[
                 styles.analyzeButton,
                 {
-                  backgroundColor: isLogged ? "#10b981" : colors.primary,
+                  backgroundColor: isLogged ? colors.success : colors.primary,
                   marginTop: 14,
                 },
               ]}
@@ -472,7 +472,6 @@ const styles = StyleSheet.create({
   actionButton: {
     flex: 1,
     flexDirection: "row",
-    backgroundColor: "#10b981",
     padding: 16,
     borderRadius: 12,
     alignItems: "center",
@@ -521,7 +520,6 @@ const styles = StyleSheet.create({
   },
   analyzeButton: {
     flexDirection: "row",
-    backgroundColor: "#22c55e",
     padding: 16,
     borderRadius: 12,
     alignItems: "center",
@@ -601,7 +599,6 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1,
     borderColor: "#262626",
     justifyContent: "center",
@@ -609,16 +606,13 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   proBadge: {
-    backgroundColor: "rgba(74, 222, 128, 0.15)",
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#10b981",
     marginBottom: 16,
   },
   proBadgeText: {
-    color: "#10b981",
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 1,
@@ -639,7 +633,6 @@ const styles = StyleSheet.create({
   },
   unlockButton: {
     flexDirection: "row",
-    backgroundColor: "#10b981",
     paddingVertical: 16,
     paddingHorizontal: 24,
     borderRadius: 12,

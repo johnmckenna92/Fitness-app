@@ -108,9 +108,7 @@ export default function StepsRAGWidget({ stepTarget = 10000 }: StepsRAGWidgetPro
             style={[
               styles.iconCircle,
               {
-                backgroundColor: isDark
-                  ? "rgba(16, 185, 129, 0.14)"
-                  : "rgba(22, 163, 74, 0.1)",
+                backgroundColor: colors.primarySoft,
               },
             ]}
           >

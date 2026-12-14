@@ -30,7 +30,7 @@ export default function IdentityScreen() {
   const router = useRouter();
   const { session, profile, suppressLockForPicker } = useAuth();
   const { data, updateData } = useOnboarding();
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const insets = useSafeAreaInsets();
 
   const initialFirst = data.firstName || (profile?.full_name ? profile.full_name.trim().split(/\s+/)[0] || '' : '');
@@ -241,7 +241,7 @@ export default function IdentityScreen() {
             </View>
           </TouchableOpacity>
           <Text style={[styles.avatarCaption, { color: colors.textMuted }]}>
-            Tap to upload avatar to Supabase Storage
+            Tap to upload profile photo
           </Text>
         </View>
 
@@ -328,12 +328,12 @@ export default function IdentityScreen() {
 
         {/* Continue Button */}
         <TouchableOpacity
-          style={styles.primaryBtn}
+          style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
           onPress={handleNext}
           activeOpacity={0.8}
         >
-          <Text style={styles.primaryBtnText}>Continue to Metrics</Text>
-          <Ionicons name="arrow-forward" size={18} color={colors.background} />
+          <Text style={[styles.primaryBtnText, { color: isDark ? colors.background : '#ffffff' }]}>Continue to Metrics</Text>
+          <Ionicons name="arrow-forward" size={18} color={isDark ? colors.background : '#ffffff'} />
         </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -361,7 +361,7 @@ const styles = StyleSheet.create({
   },
   avatarImage: { width: '100%', height: '100%', borderRadius: 52 },
   avatarPlaceholder: { alignItems: 'center', gap: 4 },
-  avatarPlaceholderText: { fontSize: 11, fontWeight: '700', color: "#10b981" },
+  avatarPlaceholderText: { fontSize: 11, fontWeight: '700' },
   avatarOverlay: {
     ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(2, 6, 23, 0.7)',
@@ -372,7 +372,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 3,
     right: 3,
-    backgroundColor: "#10b981",
     borderRadius: 13,
     width: 26,
     height: 26,
@@ -411,11 +410,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingVertical: 14,
   },
-  sexButtonActive: { backgroundColor: "#10b981", borderColor: "#10b981" },
+  sexButtonActive: {},
   sexButtonText: { fontSize: 14, fontWeight: '600', color: '#94a3b8' },
   sexButtonTextActive: { color: '#0a0a0a', fontWeight: '700' },
   primaryBtn: {
-    backgroundColor: "#10b981",
     borderRadius: 14,
     paddingVertical: 16,
     paddingHorizontal: 20,
@@ -424,7 +422,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  primaryBtnText: { fontSize: 16, fontWeight: '700', color: '#0a0a0a' },
+  primaryBtnText: { fontSize: 16, fontWeight: '700' },
 });
 
 

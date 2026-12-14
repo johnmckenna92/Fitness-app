@@ -26,7 +26,7 @@ function normalizeDisplayTier(
     if (t === "athlete") return "athlete";
     if (t === "pro") return "pro";
   }
-  const raw = String(subscriptionTier || "standard").toLowerCase();
+  const raw = String(subscriptionTier || "free").toLowerCase();
   if (raw === "athlete") return "athlete";
   if (raw === "pro") return "pro";
   return "free";
@@ -171,7 +171,10 @@ Deno.serve(async (req: Request) => {
           email: emailMap.get(p.id) ?? null,
           full_name: p.full_name ?? null,
           role: p.role ?? "client",
-          subscription_tier: String(p.subscription_tier || "standard").toLowerCase(),
+          subscription_tier: (() => {
+            const t = String(p.subscription_tier || "free").toLowerCase();
+            return t === "standard" ? "free" : t;
+          })(),
           effective_tier: normalizeDisplayTier(p.subscription_tier, p.trial_tier, p.trial_ends_at),
           trial_tier: p.trial_tier ?? null,
           trial_ends_at: p.trial_ends_at ?? null,
@@ -197,7 +200,11 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({
         user: {
           id: p.id, email: authRes.data?.user?.email ?? null, full_name: p.full_name ?? null,
-          role: p.role ?? "client", subscription_tier: String(p.subscription_tier || "standard").toLowerCase(),
+          role: p.role ?? "client",
+          subscription_tier: (() => {
+            const t = String(p.subscription_tier || "free").toLowerCase();
+            return t === "standard" ? "free" : t;
+          })(),
           effective_tier: normalizeDisplayTier(p.subscription_tier, p.trial_tier, p.trial_ends_at),
           trial_tier: p.trial_tier ?? null, trial_ends_at: p.trial_ends_at ?? null,
           push_token_count: (tokensRes.data ?? []).length,
@@ -313,15 +320,15 @@ Deno.serve(async (req: Request) => {
       if (!["free", "standard", "pro", "athlete"].includes(requestedTier)) {
         return jsonResponse({ error: "tier must be one of: free, pro, athlete." }, 400);
       }
-      const dbTier = requestedTier === "free" ? "standard" : requestedTier;
-      const displayTier = dbTier === "standard" ? "free" : dbTier;
+      const dbTier = requestedTier === "standard" ? "free" : requestedTier;
+      const displayTier = dbTier;
 
       const { data: updated, error: tierErr } = await admin
         .from("profiles")
         .update({
           subscription_tier: dbTier,
-          subscription_status: dbTier === "standard" ? "inactive" : "active",
-          is_pro: dbTier !== "standard",
+          subscription_status: dbTier === "free" ? "inactive" : "active",
+          is_pro: dbTier !== "free",
           trial_tier: null,
           trial_ends_at: null,
           updated_at: new Date().toISOString(),

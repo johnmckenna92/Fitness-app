@@ -1,5 +1,44 @@
 export type SubscriptionTier = 'free' | 'pro' | 'athlete';
 
+export type TrainerModuleKey =
+  | 'smart_kitchen'
+  | 'coach_automation'
+  | 'adaptive_performance';
+
+export type GranularAddonFeatureKey =
+  | 'smart_label_scanner'
+  | 'web_recipe_importer'
+  | 'cooking_mode'
+  | 'ai_meal_planner'
+  | 'grocery_analytics'
+  | 'telemetry_flags'
+  | 'push_triggers'
+  | 'intelligent_coach_chat'
+  | 'adaptive_training_blueprint'
+  | 'dynamic_activity_level';
+
+export const TRAINER_MODULE_FEATURES: Record<
+  TrainerModuleKey,
+  readonly GranularAddonFeatureKey[]
+> = {
+  smart_kitchen: [
+    'smart_label_scanner',
+    'web_recipe_importer',
+    'cooking_mode',
+    'ai_meal_planner',
+    'grocery_analytics',
+  ],
+  coach_automation: [
+    'telemetry_flags',
+    'push_triggers',
+    'intelligent_coach_chat',
+  ],
+  adaptive_performance: [
+    'adaptive_training_blueprint',
+    'dynamic_activity_level',
+  ],
+};
+
 export interface SubscriptionTierConfig {
   name: string;
   maxCatalogSwipesDaily: number;
@@ -22,21 +61,22 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTier, SubscriptionTierConfig
   },
   pro: {
     name: 'Pro',
-    maxCatalogSwipesDaily: 5,
-    maxShoppingListWeekly: 15,
-    canUploadPtPlan: true,
-    hasTimeOfDaySort: true,
-    hasDeepAnalytics: false,
-    priceMonthly: 9.99,
-  },
-  athlete: {
-    name: 'Athlete',
     maxCatalogSwipesDaily: 20,
     maxShoppingListWeekly: Infinity,
     canUploadPtPlan: true,
     hasTimeOfDaySort: true,
     hasDeepAnalytics: true,
-    priceMonthly: 19.99,
+    priceMonthly: 9.99,
+  },
+  // Kept for v2/backend compatibility; v1 mobile UI folds all capabilities into Pro.
+  athlete: {
+    name: 'Pro',
+    maxCatalogSwipesDaily: 20,
+    maxShoppingListWeekly: Infinity,
+    canUploadPtPlan: true,
+    hasTimeOfDaySort: true,
+    hasDeepAnalytics: true,
+    priceMonthly: 9.99,
   },
 };
 

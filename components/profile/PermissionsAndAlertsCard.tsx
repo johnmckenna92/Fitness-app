@@ -1,8 +1,29 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
+import {
+  fetchHealthConnectStepSourcesToday,
+  HealthConnectStepSource,
+} from "../../utils/wearableSync";
+
+const KNOWN_ORIGIN_LABELS: Record<string, string> = {
+  "com.fitbit.FitbitMobile": "Fitbit",
+  "com.google.android.apps.fitness": "Google Fit",
+  "com.sec.android.app.shealth": "Samsung Health",
+  "com.garmin.android.apps.connectmobile": "Garmin Connect",
+  "com.google.android.apps.healthdata": "Health Connect",
+  "com.strava": "Strava",
+  "com.ouraring.oura": "Oura",
+  "com.whoop.android": "WHOOP",
+  "com.xiaomi.hm.health": "Zepp Life",
+  "com.huami.watch.hmwatchmanager": "Zepp",
+};
+
+function formatOriginLabel(packageName: string): string {
+  return KNOWN_ORIGIN_LABELS[packageName] || packageName;
+}
 
 interface CustomToggleProps {
   value: boolean;
@@ -11,6 +32,7 @@ interface CustomToggleProps {
 }
 
 export function CustomToggle({ value, onValueChange, accessibilityLabel }: CustomToggleProps) {
+  const { colors } = useTheme();
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -18,7 +40,7 @@ export function CustomToggle({ value, onValueChange, accessibilityLabel }: Custo
       accessibilityRole="switch"
       accessibilityState={{ checked: value }}
       accessibilityLabel={accessibilityLabel}
-      style={[styles.customToggleTrack, { backgroundColor: value ? "#10b981" : "#71717a40" }]}
+      style={[styles.customToggleTrack, { backgroundColor: value ? colors.primary : "#71717a40" }]}
       className={value ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-700"}
     >
       <View style={[styles.customToggleThumb, { alignSelf: value ? "flex-end" : "flex-start" }]} />
@@ -38,8 +60,10 @@ interface PermissionsAndAlertsCardProps {
   stepsRAG?: string | null;
   healthSyncError?: string | null;
   healthSyncStatus?: string | null;
+  healthDataOrigins?: string[];
   onSyncHealth?: () => void;
   onOpenSettings?: () => void;
+  onOpenDataManagement?: () => void;
 }
 
 export function PermissionsAndAlertsCard({
@@ -54,11 +78,36 @@ export function PermissionsAndAlertsCard({
   stepsRAG,
   healthSyncError,
   healthSyncStatus,
+  healthDataOrigins = [],
   onSyncHealth,
   onOpenSettings,
+  onOpenDataManagement,
 }: PermissionsAndAlertsCardProps) {
   const { colors, isDark } = useTheme();
   const [techExpanded, setTechExpanded] = useState(false);
+  const [stepSources, setStepSources] = useState<HealthConnectStepSource[]>([]);
+  const [loadingSources, setLoadingSources] = useState(false);
+
+  useEffect(() => {
+    if (!techExpanded || Platform.OS !== "android" || healthSyncStatus !== "synced") {
+      return;
+    }
+    let mounted = true;
+    fetchHealthConnectStepSourcesToday()
+      .then((sources) => {
+        if (mounted) {
+          setStepSources(sources);
+        }
+      })
+      .finally(() => {
+        if (mounted) {
+          setLoadingSources(false);
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [techExpanded, healthSyncStatus, stepsRAG]);
   const isWearableConnected =
     Boolean(stepsRAG) && !healthSyncError && healthSyncStatus !== "permission_required";
   const wearablePlatformName = Platform.OS === "ios" ? "Apple Health" : "Health Connect";
@@ -72,7 +121,7 @@ export function PermissionsAndAlertsCard({
     >
       <View style={styles.header}>
         <View style={styles.titleGroup}>
-          <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(16, 185, 129, 0.12)" }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="shield-checkmark-outline" size={18} color={colors.primary} />
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Permissions & Alerts</Text>
@@ -92,9 +141,9 @@ export function PermissionsAndAlertsCard({
 
           <View style={[styles.statusBadge, {
             backgroundColor: isWearableConnected
-              ? (isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(16, 185, 129, 0.12)")
+              ? colors.primaryMuted
               : (isDark ? "rgba(245, 158, 11, 0.15)" : "rgba(245, 158, 11, 0.12)"),
-            borderColor: isWearableConnected ? "rgba(16, 185, 129, 0.3)" : "rgba(245, 158, 11, 0.3)",
+            borderColor: isWearableConnected ? colors.primaryBorder : "rgba(245, 158, 11, 0.3)",
           }]}>
             <View style={[styles.statusDot, { backgroundColor: isWearableConnected ? colors.success : colors.warning }]} />
             <Text style={[styles.statusBadgeText, { color: isWearableConnected ? colors.success : colors.warning }]}>
@@ -160,7 +209,15 @@ export function PermissionsAndAlertsCard({
       <View style={styles.divider} />
 
       <TouchableOpacity
-        onPress={() => setTechExpanded((prev) => !prev)}
+        onPress={() =>
+          setTechExpanded((prev) => {
+            const next = !prev;
+            if (next && Platform.OS === "android" && healthSyncStatus === "synced") {
+              setLoadingSources(true);
+            }
+            return next;
+          })
+        }
         activeOpacity={0.75}
         style={styles.techHeader}
       >
@@ -182,11 +239,39 @@ export function PermissionsAndAlertsCard({
           <Text style={[styles.techLine, { color: colors.textMuted }]}>
             Sync State: {healthSyncStatus || "idle"} {stepsRAG ? `· RAG: ${stepsRAG.toUpperCase()}` : ""}
           </Text>
+          {Platform.OS === "android" && (
+            <View style={{ gap: 4 }}>
+              <Text style={[styles.techLine, { color: colors.textMuted }]}>
+                Active Step Sources:{" "}
+                {loadingSources
+                  ? "Checking..."
+                  : stepSources.length > 0
+                  ? stepSources
+                      .map((s) => `${formatOriginLabel(s.packageName)} (${s.steps.toLocaleString()})`)
+                      .join(", ")
+                  : healthDataOrigins.length > 0
+                  ? healthDataOrigins.map(formatOriginLabel).join(", ")
+                  : "None reported today"}
+              </Text>
+            </View>
+          )}
           {healthSyncError ? (
             <Text style={[styles.techLine, { color: colors.warning }]}>
               Notice: {healthSyncError}
             </Text>
           ) : null}
+          {Platform.OS === "android" && onOpenDataManagement && (
+            <TouchableOpacity
+              onPress={onOpenDataManagement}
+              activeOpacity={0.8}
+              style={[styles.osSettingsBtn, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}
+            >
+              <Ionicons name="layers-outline" size={15} color={colors.text} />
+              <Text style={[styles.osSettingsText, { color: colors.text }]}>
+                Manage Health Connect Data & Priority
+              </Text>
+            </TouchableOpacity>
+          )}
           {onOpenSettings && (
             <TouchableOpacity
               onPress={onOpenSettings}

@@ -42,3 +42,11 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+
+# TD-008 local generated recipe images
+scripts/recipes/.generated-images/
+
+# TD-009 local generated recipe embeddings
+scripts/recipes/.generated-embeddings/
+
+*firebase-adminsdk*.json

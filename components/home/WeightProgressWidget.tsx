@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { Plus, Scale, TrendingDown, TrendingUp } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -18,7 +18,6 @@ import {
 } from "../../utils/conversions";
 import {
   QUICK_WEIGHT_UNIT_KEY,
-  QuickWeightLogSheet,
 } from "./QuickWeightLogSheet";
 
 export interface WeightProgressWidgetProps {
@@ -37,7 +36,6 @@ export default function WeightProgressWidget({ showDelta = true }: WeightProgres
   const weightLogsByDate = useAppStore((s) => s.weightLogsByDate);
   const loadWeightLogsForDate = useAppStore((s) => s.loadWeightLogsForDate);
   const [unit, setUnit] = useState<WeightUnit>("kg");
-  const [sheetVisible, setSheetVisible] = useState(false);
   const [chartWidth, setChartWidth] = useState(DEFAULT_SPARKLINE_W);
 
   const history = useMemo(() => weightLogsByDate[selectedDate] ?? [], [weightLogsByDate, selectedDate]);
@@ -51,11 +49,6 @@ export default function WeightProgressWidget({ showDelta = true }: WeightProgres
   }, []);
 
   const userId = session?.user?.id;
-
-  const loadWeightHistory = useCallback(async () => {
-    if (!userId) return;
-    await loadWeightLogsForDate(userId, selectedDate, true);
-  }, [userId, selectedDate, loadWeightLogsForDate]);
 
   useFocusEffect(useCallback(() => {
     if (!userId) return;
@@ -140,9 +133,8 @@ export default function WeightProgressWidget({ showDelta = true }: WeightProgres
   }, [history, chartWidth]);
 
   return (
-    <>
       <TouchableOpacity
-        onPress={() => setSheetVisible(true)}
+        onPress={() => router.push("/weight" as any)}
         activeOpacity={0.85}
         style={[
           styles.card,
@@ -155,9 +147,7 @@ export default function WeightProgressWidget({ showDelta = true }: WeightProgres
               style={[
                 styles.iconCircle,
                 {
-                  backgroundColor: isDark
-                    ? "rgba(16, 185, 129, 0.14)"
-                    : "rgba(22, 163, 74, 0.1)",
+                  backgroundColor: colors.primarySoft,
                 },
               ]}
             >
@@ -256,15 +246,6 @@ export default function WeightProgressWidget({ showDelta = true }: WeightProgres
           )}
         </View>
       </TouchableOpacity>
-      <QuickWeightLogSheet
-        visible={sheetVisible}
-        onClose={() => setSheetVisible(false)}
-        selectedDate={selectedDate}
-        initialWeightKg={currentKg}
-        onUnitChanged={(u) => setUnit(u)}
-        onSaved={loadWeightHistory}
-      />
-    </>
   );
 }
 const styles = StyleSheet.create({

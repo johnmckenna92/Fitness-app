@@ -265,23 +265,23 @@ export function RecipeSwipeCard({
 
           {onAddToProtocol && (
             <TouchableOpacity
-              style={styles.addToListBtn}
+              style={[styles.addToListBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
               className="bg-emerald-50 dark:bg-zinc-950 border border-emerald-200 dark:border-emerald-500/40"
               onPress={() => onAddToProtocol(recipe)}
               activeOpacity={0.8}
             >
               <Ionicons name="add" size={16} color={colors.primaryText} />
-              <Text style={styles.addToListText} className="text-emerald-700 dark:text-emerald-400">Add to List</Text>
+              <Text style={[styles.addToListText, { color: colors.primaryText }]} className="text-emerald-700 dark:text-emerald-400">Add to List</Text>
             </TouchableOpacity>
           )}
 
           <TouchableOpacity
-            style={[styles.actionBtn, styles.likeBtn]}
+            style={[styles.actionBtn, styles.likeBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
             className="bg-emerald-50 dark:bg-zinc-950 border border-emerald-200 dark:border-emerald-900/50"
             onPress={handleManualLike}
             activeOpacity={0.8}
           >
-            <Ionicons name="heart" size={26} color="#10b981" />
+            <Ionicons name="heart" size={26} color={colors.primary} />
           </TouchableOpacity>
         </View>
       </View>
@@ -325,12 +325,9 @@ const styles = StyleSheet.create({
   },
   likeBadge: {
     right: 24,
-    borderColor: "#10b981",
-    backgroundColor: "rgba(16, 185, 129, 0.2)",
     transform: [{ rotate: "15deg" }],
   },
   likeBadgeText: {
-    color: "#10b981",
     fontSize: 22,
     fontWeight: "900",
     letterSpacing: 2,
@@ -488,30 +485,23 @@ const styles = StyleSheet.create({
     borderColor: "rgba(239, 68, 68, 0.35)",
   },
   likeBtn: {
-    backgroundColor: "rgba(16, 185, 129, 0.12)",
-    borderColor: "rgba(16, 185, 129, 0.35)",
   },
   protocolBtn: {
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: "rgba(74, 222, 128, 0.12)",
-    borderColor: "rgba(74, 222, 128, 0.3)",
   },
   addToListBtn: {
     height: 48,
     paddingHorizontal: 14,
     borderRadius: 24,
-    backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1.5,
-    borderColor: "#10b981",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
   },
   addToListText: {
-    color: "#10b981",
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 0.5,

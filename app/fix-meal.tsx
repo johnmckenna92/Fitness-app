@@ -19,6 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
+import { useEntitlements } from "../hooks/useEntitlements";
 import { fixMyMeal } from "../lib/gemini";
 import { FormattedMarkdown } from "../components/FormattedMarkdown";
 import { prepareImageForUpload } from "../utils/mediaUpload";
@@ -34,8 +35,9 @@ const SAMPLE_MEALS = [
 export default function FixMealScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { profile, isPro, suppressLockForPicker } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { suppressLockForPicker } = useAuth();
+  const { hasProAccess: isProUser } = useEntitlements();
+  const { colors } = useTheme();
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
   const [input, setInput] = useState("");
@@ -43,15 +45,6 @@ export default function FixMealScreen() {
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<string | null>(null);
-
-  const isProUser = Boolean(
-    isPro ||
-      profile?.is_pro ||
-      profile?.subscription_status === "pro" ||
-      profile?.subscription_status === "athlete" ||
-      profile?.subscription_tier === "pro" ||
-      profile?.subscription_tier === "athlete",
-  );
 
   const handleSelectSample = (sample: string) => {
     setInput(sample);
@@ -130,12 +123,7 @@ export default function FixMealScreen() {
     Keyboard.dismiss();
 
     if (!isProUser) {
-      Toast.show({
-        type: "info",
-        text1: "Pro Feature",
-        text2: "Upgrade to Pro to unlock Smart Meal Re-engineering.",
-      });
-      router.push("/upgrade" as any);
+      router.push("/subscription" as any);
       return;
     }
 
@@ -204,12 +192,15 @@ export default function FixMealScreen() {
               </View>
             ) : (
               <TouchableOpacity
-                style={styles.proLockedPill}
+                style={[
+                  styles.proLockedPill,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary },
+                ]}
                 onPress={() => router.push("/subscription" as any)}
                 activeOpacity={0.7}
               >
-                <Ionicons name="lock-closed" size={12} color="#f59e0b" />
-                <Text style={styles.proLockedPillText}>PRO ONLY</Text>
+                <Ionicons name="lock-closed" size={12} color={colors.primaryText} />
+                <Text style={[styles.proLockedPillText, { color: colors.primaryText }]}>PRO ONLY</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -338,7 +329,7 @@ export default function FixMealScreen() {
             <TouchableOpacity
               style={[
                 styles.submitButton,
-                { backgroundColor: isDark ? colors.primaryDark : colors.primary },
+                { backgroundColor: colors.primary },
                 !canSubmit && styles.submitButtonDisabled,
               ]}
               onPress={handleSubmit}
@@ -361,14 +352,17 @@ export default function FixMealScreen() {
             </TouchableOpacity>
           ) : (
             <TouchableOpacity
-              style={styles.proGateButton}
-              onPress={handleSubmit}
+              style={[
+                styles.proGateButton,
+                { backgroundColor: colors.primary },
+              ]}
+              onPress={() => router.push("/subscription" as any)}
               activeOpacity={0.85}
             >
               <View style={styles.proGateIconCircle}>
-                <Ionicons name="lock-closed" size={16} color={colors.background} />
+                <Ionicons name="lock-closed" size={15} color={ctaTextColor} />
               </View>
-              <Text style={styles.proGateButtonText}>
+              <Text style={[styles.proGateButtonText, { color: ctaTextColor }]}>
                 Unlock with Pro to Fix Meal
               </Text>
             </TouchableOpacity>
@@ -394,7 +388,7 @@ export default function FixMealScreen() {
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={[styles.loadingTitle, { color: colors.text }]}>Re-engineering Your Meal</Text>
             <Text style={[styles.loadingSubtitle, { color: colors.textSecondary }]}>
-              Maximizing protein & dialing in macros under 20 mins prep...
+              Maximising protein &amp; dialing in macros under 20 mins prep...
             </Text>
           </View>
         )}
@@ -402,9 +396,9 @@ export default function FixMealScreen() {
         {/* Results Card */}
         {result && !isLoading && (
           <View style={[styles.resultCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            <View style={styles.resultHeader}>
+            <View style={[styles.resultHeader, { borderBottomColor: colors.borderSubtle }]}>
               <View style={styles.resultTitleGroup}>
-                <View style={[styles.resultIconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+                <View style={[styles.resultIconCircle, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
                   <Ionicons name="checkmark-done" size={16} color={colors.primary} />
                 </View>
                 <Text style={[styles.resultTitle, { color: colors.text }]}>Nutritionist Breakdown</Text>
@@ -473,27 +467,21 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: "#1e1b4b",
     borderWidth: 1,
-    borderColor: "#4338ca",
     justifyContent: "center",
     alignItems: "center",
   },
   title: {
-    color: "#f8fafc",
     fontSize: 24,
     fontWeight: "bold",
   },
   proActivePill: {
-    backgroundColor: "rgba(74, 222, 128, 0.15)",
-    borderColor: "#10b981",
     borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 12,
   },
   proActivePillText: {
-    color: "#10b981",
     fontSize: 10,
     fontWeight: "bold",
     letterSpacing: 0.5,
@@ -502,30 +490,24 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "#451a03",
-    borderColor: "#f59e0b",
     borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 12,
   },
   proLockedPillText: {
-    color: "#f59e0b",
     fontSize: 10,
     fontWeight: "bold",
     letterSpacing: 0.5,
   },
   subtitle: {
-    color: "#94a3b8",
     fontSize: 14,
     lineHeight: 20,
     marginTop: 4,
   },
   card: {
-    backgroundColor: "#171717",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#262626",
     padding: 16,
     marginBottom: 20,
   },
@@ -536,7 +518,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   cardTitle: {
-    color: "#f8fafc",
     fontSize: 16,
     fontWeight: "600",
   },
@@ -547,24 +528,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chip: {
-    backgroundColor: "#262626",
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: "#334155",
-  },
-  chipActive: {
-    backgroundColor: "rgba(74, 222, 128, 0.15)",
-    borderColor: "#10b981",
   },
   chipText: {
-    color: "#94a3b8",
     fontSize: 12,
     fontWeight: "500",
-  },
-  chipTextActive: {
-    color: "#10b981",
   },
   inputWrapper: {
     position: "relative",
@@ -628,7 +599,6 @@ const styles = StyleSheet.create({
   },
   submitButton: {
     flexDirection: "row",
-    backgroundColor: "#10b981",
     paddingVertical: 14,
     paddingHorizontal: 20,
     borderRadius: 12,
@@ -640,13 +610,11 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   submitButtonText: {
-    color: "#0a0a0a",
     fontSize: 16,
     fontWeight: "bold",
   },
   proGateButton: {
     flexDirection: "row",
-    backgroundColor: "#f59e0b",
     paddingVertical: 14,
     paddingHorizontal: 20,
     borderRadius: 12,
@@ -658,12 +626,11 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: "rgba(2, 6, 23, 0.2)",
+    backgroundColor: "rgba(255, 255, 255, 0.2)",
     alignItems: "center",
     justifyContent: "center",
   },
   proGateButtonText: {
-    color: "#0a0a0a",
     fontSize: 15,
     fontWeight: "bold",
   },
@@ -675,37 +642,30 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   proHintText: {
-    color: "#94a3b8",
     fontSize: 12,
   },
   loadingCard: {
-    backgroundColor: "#171717",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#262626",
     padding: 24,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: 20,
   },
   loadingTitle: {
-    color: "#f8fafc",
     fontSize: 16,
     fontWeight: "bold",
     marginTop: 14,
   },
   loadingSubtitle: {
-    color: "#94a3b8",
     fontSize: 13,
     marginTop: 4,
     textAlign: "center",
     lineHeight: 18,
   },
   resultCard: {
-    backgroundColor: "#171717",
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#262626",
     padding: 18,
     marginBottom: 24,
   },
@@ -714,7 +674,6 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     borderBottomWidth: 1,
-    borderBottomColor: "#262626",
     paddingBottom: 12,
     marginBottom: 14,
   },
@@ -727,14 +686,11 @@ const styles = StyleSheet.create({
     width: 26,
     height: 26,
     borderRadius: 13,
-    backgroundColor: "#1e1b4b",
     borderWidth: 1,
-    borderColor: "#4338ca",
     alignItems: "center",
     justifyContent: "center",
   },
   resultTitle: {
-    color: "#f8fafc",
     fontSize: 16,
     fontWeight: "bold",
   },
@@ -745,10 +701,9 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     paddingHorizontal: 8,
     borderRadius: 6,
-    backgroundColor: "#262626",
+    borderWidth: 1,
   },
   resetButtonText: {
-    color: "#94a3b8",
     fontSize: 12,
   },
   markdownWrapper: {
@@ -762,12 +717,9 @@ const styles = StyleSheet.create({
     marginTop: 18,
     paddingVertical: 12,
     borderWidth: 1,
-    borderColor: "#10b981",
     borderRadius: 10,
-    backgroundColor: "rgba(74, 222, 128, 0.12)",
   },
   actionAgainButtonText: {
-    color: "#10b981",
     fontSize: 14,
     fontWeight: "600",
   },

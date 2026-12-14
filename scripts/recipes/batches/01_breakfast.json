@@ -1,0 +1,646 @@
+[
+  {
+    "slug": "spinach-feta-egg-white-omelette",
+    "title": "Spinach & Feta Egg-White Omelette",
+    "description": "A light, high-protein omelette made with one whole free-range egg, liquid egg whites, wilted baby spinach, and crumbled Greek feta.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "egg_white", "grams": 200, "quantityLabel": "200ml" },
+      { "id": "egg_whole", "grams": 50, "quantityLabel": "1 large" },
+      { "id": "feta_cheese", "grams": 40, "quantityLabel": "40g" },
+      { "id": "spinach_baby", "grams": 60, "quantityLabel": "60g" },
+      { "id": "olive_oil", "grams": 5, "quantityLabel": "1 tsp" }
+    ],
+    "instructions": [
+      "Whisk the whole egg and liquid egg whites together in a bowl with a pinch of freshly ground black pepper.",
+      "Heat the olive oil in a non-stick frying pan over medium heat and wilt the baby spinach for 1-2 minutes.",
+      "Pour in the egg mixture and cook gently for 3-4 minutes until almost set.",
+      "Scatter over the crumbled feta, fold the omelette in half, and serve immediately."
+    ]
+  },
+  {
+    "slug": "smoked-salmon-cottage-cheese-rice-cakes",
+    "title": "Smoked Salmon & Cottage Cheese Rice Cakes",
+    "description": "Crisp wholegrain rice cakes layered with low-fat cottage cheese, Scottish smoked salmon, sliced cucumber, and spring onions.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "rice_cakes", "grams": 28, "quantityLabel": "3 cakes (28g)" },
+      { "id": "cottage_cheese_low_fat", "grams": 120, "quantityLabel": "120g" },
+      { "id": "smoked_salmon", "grams": 60, "quantityLabel": "60g" },
+      { "id": "cucumber", "grams": 60, "quantityLabel": "60g" },
+      { "id": "spring_onions", "grams": 15, "quantityLabel": "15g" },
+      { "id": "lemon_juice", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Arrange the wholegrain rice cakes on a plate and spread the low-fat cottage cheese evenly over each.",
+      "Top with thin slices of cucumber and drape the smoked salmon on top.",
+      "Finish with finely sliced spring onions, a squeeze of fresh lemon juice, and black pepper."
+    ]
+  },
+  {
+    "slug": "tofu-turmeric-spinach-scramble",
+    "title": "Turmeric Tofu & Spinach Scramble",
+    "description": "Savoury crumbled extra-firm tofu pan-fried with nutritional yeast, baby spinach, cherry tomatoes, and spring onions.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "tofu_firm", "grams": 160, "quantityLabel": "160g" },
+      { "id": "spinach_baby", "grams": 60, "quantityLabel": "60g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "nutritional_yeast", "grams": 8, "quantityLabel": "8g" },
+      { "id": "rapeseed_oil", "grams": 10, "quantityLabel": "2 tsp" },
+      { "id": "spring_onions", "grams": 20, "quantityLabel": "20g" }
+    ],
+    "instructions": [
+      "Heat the rapeseed oil in a frying pan over medium heat and crumble in the extra-firm tofu.",
+      "Stir in a pinch of ground turmeric, the nutritional yeast, and halved cherry tomatoes, cooking for 4-5 minutes.",
+      "Fold through the baby spinach and sliced spring onions until wilted, season to taste, and serve hot."
+    ]
+  },
+  {
+    "slug": "berry-skyr-overnight-oats",
+    "title": "Berry & Skyr Overnight Oats",
+    "description": "Chilled rolled porridge oats soaked overnight in semi-skimmed milk and Icelandic skyr, finished with chia seeds and fresh blueberries.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "rolled_oats", "grams": 40, "quantityLabel": "40g" },
+      { "id": "skyr_natural", "grams": 150, "quantityLabel": "150g" },
+      { "id": "milk_semi_skimmed", "grams": 100, "quantityLabel": "100ml" },
+      { "id": "blueberries", "grams": 60, "quantityLabel": "60g" },
+      { "id": "chia_seeds", "grams": 8, "quantityLabel": "8g" }
+    ],
+    "instructions": [
+      "Combine the rolled oats, natural skyr, semi-skimmed milk, and chia seeds in a jar or airtight bowl.",
+      "Stir well, cover, and refrigerate overnight for at least 6 hours.",
+      "Give the oats a stir in the morning and top with fresh blueberries before eating."
+    ]
+  },
+  {
+    "slug": "chocolate-pea-protein-chia-pudding",
+    "title": "Chocolate Pea-Protein Chia Pudding",
+    "description": "Rich plant-based chia pudding whisked with vegan protein powder, cocoa, almond drink, and maple syrup, topped with raspberries.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "chia_seeds", "grams": 25, "quantityLabel": "25g" },
+      { "id": "vegan_protein_powder", "grams": 30, "quantityLabel": "30g" },
+      { "id": "almond_milk_unsweetened", "grams": 220, "quantityLabel": "220ml" },
+      { "id": "cocoa_powder", "grams": 8, "quantityLabel": "8g" },
+      { "id": "raspberries", "grams": 60, "quantityLabel": "60g" },
+      { "id": "maple_syrup", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Whisk the vegan protein powder and cocoa powder into the unsweetened almond drink until completely smooth.",
+      "Stir in the chia seeds and maple syrup, wait 5 minutes, then stir again to prevent clumping.",
+      "Chill in the fridge for at least 2 hours or overnight, then top with fresh raspberries."
+    ]
+  },
+  {
+    "slug": "cinnamon-apple-gf-protein-porridge",
+    "title": "Cinnamon Apple Gluten-Free Protein Porridge",
+    "description": "Warm gluten-free porridge oats cooked with semi-skimmed milk, stirred with whey protein isolate and topped with diced Braeburn apple.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "gf_rolled_oats", "grams": 45, "quantityLabel": "45g" },
+      { "id": "whey_protein_powder", "grams": 22, "quantityLabel": "22g" },
+      { "id": "milk_semi_skimmed", "grams": 180, "quantityLabel": "180ml" },
+      { "id": "apple", "grams": 80, "quantityLabel": "80g" }
+    ],
+    "instructions": [
+      "Simmer the gluten-free rolled oats and semi-skimmed milk in a saucepan for 5-6 minutes, stirring often.",
+      "Remove from the heat, allow to cool for 30 seconds, and whisk in the whey protein isolate and a pinch of ground cinnamon.",
+      "Transfer to a bowl and top with finely diced Braeburn apple."
+    ]
+  },
+  {
+    "slug": "poached-eggs-crushed-avocado-wholemeal",
+    "title": "Poached Eggs & Crushed Avocado on Wholemeal Toast",
+    "description": "Two poached free-range eggs served over crushed ripe avocado and lemon juice on toasted wholemeal bread.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "wholemeal_bread", "grams": 76, "quantityLabel": "2 slices (76g)" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "avocado", "grams": 60, "quantityLabel": "60g" },
+      { "id": "lemon_juice", "grams": 5, "quantityLabel": "5ml" }
+    ],
+    "instructions": [
+      "Bring a pan of water to a gentle simmer and poach the eggs for 3-4 minutes until the whites are set and yolks remain soft.",
+      "Toast the wholemeal bread and mash the avocado with fresh lemon juice and black pepper.",
+      "Spread the crushed avocado over the toast, top with the drained poached eggs, and serve."
+    ]
+  },
+  {
+    "slug": "greek-yoghurt-berry-almond-protein-bowl",
+    "title": "Greek Yoghurt, Berry & Roasted Almond Bowl",
+    "description": "Thick 0% fat Greek yoghurt topped with British strawberries, blueberries, roasted almonds, and a drizzle of blossom honey.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "greek_yoghurt_0pct", "grams": 250, "quantityLabel": "250g" },
+      { "id": "almonds", "grams": 30, "quantityLabel": "30g" },
+      { "id": "strawberries", "grams": 80, "quantityLabel": "80g" },
+      { "id": "blueberries", "grams": 60, "quantityLabel": "60g" },
+      { "id": "honey", "grams": 15, "quantityLabel": "15g" }
+    ],
+    "instructions": [
+      "Spoon the 0% fat Greek yoghurt into a chilled breakfast bowl.",
+      "Arrange the halved strawberries, blueberries, and roughly chopped roasted almonds on top.",
+      "Drizzle with clear blossom honey and serve immediately."
+    ]
+  },
+  {
+    "slug": "mediterranean-shakshuka-baked-eggs",
+    "title": "Spiced Tomato & Feta Shakshuka",
+    "description": "Free-range eggs poached directly in a rich sauce of tinned chopped tomatoes, red bell pepper, red onion, garlic, and crumbled feta.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 14,
+    "ingredients": [
+      { "id": "egg_whole", "grams": 150, "quantityLabel": "3 large" },
+      { "id": "chopped_tomatoes_tinned", "grams": 200, "quantityLabel": "200g" },
+      { "id": "bell_pepper_red", "grams": 80, "quantityLabel": "80g" },
+      { "id": "red_onion", "grams": 50, "quantityLabel": "50g" },
+      { "id": "feta_cheese", "grams": 35, "quantityLabel": "35g" },
+      { "id": "olive_oil", "grams": 5, "quantityLabel": "1 tsp" },
+      { "id": "garlic", "grams": 5, "quantityLabel": "1 clove (5g)" }
+    ],
+    "instructions": [
+      "Heat the olive oil in a lidded frying pan and soften the sliced red onion, diced red pepper, and crushed garlic for 5 minutes.",
+      "Add the chopped tomatoes and a pinch of ground cumin, simmering for 4 minutes until thickened.",
+      "Make three wells in the sauce, crack in the eggs, cover with a lid, and cook for 4-5 minutes until set.",
+      "Scatter over the crumbled feta cheese and serve straight from the pan."
+    ]
+  },
+  {
+    "slug": "vegan-soya-yoghurt-berry-flax-bowl",
+    "title": "Soya Yoghurt, Raspberry & Milled Flaxseed Bowl",
+    "description": "Creamy unsweetened soya yoghurt whisked with vegan protein powder, topped with milled golden flaxseed, berries, and maple syrup.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "soya_yoghurt_unsweetened", "grams": 200, "quantityLabel": "200g" },
+      { "id": "vegan_protein_powder", "grams": 22, "quantityLabel": "22g" },
+      { "id": "flaxseed_milled", "grams": 20, "quantityLabel": "20g" },
+      { "id": "raspberries", "grams": 80, "quantityLabel": "80g" },
+      { "id": "blueberries", "grams": 60, "quantityLabel": "60g" },
+      { "id": "maple_syrup", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Whisk the vegan protein powder into the unsweetened soya yoghurt until smooth and thick.",
+      "Top with the milled golden flaxseed, fresh raspberries, and blueberries.",
+      "Finish with a drizzle of pure maple syrup."
+    ]
+  },
+  {
+    "slug": "high-protein-berry-skyr-porridge",
+    "title": "High-Protein Berry & Skyr Porridge",
+    "description": "Creamy British rolled oats simmered with semi-skimmed milk, folded through natural Icelandic skyr and topped with fresh blueberries.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "rolled_oats", "grams": 50, "quantityLabel": "50g" },
+      { "id": "milk_semi_skimmed", "grams": 200, "quantityLabel": "200ml" },
+      { "id": "skyr_natural", "grams": 150, "quantityLabel": "150g" },
+      { "id": "blueberries", "grams": 60, "quantityLabel": "60g" },
+      { "id": "honey", "grams": 10, "quantityLabel": "10g" }
+    ],
+    "instructions": [
+      "Simmer the rolled oats and semi-skimmed milk in a saucepan over medium heat for 5-6 minutes, stirring regularly.",
+      "Remove from the heat and stir through half the natural skyr.",
+      "Spoon into a bowl, top with the remaining skyr, blueberries, and a drizzle of clear honey."
+    ]
+  },
+  {
+    "slug": "bacon-medallion-egg-english-muffin",
+    "title": "Lean Bacon Medallion & Egg Breakfast Muffin",
+    "description": "Toasted wholemeal English breakfast muffin stacked with grilled back bacon medallions, two fried eggs, and blistered cherry tomatoes.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "english_muffin_wholemeal", "grams": 65, "quantityLabel": "1 muffin (65g)" },
+      { "id": "bacon_medallions", "grams": 75, "quantityLabel": "3 medallions (75g)" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "rapeseed_oil", "grams": 5, "quantityLabel": "1 tsp" }
+    ],
+    "instructions": [
+      "Heat the rapeseed oil in a non-stick frying pan and fry the bacon medallions and halved cherry tomatoes for 4-5 minutes.",
+      "Push the bacon to one side and fry the eggs to your liking for 3-4 minutes.",
+      "Split and toast the wholemeal English muffin, then stack with the bacon, eggs, and tomatoes."
+    ]
+  },
+  {
+    "slug": "baked-beans-poached-eggs-wholemeal-toast",
+    "title": "Reduced-Sugar Baked Beans & Poached Eggs on Toast",
+    "description": "Classic British comfort breakfast of warm reduced-sugar baked beans and two poached eggs served over toasted wholemeal bread.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "wholemeal_bread", "grams": 76, "quantityLabel": "2 slices (76g)" },
+      { "id": "baked_beans_reduced_sugar", "grams": 200, "quantityLabel": "200g" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" }
+    ],
+    "instructions": [
+      "Warm the reduced-sugar baked beans gently in a small saucepan for 4-5 minutes.",
+      "Meanwhile, poach the eggs in simmering water for 3-4 minutes and toast the wholemeal bread.",
+      "Spoon the hot beans over the toast, top with the poached eggs, and season with black pepper."
+    ]
+  },
+  {
+    "slug": "smoked-salmon-cream-cheese-seeded-bagel",
+    "title": "Smoked Salmon & Light Cream Cheese Bagel",
+    "description": "Toasted seeded protein bagel spread with light cream cheese, layered with Scottish smoked salmon, cucumber, and fresh lemon juice.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 3,
+    "ingredients": [
+      { "id": "seeded_bagel", "grams": 85, "quantityLabel": "1 bagel (85g)" },
+      { "id": "cream_cheese_light", "grams": 50, "quantityLabel": "50g" },
+      { "id": "smoked_salmon", "grams": 70, "quantityLabel": "70g" },
+      { "id": "cucumber", "grams": 40, "quantityLabel": "40g" },
+      { "id": "lemon_juice", "grams": 5, "quantityLabel": "5ml" }
+    ],
+    "instructions": [
+      "Slice the seeded protein bagel in half and toast until lightly golden.",
+      "Spread the light cream cheese evenly across both halves.",
+      "Layer on the thinly sliced cucumber and smoked salmon, finish with lemon juice and black pepper."
+    ]
+  },
+  {
+    "slug": "banana-whey-oat-protein-pancakes",
+    "title": "Banana & Whey Oat Protein Pancakes",
+    "description": "Fluffy gluten-free pancakes blended from rolled oats, ripe banana, free-range eggs, and whey protein isolate, cooked until golden.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "gf_rolled_oats", "grams": 45, "quantityLabel": "45g" },
+      { "id": "banana", "grams": 90, "quantityLabel": "1 medium (90g)" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "whey_protein_powder", "grams": 22, "quantityLabel": "22g" },
+      { "id": "rapeseed_oil", "grams": 3, "quantityLabel": "3ml" }
+    ],
+    "instructions": [
+      "Blend the gluten-free oats, banana, eggs, and whey protein isolate together until a smooth batter forms.",
+      "Brush a non-stick frying pan with rapeseed oil over medium-low heat.",
+      "Pour in small ladles of batter and cook for 2 minutes per side until golden and cooked through."
+    ]
+  },
+  {
+    "slug": "smoked-mackerel-scrambled-eggs-sourdough",
+    "title": "Peppered Smoked Mackerel & Scrambled Eggs on Sourdough",
+    "description": "Softly scrambled free-range eggs folded with flaked peppered smoked mackerel and spring onions over toasted white sourdough.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "sourdough_bread", "grams": 60, "quantityLabel": "1 thick slice (60g)" },
+      { "id": "smoked_mackerel", "grams": 65, "quantityLabel": "65g" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "egg_white", "grams": 40, "quantityLabel": "40ml" },
+      { "id": "spring_onions", "grams": 15, "quantityLabel": "15g" }
+    ],
+    "instructions": [
+      "Toast the sourdough slice until crisp and golden.",
+      "Whisk the whole eggs and liquid egg whites in a bowl, then scramble gently in a non-stick saucepan over low heat.",
+      "Just before the eggs finish setting, fold in the flaked smoked mackerel and sliced spring onions.",
+      "Pile onto the sourdough toast and serve immediately."
+    ]
+  },
+  {
+    "slug": "crumpets-cottage-cheese-berries-honey",
+    "title": "Toasted Crumpets with Cottage Cheese, Strawberries & Honey",
+    "description": "Warm toasted British crumpets topped with low-fat cottage cheese, sliced strawberries, chopped walnuts, and clear blossom honey.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 4,
+    "ingredients": [
+      { "id": "crumpets", "grams": 110, "quantityLabel": "2 crumpets (110g)" },
+      { "id": "cottage_cheese_low_fat", "grams": 180, "quantityLabel": "180g" },
+      { "id": "strawberries", "grams": 100, "quantityLabel": "100g" },
+      { "id": "honey", "grams": 20, "quantityLabel": "20g" },
+      { "id": "walnuts", "grams": 10, "quantityLabel": "10g" }
+    ],
+    "instructions": [
+      "Toast the crumpets until crisp around the edges and piping hot.",
+      "Spoon the low-fat cottage cheese generously over the warm crumpets.",
+      "Top with sliced British strawberries, chopped walnuts, and a drizzle of honey."
+    ]
+  },
+  {
+    "slug": "cheddar-mushroom-spinach-omelette-toast",
+    "title": "Mature Cheddar, Chestnut Mushroom & Spinach Omelette with Toast",
+    "description": "Three-egg omelette filled with sautéed chestnut mushrooms, baby spinach, and mature cheddar cheese, served alongside wholemeal toast.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "egg_whole", "grams": 150, "quantityLabel": "3 large" },
+      { "id": "cheddar_mature", "grams": 25, "quantityLabel": "25g" },
+      { "id": "mushrooms_chestnut", "grams": 80, "quantityLabel": "80g" },
+      { "id": "spinach_baby", "grams": 50, "quantityLabel": "50g" },
+      { "id": "wholemeal_bread", "grams": 76, "quantityLabel": "2 slices (76g)" },
+      { "id": "olive_oil", "grams": 4, "quantityLabel": "4ml" }
+    ],
+    "instructions": [
+      "Heat the olive oil in a frying pan and sauté the sliced chestnut mushrooms for 3 minutes until browned.",
+      "Add the baby spinach to wilt, then pour in the beaten eggs and cook for 3-4 minutes.",
+      "Sprinkle over the grated mature cheddar, fold the omelette, and serve with toasted wholemeal bread."
+    ]
+  },
+  {
+    "slug": "turkey-mince-sweet-potato-breakfast-hash",
+    "title": "Lean Turkey & Sweet Potato Breakfast Hash",
+    "description": "Savoury breakfast hash of lean turkey breast mince, diced sweet potato, red pepper, and red onion, topped with a fried free-range egg.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 16,
+    "ingredients": [
+      { "id": "turkey_breast_mince_2pct", "grams": 120, "quantityLabel": "120g" },
+      { "id": "sweet_potato", "grams": 220, "quantityLabel": "220g" },
+      { "id": "bell_pepper_red", "grams": 80, "quantityLabel": "80g" },
+      { "id": "red_onion", "grams": 50, "quantityLabel": "50g" },
+      { "id": "egg_whole", "grams": 50, "quantityLabel": "1 large" },
+      { "id": "rapeseed_oil", "grams": 8, "quantityLabel": "8ml" }
+    ],
+    "instructions": [
+      "Dice the sweet potato into small 1cm cubes and fry in rapeseed oil over medium heat for 8-10 minutes until tender.",
+      "Add the turkey breast mince, diced red pepper, and red onion, cooking for 5 minutes until browned.",
+      "Make a small space in the pan, crack in the egg, and fry for 3 minutes until set. Serve hot."
+    ]
+  },
+  {
+    "slug": "peanut-butter-banana-protein-overnight-oats",
+    "title": "Peanut Butter & Banana Protein Overnight Oats",
+    "description": "Gluten-free rolled oats soaked in unsweetened soya drink with vegan protein powder, topped with sliced banana and smooth peanut butter.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "gf_rolled_oats", "grams": 50, "quantityLabel": "50g" },
+      { "id": "soya_milk_unsweetened", "grams": 200, "quantityLabel": "200ml" },
+      { "id": "vegan_protein_powder", "grams": 25, "quantityLabel": "25g" },
+      { "id": "peanut_butter", "grams": 20, "quantityLabel": "20g" },
+      { "id": "banana", "grams": 80, "quantityLabel": "1 small (80g)" }
+    ],
+    "instructions": [
+      "Whisk the vegan protein powder into the unsweetened soya drink until smooth, then stir through the gluten-free rolled oats.",
+      "Cover and chill overnight in the fridge for at least 6 hours.",
+      "Top with sliced banana and a swirl of smooth peanut butter before serving."
+    ]
+  },
+  {
+    "slug": "smoked-tempeh-avocado-sourdough-toast",
+    "title": "Smoky Tempeh, Avocado & Cherry Tomato Sourdough",
+    "description": "Pan-seared organic tempeh strips served over smashed avocado, blistered cherry tomatoes, and toasted white sourdough.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 7,
+    "ingredients": [
+      { "id": "tempeh", "grams": 100, "quantityLabel": "100g" },
+      { "id": "sourdough_bread", "grams": 75, "quantityLabel": "2 slices (75g)" },
+      { "id": "avocado", "grams": 70, "quantityLabel": "70g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "olive_oil", "grams": 5, "quantityLabel": "1 tsp" }
+    ],
+    "instructions": [
+      "Slice the tempeh into thin strips, dust with smoked paprika, and fry in olive oil for 4-5 minutes until crisp.",
+      "Add the halved cherry tomatoes to the pan for the final 2 minutes to soften.",
+      "Toast the sourdough, mash the avocado on top, and pile over the tempeh and tomatoes."
+    ]
+  },
+  {
+    "slug": "halloumi-avocado-sourdough-poached-eggs",
+    "title": "Grilled Light Halloumi, Avocado & Poached Eggs on Sourdough",
+    "description": "Golden grilled slices of reduced-fat halloumi paired with smashed avocado, two poached eggs, and cherry tomatoes on sourdough.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 10,
+    "ingredients": [
+      { "id": "halloumi_light", "grams": 75, "quantityLabel": "75g" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "sourdough_bread", "grams": 60, "quantityLabel": "1 thick slice (60g)" },
+      { "id": "avocado", "grams": 60, "quantityLabel": "60g" },
+      { "id": "cherry_tomatoes", "grams": 60, "quantityLabel": "60g" }
+    ],
+    "instructions": [
+      "Dry-fry the sliced reduced-fat halloumi in a non-stick frying pan for 2 minutes per side until golden.",
+      "Poach the eggs in simmering water for 3-4 minutes and toast the sourdough.",
+      "Spread the avocado over the toast, top with halloumi, poached eggs, and halved cherry tomatoes."
+    ]
+  },
+  {
+    "slug": "breakfast-burrito-scrambled-egg-black-beans",
+    "title": "High-Protein Egg, Black Bean & Red Pepper Breakfast Wrap",
+    "description": "Warm wholemeal tortilla wrap filled with scrambled eggs, tinned black beans, diced red bell pepper, and mature cheddar.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "tortilla_wrap", "grams": 65, "quantityLabel": "1 wrap (65g)" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "black_beans_tinned", "grams": 100, "quantityLabel": "100g" },
+      { "id": "cheddar_mature", "grams": 20, "quantityLabel": "20g" },
+      { "id": "bell_pepper_red", "grams": 60, "quantityLabel": "60g" },
+      { "id": "rapeseed_oil", "grams": 4, "quantityLabel": "4ml" }
+    ],
+    "instructions": [
+      "Fry the diced red pepper in rapeseed oil for 3 minutes, then stir in the drained black beans to warm through.",
+      "Pour in the beaten eggs and scramble gently for 2-3 minutes until just set, folding in the grated cheddar.",
+      "Spoon the filling down the centre of the warmed wholemeal wrap, fold in the ends, and roll tightly."
+    ]
+  },
+  {
+    "slug": "chocolate-peanut-butter-whey-porridge",
+    "title": "Chocolate & Peanut Butter Whey Porridge",
+    "description": "Gluten-free porridge oats simmered with semi-skimmed milk, whisked with whey protein and cocoa, finished with smooth peanut butter.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "gf_rolled_oats", "grams": 60, "quantityLabel": "60g" },
+      { "id": "milk_semi_skimmed", "grams": 220, "quantityLabel": "220ml" },
+      { "id": "whey_protein_powder", "grams": 28, "quantityLabel": "28g" },
+      { "id": "peanut_butter", "grams": 20, "quantityLabel": "20g" },
+      { "id": "cocoa_powder", "grams": 8, "quantityLabel": "8g" }
+    ],
+    "instructions": [
+      "Cook the gluten-free rolled oats and semi-skimmed milk in a saucepan over medium heat for 5-6 minutes until thick.",
+      "Remove from the heat, let cool slightly, and stir in the whey protein isolate and cocoa powder until glossy.",
+      "Pour into a bowl and swirl through the smooth peanut butter."
+    ]
+  },
+  {
+    "slug": "double-bacon-egg-cheddar-breakfast-bagel",
+    "title": "Bacon Medallion, Egg & Mature Cheddar Seeded Bagel",
+    "description": "Hearty toasted seeded protein bagel loaded with three back bacon medallions, two fried eggs, and melted mature cheddar.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "seeded_bagel", "grams": 85, "quantityLabel": "1 bagel (85g)" },
+      { "id": "bacon_medallions", "grams": 75, "quantityLabel": "3 medallions (75g)" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "cheddar_mature", "grams": 35, "quantityLabel": "35g" },
+      { "id": "rapeseed_oil", "grams": 5, "quantityLabel": "1 tsp" }
+    ],
+    "instructions": [
+      "Heat the rapeseed oil in a frying pan and cook the bacon medallions for 3-4 minutes until lightly browned.",
+      "Fry the eggs in the same pan for 3 minutes, placing the grated cheddar on the bacon for the final minute to melt.",
+      "Toast the seeded bagel and stack with the cheesy bacon and fried eggs."
+    ]
+  },
+  {
+    "slug": "loaded-vegan-full-english-tofu-beans",
+    "title": "Loaded Vegan Full English with Tofu Scramble & Baked Beans",
+    "description": "Plant-based British fry-up with turmeric tofu scramble, reduced-sugar baked beans, chestnut mushrooms, cherry tomatoes, and wholemeal toast.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 12,
+    "ingredients": [
+      { "id": "tofu_firm", "grams": 130, "quantityLabel": "130g" },
+      { "id": "baked_beans_reduced_sugar", "grams": 200, "quantityLabel": "200g" },
+      { "id": "wholemeal_bread", "grams": 76, "quantityLabel": "2 slices (76g)" },
+      { "id": "mushrooms_chestnut", "grams": 80, "quantityLabel": "80g" },
+      { "id": "cherry_tomatoes", "grams": 100, "quantityLabel": "100g" },
+      { "id": "olive_oil", "grams": 12, "quantityLabel": "12ml" },
+      { "id": "nutritional_yeast", "grams": 6, "quantityLabel": "6g" }
+    ],
+    "instructions": [
+      "Heat half the olive oil in a frying pan and sauté the chestnut mushrooms and halved cherry tomatoes for 5 minutes.",
+      "In the same pan, add the remaining oil, crumble in the firm tofu, and fry with nutritional yeast and turmeric for 4 minutes.",
+      "Warm the baked beans in a small saucepan and toast the wholemeal bread, then plate everything together."
+    ]
+  },
+  {
+    "slug": "lighter-full-english-grill-up",
+    "title": "Lighter British Full English Grill-Up",
+    "description": "High-protein lighter British fry-up with reduced-fat pork sausages, back bacon medallions, fried eggs, baked beans, mushrooms, tomatoes, and toast.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 15,
+    "ingredients": [
+      { "id": "bacon_medallions", "grams": 75, "quantityLabel": "3 medallions (75g)" },
+      { "id": "pork_sausage_reduced_fat", "grams": 80, "quantityLabel": "2 sausages (80g)" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "baked_beans_reduced_sugar", "grams": 150, "quantityLabel": "150g" },
+      { "id": "wholemeal_bread", "grams": 38, "quantityLabel": "1 slice (38g)" },
+      { "id": "mushrooms_chestnut", "grams": 80, "quantityLabel": "80g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "rapeseed_oil", "grams": 8, "quantityLabel": "8ml" }
+    ],
+    "instructions": [
+      "Grill or pan-fry the reduced-fat pork sausages in half the rapeseed oil for 10-12 minutes until cooked through.",
+      "Add the bacon medallions, chestnut mushrooms, and cherry tomatoes for the final 5 minutes.",
+      "Fry the eggs in the remaining oil, warm the baked beans, toast the wholemeal bread, and serve on a warm plate."
+    ]
+  },
+  {
+    "slug": "smoked-salmon-avocado-egg-sourdough-stack",
+    "title": "Smoked Salmon, Avocado & Double Egg Sourdough Stack",
+    "description": "Two slices of toasted white sourdough topped with smashed avocado, Scottish smoked salmon, and two poached free-range eggs.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 6,
+    "ingredients": [
+      { "id": "sourdough_bread", "grams": 80, "quantityLabel": "2 slices (80g)" },
+      { "id": "smoked_salmon", "grams": 80, "quantityLabel": "80g" },
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 large" },
+      { "id": "avocado", "grams": 90, "quantityLabel": "90g" },
+      { "id": "olive_oil", "grams": 5, "quantityLabel": "1 tsp" }
+    ],
+    "instructions": [
+      "Toast the sourdough slices until crisp and poach the eggs in gently simmering water for 3-4 minutes.",
+      "Mash the ripe avocado with a pinch of salt and black pepper, then spread over the toast.",
+      "Layer on the Scottish smoked salmon, top with the poached eggs, and drizzle with extra virgin olive oil."
+    ]
+  },
+  {
+    "slug": "almond-butter-walnut-baked-protein-oats",
+    "title": "Almond Butter, Walnut & Blueberry Baked Protein Oats",
+    "description": "Oven-baked gluten-free protein oats studded with fresh blueberries, walnut halves, and a warm swirl of roasted almond butter.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 18,
+    "ingredients": [
+      { "id": "gf_rolled_oats", "grams": 60, "quantityLabel": "60g" },
+      { "id": "milk_semi_skimmed", "grams": 200, "quantityLabel": "200ml" },
+      { "id": "whey_protein_powder", "grams": 25, "quantityLabel": "25g" },
+      { "id": "almond_butter", "grams": 20, "quantityLabel": "20g" },
+      { "id": "walnuts", "grams": 15, "quantityLabel": "15g" },
+      { "id": "blueberries", "grams": 60, "quantityLabel": "60g" }
+    ],
+    "instructions": [
+      "Preheat the oven to 190°C (170°C fan). Whisk the gluten-free oats, semi-skimmed milk, and whey protein isolate in a small ovenproof dish.",
+      "Fold in the blueberries, scatter over the walnut halves, and dollop the almond butter on top.",
+      "Bake for 18 minutes until golden and set around the edges, then serve warm."
+    ]
+  },
+  {
+    "slug": "high-calorie-banana-peanut-oat-smoothie",
+    "title": "High-Protein Banana, Oat & Peanut Butter Smoothie",
+    "description": "Thick, calorie-dense plant-based breakfast smoothie blended with gluten-free oats, banana, soya drink, vegan protein, and peanut butter.",
+    "meal_types": ["Breakfast"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "gf_rolled_oats", "grams": 60, "quantityLabel": "60g" },
+      { "id": "soya_milk_unsweetened", "grams": 300, "quantityLabel": "300ml" },
+      { "id": "vegan_protein_powder", "grams": 30, "quantityLabel": "30g" },
+      { "id": "peanut_butter", "grams": 28, "quantityLabel": "28g" },
+      { "id": "banana", "grams": 120, "quantityLabel": "1 large (120g)" }
+    ],
+    "instructions": [
+      "Add the gluten-free rolled oats to a high-speed blender and blitz for 10 seconds into a fine oat flour.",
+      "Add the unsweetened soya drink, peeled banana, vegan protein powder, and smooth peanut butter.",
+      "Blend for 30-45 seconds until completely smooth and creamy, then pour into a tall glass."
+    ]
+  }
+]

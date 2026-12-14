@@ -121,25 +121,25 @@ export default function MetricsScreen() {
               return (
                 <TouchableOpacity
                   key={item.id}
-                  style={[styles.activityCard, { backgroundColor: isSelected ? (isDark ? 'rgba(74, 222, 128, 0.08)' : 'rgba(74, 222, 128, 0.12)') : colors.surface, borderColor: isSelected ? colors.primary : colors.cardBorder }]}
+                  style={[styles.activityCard, { backgroundColor: isSelected ? colors.primarySoft : colors.surface, borderColor: isSelected ? colors.primary : colors.cardBorder }]}
                   onPress={() => setActivityLevel(item.id)}
                   activeOpacity={0.7}
                 >
                   <View style={styles.cardHeaderRow}>
                     <View style={styles.iconTitleRow}>
-                      <View style={[styles.activityIconCircle, isSelected && styles.activityIconCircleSelected]}>
+                      <View style={[styles.activityIconCircle, { backgroundColor: isSelected ? colors.primary : colors.surfaceSubtle }]}>
                         <Ionicons
                           name={item.icon}
                           size={18}
-                          color={isSelected ? '#0a0a0a' : colors.primary}
+                          color={isSelected ? colors.onPrimary : colors.primary}
                         />
                       </View>
-                      <Text style={[styles.activityTitle, { color: isSelected ? colors.primary : colors.text }]}>
+                      <Text style={[styles.activityTitle, { color: isSelected ? colors.primaryText : colors.text }]}>
                         {item.title}
                       </Text>
                     </View>
-                    <View style={[styles.radioCircle, isSelected && styles.radioCircleSelected]}>
-                      {isSelected && <View style={styles.radioDot} />}
+                    <View style={[styles.radioCircle, { borderColor: isSelected ? colors.primary : colors.border }]}>
+                      {isSelected && <View style={[styles.radioDot, { backgroundColor: colors.primary }]} />}
                     </View>
                   </View>
                   <Text style={[styles.activityDesc, { color: isSelected ? colors.text : colors.textSecondary }]}>
@@ -193,10 +193,7 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 8,
   },
-  activityCardSelected: {
-    borderColor: "#10b981",
-    backgroundColor: 'rgba(74, 222, 128, 0.08)',
-  },
+  activityCardSelected: {},
   cardHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -215,17 +212,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  activityIconCircleSelected: {
-    backgroundColor: "#10b981",
-  },
+  activityIconCircleSelected: {},
   activityTitle: {
     fontSize: 16,
     fontWeight: '700',
     color: '#f8fafc',
   },
-  activityTitleSelected: {
-    color: "#10b981",
-  },
+  activityTitleSelected: {},
   radioCircle: {
     width: 22,
     height: 22,
@@ -235,14 +228,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  radioCircleSelected: {
-    borderColor: "#10b981",
-  },
+  radioCircleSelected: {},
   radioDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: "#10b981",
   },
   activityDesc: {
     fontSize: 13,
@@ -258,7 +248,6 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   primaryBtn: {
-    backgroundColor: "#10b981",
     borderRadius: 14,
     paddingVertical: 16,
     paddingHorizontal: 20,

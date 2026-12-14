@@ -653,10 +653,12 @@ export type Database = {
       }
       recipes: {
         Row: {
+          allergens: string[]
           calories: number | null
           carbs: number | null
           cholesterol: number | null
           cook_time: string | null
+          description: string | null
           fats: number | null
           fatsecret_recipe_id: string | null
           fiber: number | null
@@ -668,51 +670,31 @@ export type Database = {
           ingredient_quantities: Json | null
           ingredients: Json | null
           instructions: Json | null
+          is_community: boolean
+          meal_types: string[]
+          moderation_status: string
           prep_time: string | null
           protein: number | null
           saturated_fats: number | null
           servings: number | null
+          slug: string | null
           sodium: number | null
+          source: string
           sugar: number | null
-          tags: Json | null
+          tags: string[]
           title: string
           total_time: string | null
+          updated_at: string
           user_id: string | null
           visibility: string | null
         }
         Insert: {
+          allergens?: string[]
           calories?: number | null
           carbs?: number | null
           cholesterol?: number | null
           cook_time?: string | null
-          fats?: number | null
-          fatsecret_recipe_id?: string | null
-          fiber?: number | null
-          has_valid_image?: boolean | null
-          id: number
-          image_type?: string | null
-          image_url?: string | null
-          images?: Json | null
-          ingredient_quantities?: Json | null
-          ingredients?: Json | null
-          instructions?: Json | null
-          prep_time?: string | null
-          protein?: number | null
-          saturated_fats?: number | null
-          servings?: number | null
-          sodium?: number | null
-          sugar?: number | null
-          tags?: Json | null
-          title: string
-          total_time?: string | null
-          user_id?: string | null
-          visibility?: string | null
-        }
-        Update: {
-          calories?: number | null
-          carbs?: number | null
-          cholesterol?: number | null
-          cook_time?: string | null
+          description?: string | null
           fats?: number | null
           fatsecret_recipe_id?: string | null
           fiber?: number | null
@@ -724,15 +706,57 @@ export type Database = {
           ingredient_quantities?: Json | null
           ingredients?: Json | null
           instructions?: Json | null
+          is_community?: boolean
+          meal_types?: string[]
+          moderation_status?: string
           prep_time?: string | null
           protein?: number | null
           saturated_fats?: number | null
           servings?: number | null
+          slug?: string | null
           sodium?: number | null
+          source?: string
           sugar?: number | null
-          tags?: Json | null
+          tags?: string[]
+          title: string
+          total_time?: string | null
+          updated_at?: string
+          user_id?: string | null
+          visibility?: string | null
+        }
+        Update: {
+          allergens?: string[]
+          calories?: number | null
+          carbs?: number | null
+          cholesterol?: number | null
+          cook_time?: string | null
+          description?: string | null
+          fats?: number | null
+          fatsecret_recipe_id?: string | null
+          fiber?: number | null
+          has_valid_image?: boolean | null
+          id?: number
+          image_type?: string | null
+          image_url?: string | null
+          images?: Json | null
+          ingredient_quantities?: Json | null
+          ingredients?: Json | null
+          instructions?: Json | null
+          is_community?: boolean
+          meal_types?: string[]
+          moderation_status?: string
+          prep_time?: string | null
+          protein?: number | null
+          saturated_fats?: number | null
+          servings?: number | null
+          slug?: string | null
+          sodium?: number | null
+          source?: string
+          sugar?: number | null
+          tags?: string[]
           title?: string
           total_time?: string | null
+          updated_at?: string
           user_id?: string | null
           visibility?: string | null
         }
@@ -1070,7 +1094,69 @@ export type Database = {
       }
       get_recipe_recommendations: {
         Args: { p_limit?: number }
-        Returns: Json[]
+        Returns: {
+          allergens: string[]
+          calories: number | null
+          carbs: number | null
+          cholesterol: number | null
+          cook_time: string | null
+          description: string | null
+          fats: number | null
+          fiber: number | null
+          has_valid_image: boolean | null
+          id: number
+          image_url: string | null
+          images: Json | null
+          ingredient_quantities: Json | null
+          ingredients: Json | null
+          instructions: Json | null
+          match_score: number
+          meal_types: string[]
+          prep_time: string | null
+          protein: number | null
+          saturated_fats: number | null
+          servings: number | null
+          slug: string | null
+          sodium: number | null
+          source: string
+          sugar: number | null
+          tags: string[]
+          title: string
+          total_time: string | null
+        }[]
+      }
+      match_recipes_vector: {
+        Args: { p_user_id?: string; p_limit?: number; p_threshold?: number }
+        Returns: {
+          allergens: string[]
+          calories: number | null
+          carbs: number | null
+          cholesterol: number | null
+          cook_time: string | null
+          description: string | null
+          fats: number | null
+          fiber: number | null
+          has_valid_image: boolean | null
+          id: number
+          image_url: string | null
+          images: Json | null
+          ingredient_quantities: Json | null
+          ingredients: Json | null
+          instructions: Json | null
+          meal_types: string[]
+          prep_time: string | null
+          protein: number | null
+          saturated_fats: number | null
+          servings: number | null
+          similarity: number
+          slug: string | null
+          sodium: number | null
+          source: string
+          sugar: number | null
+          tags: string[]
+          title: string
+          total_time: string | null
+        }[]
       }
     }
     Enums: {

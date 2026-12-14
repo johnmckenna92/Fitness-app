@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { supabase } from '../lib/supabase';
 import { Session } from '@supabase/supabase-js';
 import { getIsIntentionalBackground } from '../utils/intentionalBackground';
+import { getEffectiveTier } from '../utils/entitlements';
 import { useAppStore } from '../store/useAppStore';
 import { resetRecipeServiceMemory } from '../services/recipeService';
 
@@ -31,6 +32,7 @@ const USER_SCOPED_KEY_PREFIXES = [
   '@bookmarked_recipes_',
   '@weigh_in_schedule_',
   '@meal_plan_cache_',
+  '@daily_meal_instance_',
   '@active_shop_staples_',
 ];
 
@@ -84,6 +86,8 @@ export interface Profile {
   step_goal?: number | null;
   trainer_weigh_in_schedule?: number[] | null;
   weigh_in_schedule?: number[] | null;
+  weigh_in_day?: number | null;
+  weigh_in_time?: string | null;
   trainer_data_sharing_consented_at?: string | null;
   coach_memory_summary?: string | null;
   is_banned?: boolean | null;
@@ -174,6 +178,58 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [isTrainingDay, setIsTrainingDay] = useState<boolean>(true);
   const appState = useRef(AppState.currentState);
   const backgroundedAtRef = useRef<number | null>(null);
+  const hydrationIdRef = useRef(0);
+  const sessionUserIdRef = useRef<string | null>(null);
+  sessionUserIdRef.current = session?.user?.id ?? null;
+
+  const withTimeout = <T,>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> =>
+    Promise.race([
+      Promise.resolve(promise),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+      ),
+    ]);
+
+  const computeProStatus = (data: any): boolean => {
+    return getEffectiveTier(data).isPro;
+  };
+
+  const fetchProfileWithFallback = async (userId: string) => {
+    const { data, error } = await withTimeout(
+      supabase
+        .from('profiles')
+        .select('*, trainer:profiles!trainer_id(*)')
+        .eq('id', userId)
+        .single(),
+      10000,
+      'fetchProfile'
+    );
+
+    if (!error && data) {
+      const unwrappedTrainer = Array.isArray((data as any)?.trainer)
+        ? (data as any).trainer[0]
+        : (data as any)?.trainer;
+      return { ...data, trainer: unwrappedTrainer } as unknown as Profile;
+    }
+
+    if (error) {
+      console.warn('[AuthContext] Profile join query failed, falling back to plain select:', error.message);
+      const { data: fallbackData, error: fallbackError } = await withTimeout(
+        supabase.from('profiles').select('*').eq('id', userId).single(),
+        10000,
+        'fetchProfileFallback'
+      );
+
+      if (!fallbackError && fallbackData) {
+        return fallbackData as unknown as Profile;
+      }
+      if (fallbackError) {
+        console.warn('[AuthContext] Fallback profile query failed:', fallbackError.message);
+      }
+    }
+
+    return null;
+  };
 
   const checkProStatus = async (userId?: string): Promise<boolean> => {
     const targetId = userId || session?.user?.id;
@@ -197,22 +253,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         return false;
       }
 
-      const trialEnds = (data as any)?.trial_ends_at;
-      const hasActiveTrial = Boolean(
-        (data as any)?.trial_tier &&
-        trialEnds &&
-        new Date(trialEnds).getTime() > Date.now()
-      );
-
-      const proStatus = Boolean(
-        data?.is_pro ||
-        (data as any)?.subscription_tier === 'pro' ||
-        (data as any)?.subscription_tier === 'athlete' ||
-        (data as any)?.subscription_status === 'pro' ||
-        (data as any)?.subscription_status === 'athlete' ||
-        hasActiveTrial ||
-        isActiveTrainerLinkedProfile(data as any)
-      );
+      const proStatus = getEffectiveTier(data).isPro;
       setIsPro(proStatus);
       return proStatus;
     } catch (err) {
@@ -223,39 +264,19 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
-  const refreshProfile = async () => {
-    if (!session?.user) return;
+  const refreshProfile = useCallback(async () => {
+    const uid = sessionUserIdRef.current;
+    if (!uid) return;
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*, trainer:trainer_id(id, full_name, avatar_url, trainer_bio)')
-        .eq('id', session.user.id)
-        .single();
-
-      if (!error && data) {
-        const unwrappedTrainer = Array.isArray((data as any)?.trainer) ? (data as any).trainer[0] : (data as any)?.trainer;
-        setProfile({ ...data, trainer: unwrappedTrainer } as unknown as Profile);
-        const trialEnds = (data as any).trial_ends_at;
-        const hasActiveTrial = Boolean(
-          (data as any).trial_tier &&
-          trialEnds &&
-          new Date(trialEnds).getTime() > Date.now()
-        );
-        const proStatus = Boolean(
-          data.is_pro ||
-          (data as any).subscription_tier === 'pro' ||
-          (data as any).subscription_tier === 'athlete' ||
-          data.subscription_status === 'pro' ||
-          data.subscription_status === 'athlete' ||
-          hasActiveTrial ||
-          isActiveTrainerLinkedProfile(data as any)
-        );
-        setIsPro(proStatus);
+      const hydrated = await fetchProfileWithFallback(uid);
+      if (hydrated) {
+        setProfile(hydrated);
+        setIsPro(computeProStatus(hydrated));
       }
     } catch (err) {
       console.error('Error refreshing profile:', err);
     }
-  };
+  }, []);
 
   const unlock = async () => {
     setIsLocked(false);
@@ -266,8 +287,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setTimeout(() => setIsPickerSuppressed(false), 15000); // 15s grace period
   };
 
-  const signOut = async () => {
-    const prevUserId = session?.user?.id;
+  const signOut = useCallback(async () => {
+    const prevUserId = sessionUserIdRef.current;
 
     // 1. Cancel any pending debounced recipe/swipe syncs in memory
     resetRecipeServiceMemory();
@@ -301,7 +322,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setIsProLoading(false);
     setIsLocked(false);
     setIsTrainingDay(true);
-  };
+  }, []);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', async (nextAppState: AppStateStatus) => {
@@ -316,6 +337,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         const elapsedMs =
           backgroundedAtRef.current !== null ? Date.now() - backgroundedAtRef.current : 0;
         backgroundedAtRef.current = null;
+
+        if (session) {
+          void refreshProfile();
+        }
 
         if (session && elapsedMs >= 15_000 && !isPickerSuppressed && !getIsIntentionalBackground()) {
           try {
@@ -336,68 +361,48 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     return () => {
       subscription.remove();
     };
-  }, [session, isPickerSuppressed]);
+  }, [session, isPickerSuppressed, refreshProfile]);
 
   useEffect(() => {
     let isMounted = true;
+    const bootstrapTimeout = setTimeout(() => {
+      if (isMounted) {
+        setIsLoading(false);
+        setIsProLoading(false);
+      }
+    }, 11000);
 
     const handleSessionChange = async (newSession: Session | null) => {
+      const currentHydrationId = ++hydrationIdRef.current;
       setSession(newSession);
 
       if (newSession?.user) {
         setIsProLoading(true);
         try {
-          // Immediately execute supabase.from('profiles').select('is_pro, trainer_id, subscription_tier').eq('id', newSession.user.id).single()
-          const { data, error } = await supabase
-            .from('profiles')
-            .select('is_pro, trainer_id, client_state, subscription_tier')
-            .eq('id', newSession.user.id)
-            .single();
+          const hydratedProfile = await fetchProfileWithFallback(newSession.user.id);
 
-          if (isMounted) {
-            if (!error && data) {
-              setIsPro(Boolean(
-                data.is_pro ||
-                (data as any).subscription_tier === 'pro' ||
-                (data as any).subscription_tier === 'athlete' ||
-                (data as any).subscription_status === 'pro' ||
-                (data as any).subscription_status === 'athlete' ||
-                isActiveTrainerLinkedProfile(data as any)
-              ));
-            } else {
-              setIsPro(false);
-            }
-          }
+          if (!isMounted || currentHydrationId !== hydrationIdRef.current) return;
 
-          // Hydrate full profile
-          const { data: profileData } = await supabase
-            .from('profiles')
-            .select('*, trainer:trainer_id(id, full_name, avatar_url, trainer_bio)')
-            .eq('id', newSession.user.id)
-            .single();
-
-          if (isMounted && profileData) {
-            const unwrappedTrainer = Array.isArray((profileData as any)?.trainer) ? (profileData as any).trainer[0] : (profileData as any)?.trainer;
-            setProfile({ ...profileData, trainer: unwrappedTrainer } as unknown as Profile);
-            setIsPro(Boolean(
-              profileData.is_pro ||
-              (profileData as any).subscription_tier === 'pro' ||
-              (profileData as any).subscription_tier === 'athlete' ||
-              (profileData as any).subscription_status === 'pro' ||
-              (profileData as any).subscription_status === 'athlete' ||
-              isActiveTrainerLinkedProfile(profileData as any)
-            ));
+          if (hydratedProfile) {
+            setProfile(hydratedProfile);
+            setIsPro(computeProStatus(hydratedProfile));
+          } else {
+            setProfile(null);
+            setIsPro(false);
           }
         } catch (e) {
-          console.error('Error fetching pro status on session change:', e);
-          if (isMounted) setIsPro(false);
+          console.error('Error hydrating profile on session change:', e);
+          if (isMounted && currentHydrationId === hydrationIdRef.current) {
+            setProfile(null);
+            setIsPro(false);
+          }
         } finally {
-          if (isMounted) {
+          if (isMounted && currentHydrationId === hydrationIdRef.current) {
             setIsProLoading(false);
           }
         }
       } else {
-        if (isMounted) {
+        if (isMounted && currentHydrationId === hydrationIdRef.current) {
           setProfile(null);
           setIsPro(false);
           setIsProLoading(false);
@@ -406,27 +411,48 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       }
     };
 
-    // Initial session hydration: ensure is_pro is fetched before completing initial load
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      await handleSessionChange(session);
-      if (!session && isMounted) {
-        setIsLocked(false);
-      }
-      if (isMounted) {
-        setIsLoading(false);
-      }
-    });
+    // Initial session hydration with timeout and guaranteed finally
+    withTimeout(supabase.auth.getSession(), 10000, 'getSession')
+      .then(async ({ data: { session: initialSession } }) => {
+        if (!isMounted) return;
+        await handleSessionChange(initialSession);
+        if (!initialSession && isMounted) {
+          setIsLocked(false);
+        }
+      })
+      .catch((err) => {
+        console.warn('[AuthContext] Initial getSession failed:', err);
+        if (isMounted) {
+          setSession(null);
+          setProfile(null);
+          setIsPro(false);
+          setIsProLoading(false);
+          setIsLocked(false);
+        }
+      })
+      .finally(() => {
+        clearTimeout(bootstrapTimeout);
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      });
 
-    // Auth state changes
-    const { data: authListener } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      await handleSessionChange(session);
-      if (session && isMounted) {
-        setIsLocked(false); // Crucial: Prevent loop on sign in
-      }
+    // Auth state changes: keep callback synchronous to avoid Supabase v2 GoTrue lock deadlock
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!isMounted || event === 'INITIAL_SESSION') return;
+      setTimeout(() => {
+        if (!isMounted) return;
+        void handleSessionChange(nextSession).then(() => {
+          if (event === 'SIGNED_IN' && nextSession && isMounted) {
+            setIsLocked(false); // Prevent lock loop on interactive sign-in
+          }
+        });
+      }, 0);
     });
 
     return () => {
       isMounted = false;
+      clearTimeout(bootstrapTimeout);
       authListener.subscription.unsubscribe();
     };
   }, []);

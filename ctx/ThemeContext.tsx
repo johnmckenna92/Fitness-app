@@ -14,6 +14,7 @@ export interface ThemeColors {
   cardBorder: string;
   border: string;
   borderSubtle: string;
+  borderAccent: string;
   text: string;
   textSecondary: string;
   textMuted: string;
@@ -21,6 +22,10 @@ export interface ThemeColors {
   primaryLight: string;
   primaryDark: string;
   primaryText: string;
+  primarySoft: string;
+  primaryMuted: string;
+  primaryBorder: string;
+  onPrimary: string;
   accent: string;
   tint: string;
   success: string;
@@ -34,6 +39,23 @@ export interface ThemeColors {
   inputBorder: string;
 }
 
+export function withAlpha(hex: string, opacity: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return `rgba(${r}, ${g}, ${b}, ${opacity})`;
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${opacity})`;
+  }
+  return hex;
+}
+
 export const lightColors: ThemeColors = {
   background: '#f8fafc',
   surface: '#ffffff',
@@ -42,16 +64,21 @@ export const lightColors: ThemeColors = {
   cardBorder: '#e2e8f0',
   border: '#cbd5e1',
   borderSubtle: '#e2e8f0',
+  borderAccent: '#059669',
   text: '#0f172a',
   textSecondary: '#475569',
   textMuted: '#64748b',
-  primary: '#16a34a',
-  primaryLight: '#bbf7d0',
-  primaryDark: '#15803d',
-  primaryText: '#15803d',
-  accent: '#16a34a',
-  tint: '#16a34a',
-  success: '#10b981',
+  primary: '#059669',
+  primaryLight: '#d1fae5',
+  primaryDark: '#047857',
+  primaryText: '#047857',
+  primarySoft: 'rgba(5, 150, 105, 0.10)',
+  primaryMuted: 'rgba(5, 150, 105, 0.15)',
+  primaryBorder: 'rgba(5, 150, 105, 0.30)',
+  onPrimary: '#ffffff',
+  accent: '#059669',
+  tint: '#059669',
+  success: '#059669',
   warning: '#f59e0b',
   error: '#ef4444',
   destructive: '#ef4444',
@@ -70,6 +97,7 @@ export const darkColors: ThemeColors = {
   cardBorder: '#262626',
   border: '#404040',
   borderSubtle: '#262626',
+  borderAccent: '#10b981',
   text: '#f8fafc',
   textSecondary: '#a3a3a3',
   textMuted: '#737373',
@@ -77,6 +105,10 @@ export const darkColors: ThemeColors = {
   primaryLight: '#34d399',
   primaryDark: '#059669',
   primaryText: '#34d399',
+  primarySoft: 'rgba(16, 185, 129, 0.12)',
+  primaryMuted: 'rgba(16, 185, 129, 0.18)',
+  primaryBorder: 'rgba(16, 185, 129, 0.35)',
+  onPrimary: '#ffffff',
   accent: '#10b981',
   tint: '#10b981',
   success: '#34d399',

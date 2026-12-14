@@ -77,9 +77,7 @@ export default function CoachInsightWidget({
             style={[
               styles.iconCircle,
               {
-                backgroundColor: isDark
-                  ? "rgba(74, 222, 128, 0.14)"
-                  : "rgba(16, 185, 129, 0.12)",
+                backgroundColor: colors.primarySoft,
               },
             ]}
           >
@@ -94,9 +92,7 @@ export default function CoachInsightWidget({
           style={[
             styles.proPill,
             {
-              backgroundColor: isDark
-                ? "rgba(74, 222, 128, 0.14)"
-                : "rgba(16, 185, 129, 0.1)",
+              backgroundColor: colors.primarySoft,
             },
           ]}
         >

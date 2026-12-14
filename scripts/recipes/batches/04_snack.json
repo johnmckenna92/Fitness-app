@@ -1,0 +1,577 @@
+[
+  {
+    "slug": "vanilla-whey-protein-water-shake",
+    "title": "Vanilla Whey Protein Shake",
+    "description": "Quick whey protein isolate shaken with chilled water for a light, high-protein snack.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 2,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "whey_protein_powder", "grams": 33, "quantityLabel": "33g (1 heaped scoop)" }
+    ],
+    "instructions": [
+      "Add 300ml cold water and the whey protein isolate to a shaker bottle.",
+      "Shake vigorously for 20 seconds until completely smooth and serve chilled."
+    ],
+    "extraTags": ["Grab & Go", "High Protein"]
+  },
+  {
+    "slug": "boiled-eggs-cucumber-dippers",
+    "title": "Boiled Eggs & Cucumber Sticks",
+    "description": "Two hard-boiled free-range eggs paired with crisp cucumber batons and a pinch of black pepper.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 2,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "egg_whole", "grams": 100, "quantityLabel": "2 medium eggs (100g)" },
+      { "id": "cucumber", "grams": 80, "quantityLabel": "80g" }
+    ],
+    "instructions": [
+      "Place the eggs into gently boiling water and simmer for 8 minutes until hard-boiled.",
+      "Cool under cold running water, peel, and halve.",
+      "Serve alongside cucumber sticks seasoned with cracked black pepper."
+    ],
+    "extraTags": ["Grab & Go"]
+  },
+  {
+    "slug": "skyr-raspberry-chia-pot",
+    "title": "Natural Skyr, Raspberry & Chia Pot",
+    "description": "Thick Icelandic skyr topped with fresh raspberries and a sprinkle of chia seeds.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "skyr_natural", "grams": 140, "quantityLabel": "140g" },
+      { "id": "raspberries", "grams": 60, "quantityLabel": "60g" },
+      { "id": "chia_seeds", "grams": 7, "quantityLabel": "7g (1.5 tsp)" }
+    ],
+    "instructions": [
+      "Spoon the natural Icelandic skyr into a small bowl or lidded pot.",
+      "Top with the fresh raspberries and scatter over the chia seeds before serving."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "roast-turkey-cucumber-roll-ups",
+    "title": "Roast Turkey & Cucumber Roll-Ups",
+    "description": "Ready-to-eat roast turkey breast slices spread thinly with hummus and rolled around crisp cucumber batons.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "cooked_turkey_breast", "grams": 85, "quantityLabel": "85g" },
+      { "id": "cucumber", "grams": 90, "quantityLabel": "90g" },
+      { "id": "hummus", "grams": 12, "quantityLabel": "12g (1 tbsp)" }
+    ],
+    "instructions": [
+      "Cut the cucumber into thin batons.",
+      "Lay out the roast turkey slices, spread thinly with hummus, and roll each slice around a cucumber baton."
+    ],
+    "extraTags": ["Grab & Go", "High Protein", "No Cook"]
+  },
+  {
+    "slug": "sea-salt-edamame-snack-pot",
+    "title": "Sea Salt Shelled Edamame Pot",
+    "description": "Steamed shelled edamame beans tossed with a pinch of sea salt flakes for a quick plant-based snack.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 1,
+    "cook_mins": 3,
+    "ingredients": [
+      { "id": "edamame_shelled", "grams": 140, "quantityLabel": "140g" }
+    ],
+    "instructions": [
+      "Steam or microwave the shelled edamame beans for 3 minutes until tender.",
+      "Drain any excess water, season with a pinch of sea salt, and serve warm or chilled."
+    ],
+    "extraTags": ["Grab & Go", "High Protein"]
+  },
+  {
+    "slug": "pea-protein-cocoa-soya-shake",
+    "title": "Cocoa Pea Protein & Soya Shake",
+    "description": "Dairy-free pea protein blend shaken with unsweetened soya drink and unsweetened cocoa powder.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 2,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "vegan_protein_powder", "grams": 30, "quantityLabel": "30g (1 scoop)" },
+      { "id": "soya_milk_unsweetened", "grams": 200, "quantityLabel": "200ml" },
+      { "id": "cocoa_powder", "grams": 3, "quantityLabel": "3g (1 tsp)" }
+    ],
+    "instructions": [
+      "Pour the unsweetened soya drink and 100ml cold water into a shaker bottle.",
+      "Add the pea protein powder and cocoa powder, then shake for 20 seconds until smooth."
+    ],
+    "extraTags": ["Grab & Go", "High Protein", "No Cook"]
+  },
+  {
+    "slug": "beef-biltong-carrot-sticks",
+    "title": "Lean Beef Biltong & Carrot Sticks",
+    "description": "Savoury air-dried lean beef biltong paired with crunchy British carrot sticks.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "beef_biltong", "grams": 50, "quantityLabel": "50g" },
+      { "id": "carrot", "grams": 100, "quantityLabel": "100g" }
+    ],
+    "instructions": [
+      "Peel and slice the carrots into sticks.",
+      "Serve alongside the sliced lean beef biltong for an easy portable snack."
+    ],
+    "extraTags": ["Grab & Go", "High Protein", "No Cook"]
+  },
+  {
+    "slug": "cottage-cheese-cherry-tomato-rice-cakes",
+    "title": "Cottage Cheese & Cherry Tomato Rice Cakes",
+    "description": "Lightly salted wholegrain rice cakes topped with low-fat cottage cheese, halved cherry tomatoes, and black pepper.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "cottage_cheese_low_fat", "grams": 150, "quantityLabel": "150g" },
+      { "id": "rice_cakes", "grams": 20, "quantityLabel": "2 rice cakes (20g)" },
+      { "id": "cherry_tomatoes", "grams": 75, "quantityLabel": "75g" }
+    ],
+    "instructions": [
+      "Spoon the low-fat cottage cheese evenly over the two wholegrain rice cakes.",
+      "Top with halved cherry tomatoes and finish with cracked black pepper."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "greek-yoghurt-blueberry-cinnamon-bowl",
+    "title": "0% Greek Yoghurt, Blueberry & Cinnamon Bowl",
+    "description": "Fat-free Greek yoghurt swirled with clear blossom honey, fresh blueberries, and a dusting of cinnamon.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "greek_yoghurt_0pct", "grams": 200, "quantityLabel": "200g" },
+      { "id": "blueberries", "grams": 80, "quantityLabel": "80g" },
+      { "id": "honey", "grams": 15, "quantityLabel": "15g (1 tbsp)" }
+    ],
+    "instructions": [
+      "Spoon the 0% Greek yoghurt into a bowl.",
+      "Top with the blueberries, drizzle with clear honey, and dust with ground cinnamon."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "tzatziki-carrot-red-pepper-dippers",
+    "title": "Tzatziki with Carrot & Red Pepper Sticks",
+    "description": "Cool Greek-style cucumber and mint tzatziki served with crisp carrot and red bell pepper dippers.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "tzatziki", "grams": 130, "quantityLabel": "130g" },
+      { "id": "carrot", "grams": 100, "quantityLabel": "100g" },
+      { "id": "bell_pepper_red", "grams": 80, "quantityLabel": "80g" }
+    ],
+    "instructions": [
+      "Slice the carrot and red bell pepper into batons.",
+      "Spoon the tzatziki into a small dip pot and serve with the vegetable sticks."
+    ],
+    "extraTags": ["Grab & Go", "No Cook"]
+  },
+  {
+    "slug": "babybel-light-apple-slices",
+    "title": "Babybel Light & Braeburn Apple Slices",
+    "description": "Three Babybel Light mini cheeses paired with crisp sliced Braeburn apple.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 2,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "babybel_light", "grams": 60, "quantityLabel": "3 mini cheeses (60g)" },
+      { "id": "apple", "grams": 180, "quantityLabel": "1 large apple (180g)" }
+    ],
+    "instructions": [
+      "Core and slice the Braeburn apple into wedges.",
+      "Unwrap the Babybel Light cheeses and serve alongside the apple slices."
+    ],
+    "extraTags": ["Grab & Go", "High Protein", "No Cook"]
+  },
+  {
+    "slug": "spiced-roasted-chickpea-crunch",
+    "title": "Spiced Roasted Chickpea Crunch",
+    "description": "Tinned chickpeas tossed in a little olive oil, smoked paprika, and cumin, roasted until crisp.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 20,
+    "ingredients": [
+      { "id": "chickpeas_tinned", "grams": 160, "quantityLabel": "160g (drained)" },
+      { "id": "olive_oil", "grams": 5, "quantityLabel": "5ml (1 tsp)" }
+    ],
+    "instructions": [
+      "Preheat the oven to 200C (180C fan) and pat the drained chickpeas dry with kitchen paper.",
+      "Toss with olive oil, 0.5 tsp smoked paprika, a pinch of cumin, and sea salt.",
+      "Roast on a baking tray for 20 minutes, shaking halfway, until golden and crunchy."
+    ],
+    "extraTags": ["Batch Prep"]
+  },
+  {
+    "slug": "smoked-salmon-cream-cheese-oatcakes",
+    "title": "Smoked Salmon & Light Cream Cheese Oatcakes",
+    "description": "Scottish wholegrain oatcakes spread with light soft cream cheese and topped with smoked salmon and lemon juice.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "oatcakes", "grams": 25, "quantityLabel": "2 oatcakes (25g)" },
+      { "id": "cream_cheese_light", "grams": 30, "quantityLabel": "30g" },
+      { "id": "smoked_salmon", "grams": 50, "quantityLabel": "50g" },
+      { "id": "lemon_juice", "grams": 5, "quantityLabel": "5ml (1 tsp)" }
+    ],
+    "instructions": [
+      "Spread the light soft cream cheese evenly onto the Scottish oatcakes.",
+      "Drape over the smoked salmon slices and finish with fresh lemon juice and black pepper."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "tuna-sweetcorn-rice-cake-stack",
+    "title": "Tuna & Sweetcorn Rice Cake Stack",
+    "description": "Drained tinned tuna mixed with sweetcorn and lighter mayonnaise, spooned onto wholegrain rice cakes.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "tuna_tinned_spring_water", "grams": 100, "quantityLabel": "100g (drained)" },
+      { "id": "sweetcorn_tinned", "grams": 40, "quantityLabel": "40g" },
+      { "id": "mayonnaise_lighter", "grams": 15, "quantityLabel": "15g (1 tbsp)" },
+      { "id": "rice_cakes", "grams": 20, "quantityLabel": "2 rice cakes (20g)" }
+    ],
+    "instructions": [
+      "Combine the drained tuna, sweetcorn, lighter mayonnaise, and a pinch of black pepper in a bowl.",
+      "Spoon the mixture onto the two wholegrain rice cakes and serve immediately."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "roast-chicken-tzatziki-cucumber-box",
+    "title": "Roast Chicken, Tzatziki & Cucumber Box",
+    "description": "Ready-to-eat roast chicken breast slices with cool tzatziki, cucumber batons, and cherry tomatoes.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "cooked_chicken_breast", "grams": 100, "quantityLabel": "100g" },
+      { "id": "tzatziki", "grams": 80, "quantityLabel": "80g" },
+      { "id": "cucumber", "grams": 100, "quantityLabel": "100g" },
+      { "id": "cherry_tomatoes", "grams": 60, "quantityLabel": "60g" }
+    ],
+    "instructions": [
+      "Slice the cucumber into batons and halve the cherry tomatoes.",
+      "Pack into a snack box with the roast chicken breast slices and a pot of tzatziki for dipping."
+    ],
+    "extraTags": ["Grab & Go", "High Protein", "No Cook"]
+  },
+  {
+    "slug": "hummus-carrot-celery-oatcakes",
+    "title": "Classic Hummus, Veg Sticks & Oatcakes",
+    "description": "Classic chickpea hummus served with crunchy carrot and celery sticks alongside Scottish oatcakes.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "hummus", "grams": 60, "quantityLabel": "60g" },
+      { "id": "oatcakes", "grams": 22, "quantityLabel": "2 oatcakes (22g)" },
+      { "id": "carrot", "grams": 80, "quantityLabel": "80g" },
+      { "id": "celery", "grams": 60, "quantityLabel": "60g" }
+    ],
+    "instructions": [
+      "Cut the carrot and celery into dipping sticks.",
+      "Serve with the hummus pot and wholegrain Scottish oatcakes."
+    ],
+    "extraTags": ["Grab & Go", "No Cook"]
+  },
+  {
+    "slug": "apple-smooth-peanut-butter-slices",
+    "title": "Braeburn Apple & Smooth Peanut Butter",
+    "description": "Crisp Braeburn apple wedges served with 100% smooth peanut butter for dipping.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "apple", "grams": 160, "quantityLabel": "1 medium apple (160g)" },
+      { "id": "peanut_butter", "grams": 35, "quantityLabel": "35g (2 tbsp)" }
+    ],
+    "instructions": [
+      "Core and slice the Braeburn apple into wedges.",
+      "Serve with the smooth peanut butter on the side for dipping."
+    ],
+    "extraTags": ["Grab & Go", "No Cook"]
+  },
+  {
+    "slug": "soya-yoghurt-strawberry-pumpkin-seed-pot",
+    "title": "Soya Yoghurt, Strawberry & Pumpkin Seed Pot",
+    "description": "Unsweetened soya yoghurt alternative layered with British strawberries, pumpkin seeds, and pure maple syrup.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "soya_yoghurt_unsweetened", "grams": 200, "quantityLabel": "200g" },
+      { "id": "strawberries", "grams": 100, "quantityLabel": "100g" },
+      { "id": "pumpkin_seeds", "grams": 25, "quantityLabel": "25g" },
+      { "id": "maple_syrup", "grams": 12, "quantityLabel": "12g (2 tsp)" }
+    ],
+    "instructions": [
+      "Spoon the unsweetened soya yoghurt into a bowl and drizzle with maple syrup.",
+      "Top with sliced British strawberries and scatter over the pumpkin seeds."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "cottage-cheese-oatcakes-red-grapes",
+    "title": "Cottage Cheese Oatcakes & Red Grapes",
+    "description": "Wholegrain Scottish oatcakes topped with low-fat cottage cheese and served with sweet seedless red grapes.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "cottage_cheese_low_fat", "grams": 150, "quantityLabel": "150g" },
+      { "id": "oatcakes", "grams": 30, "quantityLabel": "3 oatcakes (30g)" },
+      { "id": "grapes_red", "grams": 100, "quantityLabel": "100g" }
+    ],
+    "instructions": [
+      "Divide the low-fat cottage cheese across the oatcakes and season with black pepper.",
+      "Serve alongside the washed seedless red grapes."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "dark-chocolate-almond-dried-apricot-mix",
+    "title": "Dark Chocolate, Almond & Dried Apricot Mix",
+    "description": "A simple trail mix of 85% dark chocolate squares, whole roasted almonds, and chopped soft dried apricots.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 2,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "dark_chocolate_85", "grams": 20, "quantityLabel": "20g" },
+      { "id": "almonds", "grams": 22, "quantityLabel": "22g" },
+      { "id": "dried_apricots", "grams": 30, "quantityLabel": "30g" }
+    ],
+    "instructions": [
+      "Roughly chop the 85% dark chocolate and soft dried apricots.",
+      "Combine with the roasted almonds in a small snack pot."
+    ],
+    "extraTags": ["Grab & Go", "No Cook"]
+  },
+  {
+    "slug": "banana-whey-semi-skimmed-shake",
+    "title": "Banana & Whey Milk Shake",
+    "description": "Ripe banana blended with whey protein isolate and cold semi-skimmed milk for a creamy post-training shake.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "whey_protein_powder", "grams": 30, "quantityLabel": "30g (1 scoop)" },
+      { "id": "milk_semi_skimmed", "grams": 250, "quantityLabel": "250ml" },
+      { "id": "banana", "grams": 110, "quantityLabel": "1 medium banana (110g)" }
+    ],
+    "instructions": [
+      "Add the semi-skimmed milk, peeled banana, and whey protein isolate to a blender.",
+      "Blend for 30 seconds until smooth and frothy, then pour into a glass."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "peanut-butter-banana-rice-cakes",
+    "title": "Peanut Butter & Banana Rice Cakes",
+    "description": "Wholegrain rice cakes spread with 100% smooth peanut butter and topped with sliced banana.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "rice_cakes", "grams": 30, "quantityLabel": "3 rice cakes (30g)" },
+      { "id": "peanut_butter", "grams": 25, "quantityLabel": "25g (1.5 tbsp)" },
+      { "id": "banana", "grams": 85, "quantityLabel": "85g" }
+    ],
+    "instructions": [
+      "Spread the smooth peanut butter evenly over the three rice cakes.",
+      "Top with sliced banana and serve straight away."
+    ],
+    "extraTags": ["No Cook"]
+  },
+  {
+    "slug": "cheddar-pear-scottish-oatcakes",
+    "title": "Mature Cheddar, Pear & Scottish Oatcakes",
+    "description": "Classic British pairing of sliced mature cheddar cheese, Conference pear wedges, and wholegrain oatcakes.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "cheddar_mature", "grams": 35, "quantityLabel": "35g" },
+      { "id": "oatcakes", "grams": 30, "quantityLabel": "3 oatcakes (30g)" },
+      { "id": "pear", "grams": 130, "quantityLabel": "1 medium pear (130g)" }
+    ],
+    "instructions": [
+      "Slice the mature cheddar and core and slice the Conference pear.",
+      "Serve together with the Scottish wholegrain oatcakes."
+    ],
+    "extraTags": ["Grab & Go", "No Cook"]
+  },
+  {
+    "slug": "medjool-date-cocoa-oat-protein-bites",
+    "title": "Medjool Date, Cocoa & Oat Protein Bites",
+    "description": "No-bake protein bites made with pitted Medjool dates, gluten-free oats, pea protein, cocoa, and chia seeds.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "medjool_dates", "grams": 40, "quantityLabel": "40g (2 dates)" },
+      { "id": "gf_rolled_oats", "grams": 35, "quantityLabel": "35g" },
+      { "id": "vegan_protein_powder", "grams": 22, "quantityLabel": "22g" },
+      { "id": "cocoa_powder", "grams": 5, "quantityLabel": "5g (1 tsp)" },
+      { "id": "chia_seeds", "grams": 5, "quantityLabel": "5g (1 tsp)" }
+    ],
+    "instructions": [
+      "Blitz the Medjool dates, gluten-free rolled oats, pea protein, cocoa powder, and chia seeds in a mini food processor with 1-2 tbsp water until sticky.",
+      "Roll into 3-4 bite-sized balls and chill for 15 minutes before eating."
+    ],
+    "extraTags": ["Batch Prep", "High Protein", "No Cook"]
+  },
+  {
+    "slug": "skyr-banana-walnut-honey-bowl",
+    "title": "Natural Skyr, Banana, Walnut & Honey Bowl",
+    "description": "Creamy natural skyr topped with sliced banana, walnut halves, and a drizzle of clear honey.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "skyr_natural", "grams": 180, "quantityLabel": "180g" },
+      { "id": "banana", "grams": 100, "quantityLabel": "100g" },
+      { "id": "walnuts", "grams": 20, "quantityLabel": "20g" },
+      { "id": "honey", "grams": 12, "quantityLabel": "12g (2 tsp)" }
+    ],
+    "instructions": [
+      "Spoon the natural Icelandic skyr into a bowl.",
+      "Top with sliced banana, roughly broken walnut halves, and a drizzle of clear honey."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "roast-chicken-hummus-oatcake-box",
+    "title": "Roast Chicken, Hummus & Oatcake Box",
+    "description": "Roast chicken breast slices packed with classic chickpea hummus, cucumber, and wholegrain oatcakes.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "cooked_chicken_breast", "grams": 90, "quantityLabel": "90g" },
+      { "id": "hummus", "grams": 50, "quantityLabel": "50g" },
+      { "id": "oatcakes", "grams": 25, "quantityLabel": "2 oatcakes (25g)" },
+      { "id": "cucumber", "grams": 60, "quantityLabel": "60g" }
+    ],
+    "instructions": [
+      "Slice the cucumber into rounds.",
+      "Arrange the roast chicken breast slices, hummus, oatcakes, and cucumber in a snack box."
+    ],
+    "extraTags": ["Grab & Go", "High Protein", "No Cook"]
+  },
+  {
+    "slug": "roasted-cashew-edamame-sunflower-mix",
+    "title": "Roasted Cashew, Edamame & Sunflower Seed Mix",
+    "description": "Savoury mix of steamed edamame beans, roasted salted cashew nuts, and shelled sunflower seeds.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 2,
+    "cook_mins": 3,
+    "ingredients": [
+      { "id": "edamame_shelled", "grams": 100, "quantityLabel": "100g" },
+      { "id": "cashews_roasted", "grams": 30, "quantityLabel": "30g" },
+      { "id": "sunflower_seeds", "grams": 16, "quantityLabel": "16g (1 tbsp)" }
+    ],
+    "instructions": [
+      "Steam or microwave the edamame beans for 3 minutes, drain, and allow to cool.",
+      "Toss with the roasted salted cashews and sunflower seeds in a snack pot."
+    ],
+    "extraTags": ["Grab & Go", "High Protein"]
+  },
+  {
+    "slug": "almond-butter-apple-oatcakes",
+    "title": "Roasted Almond Butter, Apple & Oatcakes",
+    "description": "Scottish oatcakes spread with 100% roasted almond butter and topped with thin Braeburn apple slices.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "oatcakes", "grams": 30, "quantityLabel": "3 oatcakes (30g)" },
+      { "id": "almond_butter", "grams": 30, "quantityLabel": "30g (2 tbsp)" },
+      { "id": "apple", "grams": 150, "quantityLabel": "1 medium apple (150g)" }
+    ],
+    "instructions": [
+      "Spread the roasted almond butter over the three Scottish oatcakes.",
+      "Thinly slice the Braeburn apple and layer onto the oatcakes, serving any remaining slices on the side."
+    ],
+    "extraTags": ["No Cook"]
+  },
+  {
+    "slug": "chocolate-whey-peanut-butter-oat-shake",
+    "title": "Chocolate Whey, Peanut Butter & Oat Shake",
+    "description": "Calorie-dense shake blending whey protein, gluten-free oats, smooth peanut butter, cocoa, and semi-skimmed milk.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "whey_protein_powder", "grams": 30, "quantityLabel": "30g (1 scoop)" },
+      { "id": "gf_rolled_oats", "grams": 30, "quantityLabel": "30g" },
+      { "id": "peanut_butter", "grams": 15, "quantityLabel": "15g (1 tbsp)" },
+      { "id": "milk_semi_skimmed", "grams": 200, "quantityLabel": "200ml" },
+      { "id": "cocoa_powder", "grams": 4, "quantityLabel": "4g (1 tsp)" }
+    ],
+    "instructions": [
+      "Add the semi-skimmed milk, gluten-free oats, whey protein, peanut butter, and cocoa powder to a blender.",
+      "Blend for 35-40 seconds until the oats are finely ground and the shake is smooth."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  },
+  {
+    "slug": "vegan-pea-protein-banana-oat-shake",
+    "title": "Pea Protein, Banana & GF Oat Shake",
+    "description": "Substantial plant-based shake with pea protein, gluten-free rolled oats, ripe banana, and unsweetened soya drink.",
+    "meal_types": ["Snack"],
+    "servings": 1,
+    "prep_mins": 3,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "vegan_protein_powder", "grams": 30, "quantityLabel": "30g (1 scoop)" },
+      { "id": "gf_rolled_oats", "grams": 35, "quantityLabel": "35g" },
+      { "id": "banana", "grams": 110, "quantityLabel": "1 medium banana (110g)" },
+      { "id": "soya_milk_unsweetened", "grams": 240, "quantityLabel": "240ml" }
+    ],
+    "instructions": [
+      "Place the unsweetened soya drink, peeled banana, gluten-free rolled oats, and pea protein into a blender.",
+      "Blend for 35-40 seconds until completely smooth and serve chilled."
+    ],
+    "extraTags": ["High Protein", "No Cook"]
+  }
+]

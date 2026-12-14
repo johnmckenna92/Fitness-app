@@ -139,6 +139,84 @@ export interface WeeklyMealPlan {
   updated_at?: string;
 }
 
+export type DynamicSlotMode = "rebalance_remaining" | "extra_allowance";
+
+export interface TemplateSlotConfig {
+  slot_id: string;
+  meal_type: MealType;
+  label: string;
+  target_pct: number; // e.g. 25, 35, 30, 10
+  recipe_id?: string | number | null;
+  title?: string;
+  calories?: number;
+  protein?: number;
+  carbs?: number;
+  fats?: number;
+  servings?: number;
+  ingredients?: string[];
+  image_url?: string | null;
+  locked?: boolean;
+  allow_swaps?: boolean;
+}
+
+export interface CoachMealTemplate {
+  id: string;
+  trainer_id: string;
+  title: string;
+  description?: string | null;
+  target_calories?: number | null;
+  target_protein?: number | null;
+  target_carbs?: number | null;
+  target_fats?: number | null;
+  training_day_slots: TemplateSlotConfig[];
+  rest_day_slots: TemplateSlotConfig[];
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DailyMealSlot {
+  slot_id: string;
+  meal_type: MealType;
+  label: string;
+  recipe_id?: string | number | null;
+  title: string;
+  servings: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  ingredients: string[];
+  image_url?: string | null;
+  target_calories: number;
+  target_protein: number;
+  target_carbs: number;
+  target_fats: number;
+  locked: boolean;
+  allow_swaps: boolean;
+  original_recipe_id?: string | number | null;
+  swapped_at?: string | null;
+  option_group?: "A" | "B" | null;
+  logged?: boolean;
+}
+
+export interface ClientDailyMealInstance {
+  id: string;
+  user_id: string;
+  trainer_id?: string | null;
+  template_id?: string | null;
+  instance_date: string; // YYYY-MM-DD
+  is_training_day: boolean;
+  target_calories: number;
+  target_protein: number;
+  target_carbs: number;
+  target_fats: number;
+  slots: DailyMealSlot[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+
 
 
 

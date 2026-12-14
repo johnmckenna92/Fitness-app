@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "268357683237",
+    "project_id": "macrostack-a338d",
+    "storage_bucket": "macrostack-a338d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:268357683237:android:88eb2f9bfac038c2d617cc",
+        "android_client_info": {
+          "package_name": "uk.co.macrostack.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDGFWnoeb05hrg9OvqkHds1-aZciDXiJyM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

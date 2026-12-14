@@ -36,12 +36,18 @@ import {
 import { supabase } from '../lib/supabase';
 
 import { getIsIntentionalBackground, setIsIntentionalBackground } from '../utils/intentionalBackground';
+import { getEffectiveTier } from '../utils/entitlements';
 import { syncScreenCaptureSecurity } from '../utils/screenSecurity';
 import {
   configureNotificationHandler,
   getNotificationsModule,
   registerDevicePushToken,
+  syncLocalWeighInReminder,
 } from '../services/pushNotificationService';
+import {
+  getLocalWeighInSchedule,
+  resolveWeighInScheduleConfig,
+} from '../utils/weighInSchedule';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -229,9 +235,13 @@ function RootLayoutNav() {
   const appState = useRef(AppState.currentState);
   const backgroundedAtRef = useRef<number | null>(null);
   const isAuthenticating = useRef(false);
+  const hasAutoPromptedLockRef = useRef(false);
   const [isAuthenticatingUi, setIsAuthenticatingUi] = useState(false);
   const [showBiometricsPrompt, setShowBiometricsPrompt] = useState(false);
   const hasVerifiedSession = useRef(false);
+  const handledNotificationIdRef = useRef<string | null>(null);
+  const pendingNotificationRouteRef = useRef<string | null>(null);
+  const [notificationTick, setNotificationTick] = useState(0);
 
   const authenticateBiometrics = useCallback(async () => {
     if (isAuthenticating.current) return;
@@ -244,24 +254,12 @@ function RootLayoutNav() {
         return;
       }
 
-      const biometricsPref = await AsyncStorage.getItem('@app_prefs_biometrics_enabled');
-      const isBiometricsEnabled = biometricsPref === 'true';
-
-      const authOptions: LocalAuthentication.LocalAuthenticationOptions = isBiometricsEnabled
-        ? {
-            promptMessage: 'Unlock with Biometrics or Device PIN',
-            fallbackLabel: 'Use Device PIN',
-            cancelLabel: 'Cancel',
-            disableDeviceFallback: false,
-          }
-        : {
-            promptMessage: 'Enter Device PIN to unlock',
-            promptSubtitle: 'Device PIN required',
-            fallbackLabel: 'Use Device PIN',
-            cancelLabel: 'Cancel',
-            disableDeviceFallback: false,
-            requireConfirmation: true,
-          };
+      const authOptions: LocalAuthentication.LocalAuthenticationOptions = {
+        promptMessage: 'Unlock MacroStack',
+        fallbackLabel: 'Use Device Passcode',
+        cancelLabel: 'Cancel',
+        disableDeviceFallback: false,
+      };
 
       const result = await LocalAuthentication.authenticateAsync(authOptions);
 
@@ -277,9 +275,50 @@ function RootLayoutNav() {
     }
   }, [unlock]);
 
+  // Auto-trigger biometric/passcode prompt once when the lock screen becomes visible
+  useEffect(() => {
+    const shouldLock = Boolean(session && isLocked);
+    if (!shouldLock) {
+      hasAutoPromptedLockRef.current = false;
+      return;
+    }
+    if (hasAutoPromptedLockRef.current) return;
+    hasAutoPromptedLockRef.current = true;
+    void authenticateBiometrics();
+  }, [session, isLocked, authenticateBiometrics]);
+
+  // Sync recurring local weigh-in reminder whenever schedule or profile changes
+  useEffect(() => {
+    if (!profile?.id) return;
+    let active = true;
+    void (async () => {
+      try {
+        const localDays = await getLocalWeighInSchedule(profile.id);
+        if (!active) return;
+        const { isActiveTrainerLinked: isTrainerLinked, isPro: hasProAccess } = getEffectiveTier(profile);
+        const { days, time } = resolveWeighInScheduleConfig({
+          profile,
+          isActiveTrainerLinked: isTrainerLinked,
+          hasProAccess,
+          localCustomDays: localDays,
+        });
+        await syncLocalWeighInReminder({
+          userId: profile.id,
+          days,
+          time,
+        });
+      } catch (err) {
+        console.warn('[RootLayout] Weigh-in reminder sync warning:', err);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [profile]);
+
   useEffect(() => {
     let isMounted = true;
-    if (!session || !profile || isLoading || isProLoading || isLocked) {
+    if (!session || !profile || profile.is_banned || isLoading || isProLoading || isLocked) {
       return;
     }
 
@@ -335,28 +374,50 @@ function RootLayoutNav() {
     const Notifications = getNotificationsModule();
     if (!Notifications) return;
 
-    const navigateFromNotificationData = (data: Record<string, any> | undefined) => {
+    const resolveNotificationRoute = (data: Record<string, any> | undefined): string | null => {
+      const raw = typeof data?.route === 'string' ? data.route.trim() : '';
+      if (!raw || !raw.startsWith('/')) return null;
+      if (raw === '/' || raw === '/(tabs)/index') return '/(tabs)';
+      return raw;
+    };
+
+    const handleNotificationResponse = (response: any) => {
       try {
-        const route = typeof data?.route === 'string' ? data.route.trim() : '';
-        if (route && route.startsWith('/')) {
-          router.push(route as any);
+        const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
+        const route = resolveNotificationRoute(data);
+        if (!route) return;
+
+        const identifier =
+          typeof response?.notification?.request?.identifier === 'string' &&
+          response.notification.request.identifier.trim()
+            ? response.notification.request.identifier.trim()
+            : `${response?.notification?.date ?? 'notif'}:${route}`;
+
+        if (handledNotificationIdRef.current === identifier) {
+          return;
         }
+        handledNotificationIdRef.current = identifier;
+        pendingNotificationRouteRef.current = route;
+        setNotificationTick((t) => t + 1);
       } catch (err) {
-        console.warn('[RootLayout] Notification deep-link error:', err);
+        console.warn('[RootLayout] Notification response parse error:', err);
       }
     };
 
     try {
       void Notifications.getLastNotificationResponseAsync()
         .then((response) => {
-          const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
-          if (data?.route) navigateFromNotificationData(data);
+          if (response) {
+            handleNotificationResponse(response);
+            if (typeof Notifications.clearLastNotificationResponseAsync === 'function') {
+              void Notifications.clearLastNotificationResponseAsync().catch(() => {});
+            }
+          }
         })
         .catch(() => {});
 
       const sub = Notifications.addNotificationResponseReceivedListener((response) => {
-        const data = response?.notification?.request?.content?.data as Record<string, any> | undefined;
-        navigateFromNotificationData(data);
+        handleNotificationResponse(response);
       });
 
       return () => {
@@ -368,6 +429,80 @@ function RootLayoutNav() {
       return;
     }
   }, []);
+
+  // Drain queued notification route only after navigation, auth, profile, lock, and base stack are ready
+  useEffect(() => {
+    const pendingRoute = pendingNotificationRouteRef.current;
+    if (!pendingRoute) return;
+    if (!rootNavigationState?.key || isLoading || isProLoading) return;
+    if (!session || !profile || isLocked) return;
+
+    const rootSegment = segments[0] as string | undefined;
+    // Wait until app/index.tsx and (auth) have resolved to the base tab stack
+    if (!rootSegment || rootSegment === 'index' || rootSegment === '(auth)' || rootSegment === 'auth') {
+      return;
+    }
+
+    const isBanned = Boolean(profile?.is_banned);
+    const isLockedByTrainer =
+      profile?.account_status === 'locked_trainer_revoked' ||
+      profile?.account_status === 'inactive';
+    if (isBanned || isLockedByTrainer) {
+      pendingNotificationRouteRef.current = null;
+      return;
+    }
+
+    const userRole = role ?? profile?.role ?? 'client';
+    if (userRole !== 'trainer') {
+      const hasHeight = profile?.height !== null && profile?.height !== undefined;
+      const hasWeight = profile?.weight !== null && profile?.weight !== undefined;
+      const hasGoals = Array.isArray(profile?.goals) && profile?.goals.length > 0;
+      if (!hasHeight || !hasWeight || !hasGoals) {
+        pendingNotificationRouteRef.current = null;
+        return;
+      }
+    }
+
+    let target = pendingRoute;
+    if (userRole === 'trainer' && (target === '/(tabs)' || target.startsWith('/(tabs)/'))) {
+      target = '/(trainer-tabs)';
+    }
+
+    pendingNotificationRouteRef.current = null;
+
+    try {
+      if (target === '/(tabs)') {
+        if (rootSegment !== '(tabs)') {
+          router.replace('/(tabs)' as any);
+        }
+        return;
+      }
+
+      if (target === '/(trainer-tabs)') {
+        if (rootSegment !== '(trainer-tabs)') {
+          router.replace('/(trainer-tabs)' as any);
+        }
+        return;
+      }
+
+      const targetSegment = target.replace(/^\//, '').split('/')[0];
+      if (rootSegment !== targetSegment) {
+        router.push(target as any);
+      }
+    } catch (err) {
+      console.warn('[RootLayout] Notification deep-link error:', err);
+    }
+  }, [
+    notificationTick,
+    rootNavigationState?.key,
+    isLoading,
+    isProLoading,
+    session,
+    profile,
+    role,
+    isLocked,
+    segments,
+  ]);
 
   // AppState listener: 15s background grace period + picker suppression before triggering biometrics
   useEffect(() => {
@@ -404,9 +539,8 @@ function RootLayoutNav() {
   useEffect(() => {
     if (isLoading || !rootNavigationState?.key) return;
 
-    // Explicitly wait for profile hydration to complete before executing session routing,
-    // preventing race conditions where profile is null or updating upon initial login.
-    if (session && (isProLoading || !profile)) return;
+    // Wait for profile/pro hydration to finish before routing when a session exists.
+    if (session && isProLoading) return;
 
     const verifySessionAndRoute = async () => {
       const rootSegment = segments[0] as string | undefined;
@@ -431,15 +565,31 @@ function RootLayoutNav() {
       }
 
       // 1b. STRICT AUTH INTERCEPTOR: Validate local session against Supabase backend
+      // Runs even if profile failed to load so dead sessions still get signed out cleanly.
       if (session && !hasVerifiedSession.current) {
-        const { data: userData, error } = await supabase.auth.getUser();
-        if (error || !userData?.user) {
-          console.warn('[RootLayout] Dead session detected. Kicking out.');
-          await signOut();
-          router.replace('/(auth)/login');
-          return;
+        try {
+          const getUserPromise = supabase.auth.getUser();
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('getUser timeout')), 8000)
+          );
+          const { data: userData, error } = await Promise.race([getUserPromise, timeoutPromise]);
+          if (error || !userData?.user) {
+            console.warn('[RootLayout] Dead session detected. Kicking out.');
+            await signOut();
+            router.replace('/(auth)/login');
+            return;
+          }
+          hasVerifiedSession.current = true;
+        } catch (err) {
+          console.warn('[RootLayout] Session verification failed/timed out:', err);
+          if (!profile) {
+            return;
+          }
         }
-        hasVerifiedSession.current = true;
+      }
+
+      if (!profile) {
+        return;
       }
 
       const userRole = role ?? profile?.role ?? 'client';
@@ -453,7 +603,7 @@ function RootLayoutNav() {
         }
         return;
       } else if (inSuspendedScreen) {
-        router.replace('/(tabs)');
+        router.replace((userRole === 'trainer' ? '/(trainer-tabs)' : '/(tabs)') as any);
         return;
       }
 
@@ -507,8 +657,15 @@ function RootLayoutNav() {
 
         const isProfileIncomplete = !isOnboardingCompleted;
 
+        const isAllowedDuringOnboarding =
+          inOnboarding ||
+          isUpdatePassword ||
+          isRoot ||
+          rootSegment === 'subscription' ||
+          rootSegment === 'upgrade';
+
         if (isProfileIncomplete) {
-          if (!inOnboarding && !isUpdatePassword && !isRoot) {
+          if (!isAllowedDuringOnboarding) {
             router.replace('/(onboarding)' as any);
           }
           return;
@@ -571,6 +728,7 @@ function RootLayoutNav() {
         <Stack.Screen name="subscription" options={{ headerShown: false }} />
         <Stack.Screen name="daily-blueprint" options={{ headerShown: false }} />
         <Stack.Screen name="weekly-report" options={{ headerShown: false }} />
+        <Stack.Screen name="weight" options={{ headerShown: false }} />
 
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
         <Stack.Screen 
@@ -661,7 +819,7 @@ function RootLayoutNav() {
             Enable Biometrics for Faster Unlock?
           </Text>
           <Text style={[biometricPromptStyles.subtitle, { color: colors.textSecondary }]}>
-            Your account is protected by your Device PIN by default. Enable Face ID or Fingerprint for instant access.
+            Your account is protected by your device passcode by default. Enable biometrics for instant access.
           </Text>
           <TouchableOpacity
             style={[biometricPromptStyles.primaryBtn, { backgroundColor: colors.primary }]}

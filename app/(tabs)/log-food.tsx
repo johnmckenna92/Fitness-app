@@ -325,6 +325,7 @@ export default function LogFoodScreen({
       return () => {
         setSearchQuery("");
         setSearchResults([]);
+        setSelectedMealCategory(null);
       };
     }, [fetchTodayLogs]),
   );
@@ -867,11 +868,11 @@ export default function LogFoodScreen({
               >
                 <View style={styles.viewfinderOverlay}>
                   <View style={styles.boundingFrame}>
-                    <View style={[styles.corner, styles.cornerTL]} />
-                    <View style={[styles.corner, styles.cornerTR]} />
-                    <View style={[styles.corner, styles.cornerBL]} />
-                    <View style={[styles.corner, styles.cornerBR]} />
-                    <View style={styles.scanLaser} />
+                    <View style={[styles.corner, styles.cornerTL, { borderColor: colors.primary }]} />
+                    <View style={[styles.corner, styles.cornerTR, { borderColor: colors.primary }]} />
+                    <View style={[styles.corner, styles.cornerBL, { borderColor: colors.primary }]} />
+                    <View style={[styles.corner, styles.cornerBR, { borderColor: colors.primary }]} />
+                    <View style={[styles.scanLaser, { backgroundColor: colors.primary, shadowColor: colors.primary }]} />
                   </View>
                   <Text
                     style={[
@@ -1680,7 +1681,7 @@ export default function LogFoodScreen({
                       styles.servingPickerOption,
                       {
                         backgroundColor: isSelected
-                          ? "rgba(74, 222, 128, 0.12)"
+                          ? `${colors.primary}1F`
                           : colors.card,
                         borderColor: isSelected ? colors.primary : colors.cardBorder,
                       },
@@ -1821,7 +1822,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     width: 24,
     height: 24,
-    borderColor: "#10b981",
   },
   cornerTL: {
     top: 0,
@@ -1854,8 +1854,6 @@ const styles = StyleSheet.create({
   scanLaser: {
     width: "85%",
     height: 2,
-    backgroundColor: "#10b981",
-    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.9,
     shadowRadius: 6,
@@ -1894,7 +1892,6 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   permissionButton: {
-    backgroundColor: "#10b981",
     paddingHorizontal: 22,
     paddingVertical: 12,
     borderRadius: 12,
@@ -1942,10 +1939,8 @@ const styles = StyleSheet.create({
     width: 50,
     height: 50,
     borderRadius: 14,
-    backgroundColor: "#10b981",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
     shadowRadius: 6,
@@ -1970,7 +1965,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   resultsCountBadge: {
-    color: "#10b981",
     fontSize: 12,
     fontWeight: "600",
   },
@@ -2102,11 +2096,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 0.5,
   },
-  clearCategoryText: {
-    color: "#10b981",
-    fontSize: 11,
-    fontWeight: "700",
-  },
   mealGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -2209,46 +2198,6 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 0.8,
     marginBottom: 6,
-  },
-  servingScrollContainer: {
-    marginBottom: 10,
-  },
-  servingScrollContent: {
-    flexDirection: "row",
-    gap: 8,
-    paddingVertical: 2,
-  },
-  servingPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: "#262626",
-    borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  servingPillSelected: {
-    backgroundColor: "rgba(74, 222, 128, 0.15)",
-    borderColor: "#10b981",
-  },
-  servingPillText: {
-    color: "#cbd5e1",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  servingPillTextSelected: {
-    color: "#10b981",
-    fontWeight: "800",
-  },
-  servingPillCalText: {
-    color: "#64748b",
-    fontSize: 10,
-    fontWeight: "600",
-    marginTop: 2,
-  },
-  servingPillCalTextSelected: {
-    color: "#86efac",
   },
   quantityRow: {
     flexDirection: "row",
@@ -2361,9 +2310,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: "center",
     marginHorizontal: 3,
-  },
-  sheetMealButtonHighlighted: {
-    backgroundColor: "#10b981",
   },
   sheetMealButtonText: {
     color: "#f8fafc",

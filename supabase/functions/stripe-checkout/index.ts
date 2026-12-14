@@ -14,23 +14,12 @@ const ALLOWED_RETURN_PATHS = new Set(["/client-dashboard", "/add-ons", "/roster"
 
 const PRICE_CONFIG: Record<string, { purchase_type: "tier" | "addon" | "seats"; tier?: string; addon_key?: string }> = {
   price_1UafjLKWNmTjTb7F2pdeCWv8: { purchase_type: "tier", tier: "pro" },
-  price_pro_monthly: { purchase_type: "tier", tier: "pro" },
-  price_1UafkgKWNmTjTb7FaeO07EHX: { purchase_type: "tier", tier: "athlete" },
-  price_athlete_monthly: { purchase_type: "tier", tier: "athlete" },
-  price_adaptive_training_blueprint: { purchase_type: "addon", addon_key: "adaptive_training_blueprint" },
-  price_dynamic_activity_level: { purchase_type: "addon", addon_key: "dynamic_activity_level" },
-  price_smart_label_scanner: { purchase_type: "addon", addon_key: "smart_label_scanner" },
-  price_intelligent_coach_chat: { purchase_type: "addon", addon_key: "intelligent_coach_chat" },
-  price_web_recipe_importer: { purchase_type: "addon", addon_key: "web_recipe_importer" },
-  price_cooking_mode: { purchase_type: "addon", addon_key: "cooking_mode" },
-  price_ai_meal_planner: { purchase_type: "addon", addon_key: "ai_meal_planner" },
-  price_grocery_analytics: { purchase_type: "addon", addon_key: "grocery_analytics" },
-  price_bespoke_tile_editor: { purchase_type: "addon", addon_key: "bespoke_tile_editor" },
-  price_telemetry_flags: { purchase_type: "addon", addon_key: "telemetry_flags" },
-  price_push_triggers: { purchase_type: "addon", addon_key: "push_triggers" },
-  price_client_seats_5: { purchase_type: "seats", addon_key: "client_seats_5" },
-  price_client_seats_10: { purchase_type: "seats", addon_key: "client_seats_10" },
-  price_client_seats_unlimited: { purchase_type: "seats", addon_key: "client_seats_unlimited" },
+  price_1Ul9DRKWNmTjTb7FE0ITPjDt: { purchase_type: "seats", addon_key: "client_seats_10" },
+  price_1Ul9DkKWNmTjTb7FhFaDpHnD: { purchase_type: "seats", addon_key: "client_seats_25" },
+  price_1Ul9E3KWNmTjTb7FMA4o6F4h: { purchase_type: "seats", addon_key: "client_seats_unlimited" },
+  price_1Ul9BSKWNmTjTb7F7QQWlcx8: { purchase_type: "addon", addon_key: "smart_kitchen" },
+  price_1Ul9BwKWNmTjTb7FJ12TUPat: { purchase_type: "addon", addon_key: "coach_automation" },
+  price_1Ul9ChKWNmTjTb7FpdXqY6H4: { purchase_type: "addon", addon_key: "adaptive_performance" },
 };
 
 Deno.serve(async (req: Request) => {
@@ -96,7 +85,24 @@ Deno.serve(async (req: Request) => {
     };
 
     if (profile?.stripe_customer_id && String(profile.stripe_customer_id).startsWith("cus_")) {
-      sessionParams.customer = String(profile.stripe_customer_id);
+      const existingCustomerId = String(profile.stripe_customer_id);
+      const existingSubs = await stripe.subscriptions.list({
+        customer: existingCustomerId,
+        status: "all",
+        limit: 100,
+      });
+      const hasDuplicateSku = existingSubs.data.some(
+        (sub) =>
+          (sub.status === "active" || sub.status === "trialing") &&
+          sub.items.data.some((item) => item.price?.id === priceId)
+      );
+      if (hasDuplicateSku) {
+        return jsonResponse(
+          { error: "You already have an active subscription for this plan." },
+          409
+        );
+      }
+      sessionParams.customer = existingCustomerId;
     } else if (user.email) {
       sessionParams.customer_email = user.email;
     }

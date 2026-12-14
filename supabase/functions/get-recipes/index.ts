@@ -1,25 +1,17 @@
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@^2";
 import { getCorsHeaders } from "../_shared/cors.ts";
 
-const proxyUrl = Deno.env.get("FATSECRET_PROXY_URL");
-
-// Setup the Secure Proxy Client exactly like lookup.txt
-let proxyClient: Deno.HttpClient | undefined = undefined;
-if (proxyUrl) {
-  proxyClient = Deno.createHttpClient({
-    proxy: { url: proxyUrl },
-  });
-}
-
 /**
- * Unified recipe data structure across local Supabase recipes and external FatSecret meals.
+ * Unified recipe data structure for MacroStack catalog and user custom recipes.
  */
 export interface UnifiedRecipe {
   id: string | number;
+  slug?: string | null;
   user_id?: string | null;
-  source: "local" | "fatsecret";
+  source: "macrostack_catalog" | "user_custom" | "local" | string;
   name: string;
   title?: string;
+  description?: string | null;
   image_url: string | null;
   images?: string[];
   calories: number;
@@ -31,8 +23,13 @@ export interface UnifiedRecipe {
   total_time?: string;
   servings?: number;
   tags?: string[];
+  meal_types?: string[];
+  allergens?: string[];
   ingredients?: string[];
+  ingredient_quantities?: string[];
   instructions?: string[];
+  has_valid_image?: boolean;
+  similarity?: number;
 }
 
 export interface RequestPayload {
@@ -80,71 +77,26 @@ export function enforceHttps(url: unknown): string | null {
   return trimmed;
 }
 
-/**
- * Robustly extracts an image URL from various FatSecret payload structures
- */
-export function extractFatSecretImageUrl(raw: any): string | null {
-  if (!raw) return null;
-
-  if (typeof raw === "string") {
-    return enforceHttps(raw);
+export function parseStringArray(val: unknown): string[] {
+  if (Array.isArray(val)) {
+    return val.map((v) => String(v).trim()).filter(Boolean);
   }
-
-  if (typeof raw.recipe_image === "string" && raw.recipe_image.trim()) {
-    return enforceHttps(raw.recipe_image);
-  }
-  if (typeof raw.food_image === "string" && raw.food_image.trim()) {
-    return enforceHttps(raw.food_image);
-  }
-  if (typeof raw.image_url === "string" && raw.image_url.trim()) {
-    return enforceHttps(raw.image_url);
-  }
-
-  if (raw.recipe_image && typeof raw.recipe_image === "object") {
-    const candidate =
-      raw.recipe_image.image_url ||
-      raw.recipe_image.url ||
-      raw.recipe_image.value ||
-      raw.recipe_image["#text"] ||
-      raw.recipe_image._;
-    if (typeof candidate === "string" && candidate.trim()) {
-      return enforceHttps(candidate);
-    }
-  }
-
-  const nested = raw.recipe_images?.recipe_image;
-  if (nested) {
-    const list = Array.isArray(nested) ? nested : [nested];
-    for (const item of list) {
-      if (typeof item === "string" && item.trim()) {
-        const safe = enforceHttps(item);
-        if (safe) return safe;
-      } else if (item && typeof item === "object") {
-        const candidate = item.image_url || item.url || item.value || item["#text"] || item._;
-        if (typeof candidate === "string" && candidate.trim()) {
-          const safe = enforceHttps(candidate);
-          if (safe) return safe;
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((v) => String(v).trim()).filter(Boolean);
         }
+      } catch {
+        // Fallback to single item
       }
     }
+    return [trimmed];
   }
-
-  if (Array.isArray(raw.images) && raw.images.length > 0) {
-    for (const img of raw.images) {
-      if (typeof img === "string" && img.trim()) {
-        const safe = enforceHttps(img);
-        if (safe) return safe;
-      } else if (img && typeof img === "object") {
-        const candidate = img.image_url || img.url || img.value;
-        if (typeof candidate === "string" && candidate.trim()) {
-          const safe = enforceHttps(candidate);
-          if (safe) return safe;
-        }
-      }
-    }
-  }
-
-  return null;
+  return [];
 }
 
 export function parsePrepTime(val: unknown): number {
@@ -179,14 +131,19 @@ export function resolveImageUrl(item: any): string | null {
   return enforceHttps(url);
 }
 
+const RECIPE_SELECT_COLUMNS =
+  "id, slug, source, user_id, title, description, image_url, images, calories, protein, carbs, fats, prep_time, cook_time, total_time, servings, tags, meal_types, allergens, ingredients, ingredient_quantities, instructions, has_valid_image, is_community, moderation_status";
+
 export function mapLocalRecipeToUnified(raw: any): UnifiedRecipe {
   const imageUrl = resolveImageUrl(raw);
   return {
     id: raw.id,
+    slug: raw.slug ?? null,
     user_id: raw.user_id ?? null,
-    source: "local",
+    source: raw.source || "macrostack_catalog",
     name: String(raw.title || raw.name || "Untitled Meal"),
     title: String(raw.title || raw.name || "Untitled Meal"),
+    description: raw.description ?? null,
     image_url: imageUrl,
     images: imageUrl ? [imageUrl] : [],
     calories: Math.round(Number(raw.calories) || 0),
@@ -197,323 +154,55 @@ export function mapLocalRecipeToUnified(raw: any): UnifiedRecipe {
     cook_time: String(raw.cook_time || "0"),
     total_time: String(raw.total_time || raw.prep_time || "0"),
     servings: Number(raw.servings) || 1,
-    tags: Array.isArray(raw.tags) ? raw.tags : [],
-    ingredients: Array.isArray(raw.ingredients) ? raw.ingredients : [],
-    instructions: Array.isArray(raw.instructions) ? raw.instructions : [],
+    tags: parseStringArray(raw.tags),
+    meal_types: parseStringArray(raw.meal_types),
+    allergens: parseStringArray(raw.allergens),
+    ingredients: parseStringArray(raw.ingredients),
+    ingredient_quantities: parseStringArray(raw.ingredient_quantities),
+    instructions: parseStringArray(raw.instructions),
+    has_valid_image: Boolean(raw.has_valid_image ?? imageUrl),
+    similarity: typeof raw.similarity === "number" ? raw.similarity : undefined,
   };
-}
-
-/**
- * Fetches an OAuth 2.0 client credentials access token for FatSecret using proxyClient.
- */
-async function getFatSecretToken(): Promise<string | null> {
-  const clientId = Deno.env.get("FATSECRET_CLIENT_ID");
-  const clientSecret = Deno.env.get("FATSECRET_CLIENT_SECRET");
-  if (!clientId || !clientSecret) {
-    console.error("[FatSecret Auth] Missing credentials.");
-    return null;
-  }
-
-  const basicAuth = btoa(`${clientId}:${clientSecret}`);
-  const tokenParams = new URLSearchParams({
-    grant_type: "client_credentials",
-    scope: "basic",
-  });
-
-  try {
-    const fetchOptions: any = {
-      method: "POST",
-      signal: AbortSignal.timeout(6000),
-      headers: {
-        Authorization: `Basic ${basicAuth}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: tokenParams.toString(),
-    };
-    if (proxyClient) {
-      fetchOptions.client = proxyClient; // <-- PROXY ROUTING
-    }
-    const tokenRes = await fetch("https://oauth.fatsecret.com/connect/token", fetchOptions);
-
-    if (!tokenRes.ok) {
-      const errText = await tokenRes.text().catch(() => "");
-      console.error(`[FatSecret Auth] Token exchange failed:`, errText);
-      return null;
-    }
-
-    const data = await tokenRes.json();
-    return data.access_token || null;
-  } catch (err) {
-    console.error("FatSecret token fetch error:", err);
-    return null;
-  }
-}
-
-/**
- * Queries the FatSecret recipes.search API and maps results to UnifiedRecipe[].
- */
-export async function fetchFatSecretRecipes(
-  targets: RequestPayload = {}
-): Promise<UnifiedRecipe[]> {
-  try {
-    const token = await getFatSecretToken();
-    if (!token) return [];
-
-    const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 50);
-    const page = Math.max((targets.page ?? 1) - 1, 0);
-    const tolerance = targets.tolerance ?? 0.2;
-
-    const apiParams = new URLSearchParams({
-      method: "recipes.search",
-      format: "json",
-      max_results: String(limit),
-      page_number: String(page),
-    });
-
-    const searchQuery = targets.query || targets.search || targets.selectedTag;
-    if (searchQuery) {
-      apiParams.set("search_expression", searchQuery);
-    }
-
-    const calories = targets.targetCalories ?? targets.target_calories;
-    if (typeof calories === "number" && calories > 0) {
-      apiParams.set("calories.from", String(Math.floor(calories * (1 - tolerance))));
-      apiParams.set("calories.to", String(Math.ceil(calories * (1 + tolerance))));
-    }
-
-    const protein = targets.targetProtein ?? targets.target_protein;
-    if (typeof protein === "number" && protein > 0) {
-      apiParams.set("protein.from", String(Math.floor(protein * (1 - tolerance))));
-      apiParams.set("protein.to", String(Math.ceil(protein * (1 + tolerance))));
-    }
-
-    const apiUrl = new URL("https://platform.fatsecret.com/rest/server.api");
-    apiUrl.search = apiParams.toString();
-
-    const fetchOptions: any = {
-      method: "GET",
-      signal: AbortSignal.timeout(6000),
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    };
-    if (proxyClient) {
-      fetchOptions.client = proxyClient; // <-- PROXY ROUTING
-    }
-    const response = await fetch(apiUrl.toString(), fetchOptions);
-
-    if (!response.ok) return [];
-    const data = await response.json();
-
-    if (data?.error) {
-      if (data.error.code === 21 || String(data.error.message || "").includes("Invalid IP")) {
-        console.warn("[FatSecret Code 21] IP restriction detected.");
-        return [];
-      }
-      return [];
-    }
-
-    const recipesData = data?.recipes?.recipe;
-    if (!recipesData) return [];
-
-    const rawRecipes = Array.isArray(recipesData) ? recipesData : [recipesData];
-
-    return rawRecipes.map((item: any): UnifiedRecipe => {
-      const imageUrl = extractFatSecretImageUrl(item);
-      const nutrition = item.recipe_nutrition || {};
-
-      return {
-        id: `fatsecret_${item.recipe_id || Math.random().toString(36).slice(2, 9)}`,
-        source: "fatsecret",
-        name: String(item.recipe_name || "FatSecret Recipe"),
-        title: String(item.recipe_name || "FatSecret Recipe"),
-        image_url: imageUrl,
-        images: imageUrl ? [imageUrl] : [],
-        calories: Math.round(Number(nutrition.calories) || 0),
-        protein: Math.round(Number(nutrition.protein) || 0),
-        carbs: Math.round(Number(nutrition.carbohydrate) || 0),
-        fats: Math.round(Number(nutrition.fat) || 0),
-        prep_time: parsePrepTime(item.preparation_time_min),
-        cook_time: String(item.cooking_time_min || "0"),
-        total_time: String((Number(item.cooking_time_min) || 0) + (Number(item.preparation_time_min) || 0)),
-        servings: 1,
-        tags: ["fatsecret"],
-        ingredients: [],
-        instructions: [],
-      };
-    });
-  } catch (err: any) {
-    console.error("[FatSecret API] Exception during recipe fetch:", err?.message || err);
-    return [];
-  }
-}
-
-/**
- * Fetches full recipe detail from FatSecret using recipe.get
- */
-export async function fetchFatSecretRecipeDetail(
-  supabase: SupabaseClient,
-  recipeId: string
-): Promise<any | null> {
-  try {
-    const { data: cached, error: cacheErr } = await supabase
-      .from("recipes")
-      .select("*")
-      .eq('fatsecret_recipe_id', recipeId)
-      .maybeSingle();
-
-    if (!cacheErr && cached) {
-      const updatedAtMs = cached.updated_at ? new Date(cached.updated_at).getTime() : 0;
-      const isFresh = updatedAtMs > 0 && Date.now() - updatedAtMs < 24 * 60 * 60 * 1000;
-      if (isFresh) {
-        const unified = mapLocalRecipeToUnified(cached);
-        return {
-          ...unified,
-          id: recipeId,
-          source: "fatsecret",
-        };
-      }
-    }
-  } catch (checkErr) {
-    console.warn("[Cache Check Exception]", checkErr);
-  }
-
-  const token = await getFatSecretToken();
-  if (!token) return null;
-
-  const rawId = recipeId.replace(/^fatsecret_/, "");
-  const apiParams = new URLSearchParams({
-    method: "recipe.get",
-    recipe_id: rawId,
-    format: "json",
-  });
-
-  const apiUrl = new URL("https://platform.fatsecret.com/rest/server.api");
-  apiUrl.search = apiParams.toString();
-
-  try {
-    const fetchOptions: any = {
-      method: "GET",
-      signal: AbortSignal.timeout(6000),
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    };
-    if (proxyClient) {
-      fetchOptions.client = proxyClient; // <-- PROXY ROUTING
-    }
-    const response = await fetch(apiUrl.toString(), fetchOptions);
-
-    if (!response.ok) return null;
-    const data = await response.json();
-    if (data?.error || !data?.recipe) return null;
-
-    const r = data.recipe;
-
-    const rawIngredients = r.ingredients?.ingredient
-      ? (Array.isArray(r.ingredients.ingredient) ? r.ingredients.ingredient : [r.ingredients.ingredient])
-      : [];
-    const ingredients = rawIngredients.map((i: any) =>
-      i.ingredient_description || i.food_name || String(i)
-    );
-
-    const rawDirections = r.directions?.direction
-      ? (Array.isArray(r.directions.direction) ? r.directions.direction : [r.directions.direction])
-      : [];
-    const instructions = rawDirections
-      .sort((a: any, b: any) => Number(a.direction_number || 0) - Number(b.direction_number || 0))
-      .map((d: any) => d.direction_description || "");
-
-    const images: string[] = [];
-    const primaryImg = extractFatSecretImageUrl(r);
-    if (primaryImg) images.push(primaryImg);
-
-    const nutrition = r.recipe_nutrition || {};
-
-    const recipeResult = {
-      id: `fatsecret_${r.recipe_id}`,
-      source: "fatsecret" as const,
-      title: r.recipe_name || "FatSecret Meal",
-      name: r.recipe_name || "FatSecret Meal",
-      images,
-      image_url: images[0] || null,
-      tags: [],
-      ingredients,
-      ingredient_quantities: ingredients,
-      instructions,
-      calories: Math.round(Number(nutrition.calories) || 0),
-      protein: Math.round(Number(nutrition.protein) || 0),
-      carbs: Math.round(Number(nutrition.carbohydrate) || 0),
-      fats: Math.round(Number(nutrition.fat) || 0),
-      servings: Number(r.number_of_servings) || 1,
-      cook_time: String(r.cooking_time_min || "0"),
-      prep_time: String(r.preparation_time_min || "0"),
-      total_time: String((Number(r.cooking_time_min) || 0) + (Number(r.preparation_time_min) || 0)),
-    };
-
-    try {
-      await supabase.from("recipes").upsert({
-        title: recipeResult.title,
-        description: recipeResult.title,
-        fatsecret_recipe_id: recipeId,
-        user_id: null,
-        visibility: "public",
-        is_community: true,
-        moderation_status: "approved",
-        images: recipeResult.images,
-        image_url: recipeResult.image_url,
-        tags: recipeResult.tags,
-        ingredients: recipeResult.ingredients,
-        ingredient_quantities: recipeResult.ingredient_quantities,
-        instructions: recipeResult.instructions,
-        calories: recipeResult.calories,
-        protein: recipeResult.protein,
-        carbs: recipeResult.carbs,
-        fats: recipeResult.fats,
-        servings: recipeResult.servings,
-        cook_time: recipeResult.cook_time,
-        prep_time: recipeResult.prep_time,
-        total_time: recipeResult.total_time,
-      }, { onConflict: "fatsecret_recipe_id" });
-    } catch (saveErr) {
-      console.warn("[Cache WRITE Failed]", saveErr);
-    }
-
-    return recipeResult;
-  } catch (err) {
-    console.error("[FatSecret API] Recipe detail error:", err);
-    return null;
-  }
 }
 
 export async function fetchLocalRecipeDetail(
   supabase: SupabaseClient,
-  id: string | number,
+  idOrSlug: string | number,
   userId?: string | null
 ): Promise<any | null> {
-  const numericId = Number(id);
-  if (isNaN(numericId)) return null;
+  const rawKey = String(idOrSlug).trim();
+  if (!rawKey) return null;
 
-  const { data, error } = await supabase
+  const isNumeric = /^\d+$/.test(rawKey);
+  const query = supabase
     .from("recipes")
     .select("*")
-    .eq("id", numericId)
-    .maybeSingle();
+    .neq("source", "fatsecret_cache");
+
+  const { data, error } = isNumeric
+    ? await query.eq("id", Number(rawKey)).maybeSingle()
+    : await query.eq("slug", rawKey).maybeSingle();
 
   if (error || !data) return null;
 
+  const isCatalogPublic =
+    data.source === "macrostack_catalog" && data.has_valid_image === true;
   const isApprovedCommunity =
-    data.is_community === true && data.moderation_status === "approved";
-  const isSeededSystemPublic = !data.user_id && data.visibility === "public";
+    data.is_community === true &&
+    data.moderation_status === "approved" &&
+    data.has_valid_image === true;
   const isOwner = Boolean(userId && data.user_id === userId);
-  if (!isApprovedCommunity && !isSeededSystemPublic && !isOwner) {
+  if (!isCatalogPublic && !isApprovedCommunity && !isOwner) {
     return null;
   }
 
   const imageUrl = resolveImageUrl(data);
   return {
     ...data,
-    source: "local",
+    source: data.source || "macrostack_catalog",
+    tags: parseStringArray(data.tags),
+    meal_types: parseStringArray(data.meal_types),
+    allergens: parseStringArray(data.allergens),
     image_url: imageUrl,
     images: imageUrl ? [imageUrl] : (Array.isArray(data.images) ? data.images : []),
   };
@@ -537,12 +226,18 @@ const EDGE_PROTEIN_SYNONYMS: Record<string, string[]> = {
 
 function matchesCatalogFilters(r: UnifiedRecipe, targets: RequestPayload): boolean {
   const tags = (Array.isArray(r.tags) ? r.tags : []).map((t) => String(t).toLowerCase());
+  const mealTypes = (Array.isArray(r.meal_types) ? r.meal_types : []).map((m) => String(m).toLowerCase());
   const title = String(r.title || r.name || "").toLowerCase();
+  const description = String(r.description || "").toLowerCase();
   const ings = (Array.isArray(r.ingredients) ? r.ingredients : []).map((i) => String(i).toLowerCase());
 
   if (targets.mealType && targets.mealType.trim() !== "") {
     const mt = targets.mealType.trim().toLowerCase();
-    if (!tags.some((t) => t.includes(mt)) && !title.includes(mt)) return false;
+    const hasMealType =
+      mealTypes.some((m) => m === mt || m.includes(mt)) ||
+      tags.some((t) => t.includes(mt)) ||
+      title.includes(mt);
+    if (!hasMealType) return false;
   }
 
   if (targets.protein && targets.protein.trim() !== "") {
@@ -557,6 +252,20 @@ function matchesCatalogFilters(r: UnifiedRecipe, targets: RequestPayload): boole
   if (targets.selectedTag && targets.selectedTag.trim() !== "") {
     const st = targets.selectedTag.trim().toLowerCase();
     if (!tags.some((t) => t.includes(st)) && !title.includes(st) && !ings.some((i) => i.includes(st))) return false;
+  }
+
+  const rawSearch = (targets.query || targets.search || "").trim().toLowerCase();
+  if (rawSearch) {
+    const terms = rawSearch.split(/\s+/).filter(Boolean);
+    for (const term of terms) {
+      const matched =
+        title.includes(term) ||
+        description.includes(term) ||
+        tags.some((t) => t.includes(term)) ||
+        mealTypes.some((m) => m.includes(term)) ||
+        ings.some((i) => i.includes(term));
+      if (!matched) return false;
+    }
   }
 
   const resolvedSort = targets.sortBy || (targets.under30Mins ? "under_30_mins" : "recommended");
@@ -589,27 +298,55 @@ export async function fetchLocalUnifiedRecipes(
   const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 100);
   const page = Math.max(targets.page ?? 1, 1);
   const offset = (page - 1) * limit;
+  const hasSearch = Boolean((targets.query || targets.search || "").trim());
   const hasFilters = Boolean(
-    targets.mealType || targets.protein || targets.selectedTag || targets.under30Mins ||
+    hasSearch || targets.mealType || targets.protein || targets.selectedTag || targets.under30Mins ||
     (targets.sortBy && targets.sortBy !== "recommended") || targets.simplicitySort || targets.sortByProtein
   );
 
   const visibilityFilter = userId
-    ? `and(is_community.eq.true,moderation_status.eq.approved),user_id.eq.${userId}`
-    : "and(is_community.eq.true,moderation_status.eq.approved)";
+    ? `and(source.eq.macrostack_catalog,has_valid_image.eq.true),and(is_community.eq.true,moderation_status.eq.approved,has_valid_image.eq.true),user_id.eq.${userId}`
+    : "and(source.eq.macrostack_catalog,has_valid_image.eq.true),and(is_community.eq.true,moderation_status.eq.approved,has_valid_image.eq.true)";
 
   let query = supabase
     .from("recipes")
-    .select("id, user_id, title, image_url, images, calories, protein, carbs, fats, prep_time, cook_time, total_time, servings, tags, ingredients, instructions")
+    .select(RECIPE_SELECT_COLUMNS)
+    .neq("source", "fatsecret_cache")
     .or(visibilityFilter);
 
-  if (targets.action === "fetch_deck" && userId) {
-    query = query.neq("user_id", userId);
-  }
+  // Keep the visibility .or() untouched; expand fetch window for in-memory search/filter
+  query = hasSearch
+    ? query.range(0, 499)
+    : hasFilters
+    ? query.range(0, 199)
+    : query.range(offset, offset + limit - 1);
 
-  query = hasFilters ? query.range(0, 199) : query.range(offset, offset + limit - 1);
   const { data } = await query;
   let mapped = (data || []).map(mapLocalRecipeToUnified);
+
+  // In fetch_catalog cold-start / fallback mode, exclude only left/disliked swipes.
+  if (userId && targets.action !== "fetch_deck") {
+    const [dislikedSwipesRes, prefsRes] = await Promise.all([
+      supabase
+        .from("swipes")
+        .select("recipe_id")
+        .eq("user_id", userId)
+        .in("direction", ["left", "dislike"]),
+      supabase
+        .from("user_preferences")
+        .select("disliked_recipe_ids")
+        .eq("user_id", userId)
+        .maybeSingle(),
+    ]);
+
+    const excludedSet = new Set<string>();
+    for (const s of dislikedSwipesRes.data || []) excludedSet.add(String(s.recipe_id));
+    for (const id of prefsRes.data?.disliked_recipe_ids || []) excludedSet.add(String(id));
+
+    if (excludedSet.size > 0) {
+      mapped = mapped.filter((r) => !excludedSet.has(String(r.id)));
+    }
+  }
 
   if (hasFilters) {
     mapped = applyCatalogSort(mapped.filter((r) => matchesCatalogFilters(r, targets)), targets);
@@ -624,8 +361,9 @@ export async function fetchPersonalizedCatalog(
   userId?: string | null
 ): Promise<UnifiedRecipe[]> {
   const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 100);
+  const hasSearch = Boolean((targets.query || targets.search || "").trim());
   const hasFilters = Boolean(
-    targets.mealType || targets.protein || targets.selectedTag || targets.under30Mins ||
+    hasSearch || targets.mealType || targets.protein || targets.selectedTag || targets.under30Mins ||
     (targets.sortBy && targets.sortBy !== "recommended") || targets.simplicitySort || targets.sortByProtein
   );
 
@@ -638,30 +376,7 @@ export async function fetchPersonalizedCatalog(
       });
 
       if (!error && Array.isArray(data) && data.length > 0) {
-        let results: UnifiedRecipe[] = data.map((raw: any) => {
-          const imageUrl = resolveImageUrl(raw);
-          return {
-            id: raw.id,
-            user_id: raw.user_id ?? null,
-            source: "local" as const,
-            name: String(raw.title || raw.name || "Untitled Meal"),
-            title: String(raw.title || raw.name || "Untitled Meal"),
-            image_url: imageUrl,
-            images: imageUrl ? [imageUrl] : [],
-            calories: Math.round(Number(raw.calories) || 0),
-            protein: Math.round(Number(raw.protein) || 0),
-            carbs: Math.round(Number(raw.carbs) || 0),
-            fats: Math.round(Number(raw.fats) || 0),
-            prep_time: parsePrepTime(raw.prep_time),
-            cook_time: String(raw.cook_time || "0"),
-            total_time: String(raw.total_time || raw.prep_time || "0"),
-            servings: Number(raw.servings) || 1,
-            tags: Array.isArray(raw.tags) ? raw.tags : [],
-            ingredients: Array.isArray(raw.ingredients) ? raw.ingredients : [],
-            instructions: Array.isArray(raw.instructions) ? raw.instructions : [],
-            similarity: typeof raw.similarity === "number" ? raw.similarity : undefined,
-          };
-        });
+        let results: UnifiedRecipe[] = data.map((raw: any) => mapLocalRecipeToUnified(raw));
 
         if (hasFilters) {
           results = results.filter((r) => matchesCatalogFilters(r, targets));
@@ -737,6 +452,31 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const { data: banProfile, error: banErr } = await supabase
+      .from("profiles")
+      .select("is_banned, banned_reason")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (banErr) {
+      console.error("[get-recipes] Ban check error:", banErr.message);
+      return new Response(
+        JSON.stringify({ error: "Service temporarily unavailable. Please try again shortly." }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (banProfile?.is_banned) {
+      return new Response(
+        JSON.stringify({
+          error:
+            banProfile.banned_reason ||
+            "Your account has been suspended. Please contact support.",
+        }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     let body: RequestPayload = {};
     if (req.method === "POST") {
       body = await req.json().catch(() => ({}));
@@ -769,20 +509,23 @@ Deno.serve(async (req: Request) => {
       }
       const r = body.recipe || {};
       const insertPayload = {
-        id: typeof r.id === "number" ? r.id : Date.now(),
         user_id: userId,
+        source: "user_custom",
         visibility: "private",
         is_community: false,
         moderation_status: "pending",
         image_type: r.image_type ?? null,
         title: typeof r.title === "string" && r.title.trim() ? r.title.trim() : "Custom Recipe",
+        description: typeof r.description === "string" && r.description.trim() ? r.description.trim() : null,
         prep_time: String(r.prep_time ?? "15 mins"),
         cook_time: String(r.cook_time ?? "N/A"),
         total_time: String(r.total_time ?? r.prep_time ?? "15 mins"),
         ingredients: Array.isArray(r.ingredients) ? r.ingredients : [],
         ingredient_quantities: Array.isArray(r.ingredient_quantities) ? r.ingredient_quantities : [],
         instructions: Array.isArray(r.instructions) ? r.instructions : [],
-        tags: Array.isArray(r.tags) ? r.tags : [],
+        tags: parseStringArray(r.tags),
+        meal_types: parseStringArray(r.meal_types),
+        allergens: parseStringArray(r.allergens),
         calories: Math.round(Number(r.calories) || 0),
         protein: Math.round(Number(r.protein) || 0),
         carbs: Math.round(Number(r.carbs) || 0),
@@ -793,8 +536,10 @@ Deno.serve(async (req: Request) => {
         fiber: Math.round(Number(r.fiber) || 0),
         sugar: Math.round(Number(r.sugar) || 0),
         servings: Math.max(1, Number(r.servings) || 1),
-        image_url: r.image_url ?? null,
-        images: Array.isArray(r.images) ? r.images : [],
+        image_url: enforceHttps(r.image_url ?? null),
+        images: Array.isArray(r.images)
+          ? r.images.map((img: unknown) => enforceHttps(img)).filter(Boolean)
+          : [],
         has_valid_image: Boolean(r.has_valid_image ?? r.image_url),
       };
 
@@ -859,10 +604,14 @@ Deno.serve(async (req: Request) => {
         moderation_status: "pending",
       };
       if (typeof u.title === "string") safeUpdates.title = u.title.trim();
+      if (typeof u.description === "string") safeUpdates.description = u.description.trim();
       if (typeof u.prep_time === "string") safeUpdates.prep_time = u.prep_time;
       if (typeof u.cook_time === "string") safeUpdates.cook_time = u.cook_time;
       if (typeof u.servings === "number") safeUpdates.servings = u.servings;
       if (Array.isArray(u.ingredients)) safeUpdates.ingredients = u.ingredients;
+      if (Array.isArray(u.tags)) safeUpdates.tags = parseStringArray(u.tags);
+      if (Array.isArray(u.meal_types)) safeUpdates.meal_types = parseStringArray(u.meal_types);
+      if (Array.isArray(u.allergens)) safeUpdates.allergens = parseStringArray(u.allergens);
       if (typeof u.image_url === "string" && u.image_url.trim()) {
         const safeImageUrl = enforceHttps(u.image_url.trim());
         if (safeImageUrl) {
@@ -895,17 +644,8 @@ Deno.serve(async (req: Request) => {
 
     const targetId = body.id || body.recipe_id;
     if (body.action === "get_recipe" || (targetId && !body.action)) {
-      const idStr = String(targetId).trim();
-      let recipe: any = null;
-
-      if (idStr.startsWith("fatsecret_")) {
-        recipe = await fetchFatSecretRecipeDetail(supabase, idStr);
-      } else {
-        recipe = await fetchLocalRecipeDetail(supabase, idStr, userId);
-        if (!recipe && /^\d+$/.test(idStr)) {
-          recipe = await fetchFatSecretRecipeDetail(supabase, `fatsecret_${idStr}`);
-        }
-      }
+      const idStr = String(targetId || "").trim();
+      const recipe = idStr ? await fetchLocalRecipeDetail(supabase, idStr, userId) : null;
 
       if (!recipe) {
         return new Response(
@@ -920,12 +660,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const [localRecipes, fatsecretRecipes] = await Promise.all([
-      fetchLocalUnifiedRecipes(supabase, body, userId).catch(() => []),
-      fetchFatSecretRecipes(body).catch(() => []),
-    ]);
-
-    let combined = [...localRecipes, ...fatsecretRecipes];
+    let combined = await fetchLocalUnifiedRecipes(supabase, body, userId).catch(() => []);
 
     if (body.action === "fetch_deck" && userId) {
       const [swipesRes, prefsRes] = await Promise.all([

@@ -133,8 +133,29 @@ export default function DaySelectorWidget({
           </TouchableOpacity>
 
           <View style={styles.controlsRow}>
+            {selectedDate !== todayStr && (
+              <TouchableOpacity
+                onPress={() => {
+                  setSelectedDate(todayStr);
+                  setWeekOffset(0);
+                }}
+                activeOpacity={0.8}
+                style={[
+                  styles.backToTodayPill,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primary,
+                  },
+                ]}
+                accessibilityLabel="Back to Today"
+              >
+                <Text style={[styles.backToTodayText, { color: colors.primaryText }]}>
+                  Back to Today
+                </Text>
+              </TouchableOpacity>
+            )}
 
-          <TouchableOpacity
+            <TouchableOpacity
             onPress={() => setWeekOffset((w) => w - 1)}
             activeOpacity={0.75}
             style={[
@@ -290,7 +311,7 @@ export default function DaySelectorWidget({
                       backgroundColor: isSelected
                         ? colors.primary
                         : cell.isToday
-                          ? (isDark ? "rgba(16, 185, 129, 0.14)" : "rgba(22, 163, 74, 0.1)")
+                          ? colors.primarySoft
                           : "transparent",
                       borderColor: cell.isToday && !isSelected ? colors.primary : "transparent",
                       borderWidth: cell.isToday && !isSelected ? 1 : 0,
@@ -357,6 +378,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+  },
+  backToTodayPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginRight: 2,
+  },
+  backToTodayText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 11,
   },
   navBtn: {
     width: 32,

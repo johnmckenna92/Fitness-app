@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { StyleSheet, Text, View } from "react-native";
 import { useAuth } from "../../ctx/AuthContext";
+import { useTheme } from "../../ctx/ThemeContext";
 
 export default function NotesFromCoachWidget() {
   const { profile } = useAuth();
+  const { colors } = useTheme();
 
   const rawTrainer = profile?.trainer;
   const trainer = Array.isArray(rawTrainer) ? rawTrainer[0] : rawTrainer;
@@ -15,7 +17,7 @@ export default function NotesFromCoachWidget() {
     <View className="bg-emerald-500/10 border border-emerald-500/30 rounded-3xl p-5 shadow-sm">
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
-          <Ionicons name="pin" size={16} color="#10b981" />
+          <Ionicons name="pin" size={16} color={colors.primary} />
           <Text className="text-xs font-extrabold text-emerald-700 dark:text-emerald-500 tracking-wider">
             COACH DIRECTIVE
           </Text>

@@ -402,7 +402,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
         <Ionicons
           name="fitness-outline"
           size={16}
-          color={isDark ? "#34d399" : "#15803d"}
+          color={colors.primaryText}
           style={{ marginBottom: 4 }}
         />
       )}
@@ -489,7 +489,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
                         style={[
                           styles.preLaunchChip,
                           {
-                            backgroundColor: isSelected ? (isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)") : colors.card,
+                            backgroundColor: isSelected ? colors.primaryMuted : colors.card,
                             borderColor: isSelected ? colors.primary : colors.cardBorder,
                           },
                         ]}
@@ -635,13 +635,13 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
             </View>
 
             <TouchableOpacity
-              style={styles.newChatBtn}
-              className="bg-[#10b981] flex-row items-center justify-center py-3 rounded-xl mb-4"
+              style={[styles.newChatBtn, { backgroundColor: colors.primary }]}
+              className="flex-row items-center justify-center py-3 rounded-xl mb-4"
               onPress={handleStartNewChat}
               activeOpacity={0.8}
             >
-              <Ionicons name="add" size={18} color="#0a0a0a" />
-              <Text style={styles.newChatBtnText} className="text-[#0a0a0a] text-sm font-bold ml-1.5">Start New Coaching Session</Text>
+              <Ionicons name="add" size={18} color={colors.onPrimary} />
+              <Text style={[styles.newChatBtnText, { color: colors.onPrimary }]} className="text-sm font-bold ml-1.5">Start New Coaching Session</Text>
             </TouchableOpacity>
 
             <FlatList
@@ -670,7 +670,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
                         borderColor: isActive ? colors.primary : colors.cardBorder,
                       },
                       isActive && {
-                        backgroundColor: isDark ? "rgba(74, 222, 128, 0.08)" : "rgba(74, 222, 128, 0.08)",
+                        backgroundColor: colors.primarySoft,
                       },
                     ]}
                   >
@@ -695,7 +695,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
                         </Text>
                       </View>
                       {isActive && (
-                        <View style={[styles.activeBadge, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.2)" : "rgba(74, 222, 128, 0.15)" }]}>
+                        <View style={[styles.activeBadge, { backgroundColor: colors.primaryMuted }]}>
                           <Text style={[styles.activeBadgeText, { color: colors.primaryText }]}>ACTIVE</Text>
                         </View>
                       )}
@@ -859,7 +859,6 @@ const styles = StyleSheet.create({
   },
   sendButton: {
     marginLeft: 12,
-    backgroundColor: "#10b981",
     width: 44,
     height: 44,
     borderRadius: 22,
@@ -917,8 +916,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   sessionCardActive: {
-    borderColor: "#10b981",
-    backgroundColor: "rgba(74, 222, 128, 0.08)",
   },
   sessionCardContent: {
     flex: 1,
@@ -938,14 +935,12 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   activeBadge: {
-    backgroundColor: "rgba(74, 222, 128, 0.2)",
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 6,
     marginLeft: 8,
   },
   activeBadgeText: {
-    color: "#10b981",
     fontSize: 9,
     fontWeight: "800",
     letterSpacing: 0.5,

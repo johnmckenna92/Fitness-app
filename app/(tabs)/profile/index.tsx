@@ -14,6 +14,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { useAuth } from "../../../ctx/AuthContext";
 import { useTheme } from "../../../ctx/ThemeContext";
+import { useEntitlements } from "../../../hooks/useEntitlements";
 import { getSecureAvatarUrl } from "../../../lib/storage";
 
 interface SettingsMenuItem {
@@ -82,22 +83,12 @@ export default function ProfileMenuScreen() {
       scrollRef.current?.scrollTo({ y: 0, animated: false });
     }, [])
   );
-  const { profile, session, isPro } = useAuth();
+  const { profile, session } = useAuth();
+  const { hasProAccess: isPaidTier, isTrial } = useEntitlements();
   const { colors, isDark } = useTheme();
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
-  const rawTier = (
-    profile?.subscription_tier ||
-    profile?.subscription_status ||
-    ""
-  ).toLowerCase();
-  const userTier =
-    rawTier === "athlete"
-      ? "ATHLETE"
-      : rawTier === "pro" || isPro || profile?.is_pro
-        ? "PRO"
-        : "CORE";
-  const isPaidTier = userTier === "ATHLETE" || userTier === "PRO";
+  const userTier = isTrial ? "PRO TRIAL" : isPaidTier ? "PRO" : "CORE";
 
   useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect */
@@ -159,12 +150,12 @@ export default function ProfileMenuScreen() {
                 style={[
                   styles.coachTag,
                   {
-                    backgroundColor: isDark ? "rgba(74, 222, 128, 0.12)" : "rgba(74, 222, 128, 0.1)",
-                    borderColor: isDark ? "rgba(74, 222, 128, 0.3)" : "rgba(74, 222, 128, 0.25)",
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
                   },
                 ]}
               >
-                <View style={[styles.coachTagDot, { backgroundColor: colors.success || "#10b981" }]} />
+                <View style={[styles.coachTagDot, { backgroundColor: colors.success }]} />
                 <Text style={[styles.coachTagText, { color: colors.primary }]}>Trainer Linked</Text>
               </View>
             ) : null}
@@ -189,7 +180,7 @@ export default function ProfileMenuScreen() {
                 <View
                   style={[
                     styles.iconCircle,
-                    { backgroundColor: isDark ? "rgba(74, 222, 128, 0.12)" : "rgba(74, 222, 128, 0.1)" },
+                    { backgroundColor: colors.primarySoft },
                   ]}
                 >
                   <Ionicons name={item.icon} size={20} color={colors.primary} />

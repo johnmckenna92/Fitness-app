@@ -173,13 +173,13 @@ export function PersonalDetailsCard({
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
-          <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(22, 163, 74, 0.12)" }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="person-outline" size={18} color={colors.primary} />
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Personal Details</Text>
         </View>
 
-        <View style={[styles.tierPill, { backgroundColor: isPaidTier ? (isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(22, 163, 74, 0.12)") : (isDark ? "#262626" : "#f1f5f9"), borderColor: isPaidTier ? colors.primary : colors.borderSubtle }]}>
+        <View style={[styles.tierPill, { backgroundColor: isPaidTier ? colors.primaryMuted : (isDark ? "#262626" : "#f1f5f9"), borderColor: isPaidTier ? colors.primary : colors.borderSubtle }]}>
           <Ionicons name={subscriptionTier === "Athlete" ? "flash" : isPaidTier ? "star" : "shield-checkmark-outline"} size={11} color={isPaidTier ? colors.primaryText : colors.textSecondary} style={{ marginRight: 4 }} />
           <Text style={[styles.tierPillText, { color: isPaidTier ? colors.primaryText : colors.textSecondary }]}>{tierLabel}</Text>
         </View>
@@ -330,7 +330,7 @@ export function PersonalDetailsCard({
       <View style={styles.activitySection}>
         <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>ACTIVITY LEVEL</Text>
         <TouchableOpacity
-          style={[styles.activitySelectorBtn, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.08)" : "rgba(74, 222, 128, 0.06)", borderColor: colors.primary }]}
+          style={[styles.activitySelectorBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
           onPress={onOpenActivitySelector}
           activeOpacity={0.7}
         >

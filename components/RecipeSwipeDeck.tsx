@@ -42,6 +42,7 @@ export function RecipeSwipeDeck({
   onAddToProtocol,
   onDeckEmpty,
 }: RecipeSwipeDeckProps) {
+  const { colors } = useTheme();
   useTheme();
   const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -216,8 +217,8 @@ export function RecipeSwipeDeck({
                     ]}
                     className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
                   >
-                    <Animated.View style={[styles.badge, styles.likeBadge, likeOpacityStyle]}>
-                      <Text style={styles.likeBadgeText}>LIKE</Text>
+                    <Animated.View style={[styles.badge, styles.likeBadge, { borderColor: colors.primary }, likeOpacityStyle]}>
+                      <Text style={[styles.likeBadgeText, { color: colors.primary }]}>LIKE</Text>
                     </Animated.View>
                     <Animated.View style={[styles.badge, styles.dislikeBadge, dislikeOpacityStyle]}>
                       <Text style={styles.dislikeBadgeText}>PASS</Text>
@@ -258,20 +259,20 @@ export function RecipeSwipeDeck({
         </TouchableOpacity>
         {onAddToProtocol && (
           <TouchableOpacity
-            style={styles.addToListBtn}
+            style={[styles.addToListBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
             className="bg-emerald-50 dark:bg-zinc-900 border border-emerald-300 dark:border-emerald-500/40"
             onPress={() => onAddToProtocol(recipes[currentIndex])}
             activeOpacity={0.8}
           >
-            <Text style={styles.addToListText} className="text-emerald-700 dark:text-emerald-400 font-bold">Add to List</Text>
+            <Text style={[styles.addToListText, { color: colors.primaryText }]} className="text-emerald-700 dark:text-emerald-400 font-bold">Add to List</Text>
           </TouchableOpacity>
         )}
         <TouchableOpacity
-          style={[styles.actionBtn, styles.likeBtn]}
+          style={[styles.actionBtn, styles.likeBtn, { borderColor: colors.primaryBorder }]}
           className="bg-emerald-50 dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-900/50"
           onPress={() => handleManualAction("like")}
         >
-          <Ionicons name="heart" size={26} color="#10b981" />
+          <Ionicons name="heart" size={26} color={colors.primary} />
         </TouchableOpacity>
       </View>
     </GestureHandlerRootView>
@@ -307,6 +308,7 @@ function CardContent({
   recipe: UnifiedRecipe;
   isBackground?: boolean;
 }) {
+  const { colors } = useTheme();
   const coverImage = resolveSecureDeckCover(recipe);
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const hasImageError = Boolean(coverImage && failedUri === coverImage);
@@ -348,9 +350,9 @@ function CardContent({
             <Ionicons name="time-outline" size={13} color="#f8fafc" />
             <Text style={styles.timeText}>{timeFormatted}</Text>
           </View>
-          <View style={[styles.timeBadge, styles.proteinBadge]}>
-            <Ionicons name="flame" size={13} color="#10b981" />
-            <Text style={[styles.timeText, { color: "#10b981", fontWeight: "800" }]}>
+          <View style={[styles.timeBadge, { borderColor: colors.primaryBorder }]}>
+            <Ionicons name="flame" size={13} color={colors.primary} />
+            <Text style={[styles.timeText, { color: colors.primary, fontWeight: "800" }]}>
               {protein}g PRO
             </Text>
           </View>
@@ -369,8 +371,8 @@ function CardContent({
           </View>
           <View style={styles.macroDivider} className="bg-zinc-300 dark:bg-zinc-800" />
           <View style={styles.macroCol}>
-            <Text style={[styles.macroNum, { color: "#10b981" }]}>{protein}g</Text>
-            <Text style={[styles.macroName, { color: "#10b981" }]}>PROTEIN</Text>
+            <Text style={[styles.macroNum, { color: colors.primaryText }]}>{protein}g</Text>
+            <Text style={[styles.macroName, { color: colors.primaryText }]}>PROTEIN</Text>
           </View>
           <View style={styles.macroDivider} className="bg-zinc-300 dark:bg-zinc-800" />
           <View style={styles.macroCol}>
@@ -463,7 +465,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(255, 255, 255, 0.12)",
   },
-  proteinBadge: { borderColor: "rgba(74, 222, 128, 0.4)" },
+  proteinBadge: {},
   timeText: { color: "#f8fafc", fontSize: 12, fontWeight: "700" },
   infoBody: { flex: 1, padding: 16, justifyContent: "space-between" },
   recipeTitle: { fontSize: 18, fontWeight: "800", letterSpacing: -0.3, lineHeight: 23 },
@@ -494,11 +496,10 @@ const styles = StyleSheet.create({
   },
   likeBadge: {
     left: 24,
-    borderColor: "#10b981",
     backgroundColor: "rgba(2, 6, 23, 0.85)",
     transform: [{ rotate: "-15deg" }],
   },
-  likeBadgeText: { color: "#10b981", fontSize: 20, fontWeight: "900", letterSpacing: 1.5 },
+  likeBadgeText: { fontSize: 20, fontWeight: "900", letterSpacing: 1.5 },
   dislikeBadge: {
     right: 24,
     borderColor: "#f43f5e",
@@ -530,14 +531,12 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   dislikeBtn: { borderColor: "rgba(244, 63, 94, 0.4)" },
-  protocolBtn: { width: 48, height: 48, borderRadius: 24, borderColor: "rgba(74, 222, 128, 0.4)" },
+  protocolBtn: { width: 48, height: 48, borderRadius: 24 },
   addToListBtn: {
     height: 48,
     paddingHorizontal: 16,
     borderRadius: 24,
-    backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1.5,
-    borderColor: "#10b981",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
@@ -549,11 +548,10 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   addToListText: {
-    color: "#10b981",
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 0.5,
   },
-  likeBtn: { borderColor: "rgba(16, 185, 129, 0.4)" },
+  likeBtn: {},
 });
 

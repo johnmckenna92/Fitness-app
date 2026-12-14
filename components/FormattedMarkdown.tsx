@@ -113,7 +113,7 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
       },
       blockquote: {
         backgroundColor: colors.surfaceSubtle,
-        borderLeftColor: "#10b981",
+        borderLeftColor: colors.primary,
         borderLeftWidth: 4,
         paddingHorizontal: 12,
         paddingVertical: 8,

@@ -43,7 +43,8 @@ export default function ImportUrlModal() {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const { profile } = useAuth();
-  const { hasProAccess } = useEntitlements();
+  const { hasFeature, shouldShowPaywall, isActiveTrainerLinked } = useEntitlements();
+  const hasImporterFeature = hasFeature("web_recipe_importer");
 
   const [url, setUrl] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -60,9 +61,9 @@ export default function ImportUrlModal() {
   const todayStr = new Date().toISOString().split("T")[0];
   const isQuotaCurrentDay = profile?.last_extraction_date === todayStr;
   const urlQuotaUsed = isQuotaCurrentDay ? (profile?.daily_url_extractions_used || 0) : 0;
-  const DAILY_URL_LIMIT = 5;
-  const remainingQuota = hasProAccess ? Infinity : Math.max(0, DAILY_URL_LIMIT - urlQuotaUsed);
-  const isQuotaExhausted = !hasProAccess && remainingQuota <= 0;
+  const DAILY_URL_LIMIT = 2;
+  const remainingQuota = hasImporterFeature ? Infinity : Math.max(0, DAILY_URL_LIMIT - urlQuotaUsed);
+  const isQuotaExhausted = !hasImporterFeature && remainingQuota <= 0;
 
   const [pulseAnim] = useState(() => new Animated.Value(1));
 
@@ -112,7 +113,14 @@ export default function ImportUrlModal() {
       try {
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       } catch {}
-      router.push("/upgrade");
+      if (shouldShowPaywall()) {
+        router.push("/subscription" as any);
+      } else {
+        showAppAlert(
+          "Daily Limit Reached",
+          "You have reached your daily web import limit. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
+        );
+      }
       return;
     }
 
@@ -368,7 +376,7 @@ export default function ImportUrlModal() {
               <View
                 style={[
                   styles.heroIconBadge,
-                  { backgroundColor: isDark ? "rgba(74, 222, 128, 0.12)" : "#dcfce7" },
+                  { backgroundColor: colors.primarySoft },
                 ]}
               >
                 <Ionicons name="globe-outline" size={26} color={colors.primary} />
@@ -407,7 +415,7 @@ export default function ImportUrlModal() {
                   {
                     backgroundColor: isQuotaExhausted
                       ? (isDark ? "rgba(239, 68, 68, 0.15)" : "#fee2e2")
-                      : (isDark ? "rgba(74, 222, 128, 0.12)" : "#dcfce7"),
+                      : colors.primarySoft,
                     borderColor: isQuotaExhausted ? "#ef4444" : colors.primary,
                   },
                 ]}
@@ -420,14 +428,20 @@ export default function ImportUrlModal() {
                 <Text
                   style={[
                     styles.quotaText,
-                    { color: isQuotaExhausted ? "#ef4444" : (isDark ? colors.primary : "#166534") },
+                    { color: isQuotaExhausted ? "#ef4444" : colors.primaryText },
                   ]}
                 >
-                  {hasProAccess
-                    ? "Unlimited Pro Extractions"
+                  {hasImporterFeature
+                    ? isActiveTrainerLinked
+                      ? "Coach-Enabled Importer Active (10/day)"
+                      : "Pro Importer Active (10/day)"
                     : isQuotaExhausted
-                    ? "0 of 5 Free Scans Remaining Today"
-                    : `${remainingQuota} of ${DAILY_URL_LIMIT} Free Daily Scans Left`}
+                    ? isActiveTrainerLinked
+                      ? "0 of 2 Daily Imports Remaining Today"
+                      : "0 of 2 Free Imports Remaining Today"
+                    : isActiveTrainerLinked
+                    ? `${remainingQuota} of ${DAILY_URL_LIMIT} Daily Imports Left`
+                    : `${remainingQuota} of ${DAILY_URL_LIMIT} Free Daily Imports Left`}
                 </Text>
               </View>
             </View>
@@ -518,16 +532,20 @@ export default function ImportUrlModal() {
                   Daily Limit Reached
                 </Text>
                 <Text style={[styles.upgradeBody, { color: colors.textSecondary }]}>
-                  You have used all 5 of your free recipe web extractions for today. Upgrade to Pro for unlimited web & image imports, grocery syncing, and full macro intelligence.
+                  {isActiveTrainerLinked
+                    ? "You have used both of your daily recipe web extractions for today. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
+                    : "You have used both of your free recipe web extractions for today. Upgrade to Pro for expanded web & image imports, grocery syncing, and full macro intelligence."}
                 </Text>
-                <TouchableOpacity
-                  style={[styles.upgradeInlineBtn, { backgroundColor: colors.primary }]}
-                  onPress={() => router.push("/subscription" as any)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.upgradeInlineBtnText}>Upgrade to Pro</Text>
-                  <Ionicons name="arrow-forward" size={16} color="#0a0a0a" />
-                </TouchableOpacity>
+                {shouldShowPaywall() && (
+                  <TouchableOpacity
+                    style={[styles.upgradeInlineBtn, { backgroundColor: colors.primary }]}
+                    onPress={() => router.push("/subscription" as any)}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={styles.upgradeInlineBtnText}>Upgrade to Pro</Text>
+                    <Ionicons name="arrow-forward" size={16} color="#0a0a0a" />
+                  </TouchableOpacity>
+                )}
               </View>
             )}
           </ScrollView>
@@ -544,7 +562,20 @@ export default function ImportUrlModal() {
                   opacity: isLoading ? 0.7 : 1,
                 },
               ]}
-              onPress={isQuotaExhausted ? () => router.push("/subscription" as any) : handleExtract}
+              onPress={
+                isQuotaExhausted
+                  ? () => {
+                      if (shouldShowPaywall()) {
+                        router.push("/subscription" as any);
+                      } else {
+                        showAppAlert(
+                          "Daily Limit Reached",
+                          "You have reached your daily web import limit. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
+                        );
+                      }
+                    }
+                  : handleExtract
+              }
               disabled={isLoading}
               activeOpacity={0.85}
             >
@@ -557,14 +588,14 @@ export default function ImportUrlModal() {
                 <View style={styles.btnContentRow}>
                   <Ionicons name="lock-closed" size={18} color={colors.textSecondary} />
                   <Text style={[styles.primaryBtnText, { color: colors.textSecondary }]}>
-                    Upgrade for Unlimited Imports
+                    {shouldShowPaywall() ? "Upgrade for More Imports" : "Daily Limit Reached"}
                   </Text>
                 </View>
               ) : (
                 <View style={styles.btnContentRow}>
                   <Ionicons name="flash" size={18} color="#0a0a0a" />
                   <Text style={styles.primaryBtnText}>Extract Recipe</Text>
-                  {!hasProAccess && (
+                  {!hasImporterFeature && (
                     <View style={styles.quotaPill}>
                       <Text style={styles.quotaPillText}>{remainingQuota} left</Text>
                     </View>

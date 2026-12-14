@@ -1,18 +1,15 @@
 import React, { useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
-import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
-import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
-import { upgradeSubscriptionTier } from "../services/subscriptionService";
+import { formatTrialExpiryUk } from "../utils/entitlements";
 
 interface TierPlan {
-  id: "free" | "pro" | "athlete";
+  id: "free" | "pro";
   name: string;
   badge?: string;
   price: string;
@@ -39,82 +36,81 @@ const CANONICAL_TIERS: TierPlan[] = [
   {
     id: "pro",
     name: "Pro",
-    badge: "MOST POPULAR",
+    badge: "FULL ACCESS",
     price: "£9.99",
     period: "per month",
-    description: "Adaptive training blueprints, smart scanning, and coaching tools.",
+    description: "Adaptive training blueprints, smart scanning, rolling activity scaling, and coaching tools.",
     features: [
-      "5 Daily Discovery Swipes & 15 Weekly Recipes",
+      "20 Daily Discovery Swipes & Unlimited Weekly Recipes",
       "Adaptive Training Blueprint",
+      "Dynamic Activity Level (7-Day Rolling Scaling)",
       "Smart Label & Plan Scanner",
       "Web Recipe URL Importer",
       "Hands-Free Cooking Mode & Intelligent Coach Chat",
-      "Full Weekly Review Trend Graphs",
+      "Full Weight Trends & Weekly Review Graphs",
     ],
     highlight: true,
-  },
-  {
-    id: "athlete",
-    name: "Athlete",
-    badge: "MAX PERFORMANCE",
-    price: "£19.99",
-    period: "per month",
-    description: "Dynamic 7-day rolling scaling & precision analytics.",
-    features: [
-      "Everything in Pro Tier",
-      "20 Daily Discovery Swipes & Unlimited Recipes",
-      "Dynamic Activity Level (7-Day Rolling Scaling)",
-      "Deep Analytics & Grocery Insights",
-    ],
   },
 ];
 
 export default function SubscriptionScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { session, profile, refreshProfile, checkProStatus } = useAuth();
   const { colors, isDark } = useTheme();
-  const { isActiveTrainerLinked, tier: currentTier } = useEntitlements();
-  const [loadingTier, setLoadingTier] = useState<"pro" | "athlete" | null>(null);
+  const { isActiveTrainerLinked, tier: currentTier, isTrial, trialEndsAt } = useEntitlements();
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   const handleClose = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/(tabs)" as any);
   };
 
-  const handleUpgrade = async (targetTier: "pro" | "athlete") => {
-    if (!session?.user?.id) {
-      Toast.show({ type: "error", text1: "Authentication Required", text2: "Please log in to upgrade your subscription." });
-      return;
-    }
+  const handleUpgrade = async () => {
+    if (isActiveTrainerLinked) return;
+    setInlineError(null);
+    const portalUrl = "https://macrostack.co.uk/pricing";
     try {
-      setLoadingTier(targetTier);
-      const res = await upgradeSubscriptionTier(session.user.id, targetTier);
-      if (!res.success) throw new Error(res.error || "Unable to complete upgrade.");
-      await Promise.all([checkProStatus(session.user.id), refreshProfile()]);
-      triggerSaveTick();
-      handleClose();
-    } catch (err: any) {
-      Toast.show({ type: "error", text1: "Upgrade Failed", text2: err?.message || "An error occurred while upgrading. Please try again." });
-    } finally {
-      setLoadingTier(null);
+      const supported = await Linking.canOpenURL(portalUrl);
+      if (supported) {
+        await Linking.openURL(portalUrl);
+      } else {
+        setInlineError("Please complete your upgrade on the MacroStack web portal (macrostack.co.uk).");
+      }
+    } catch {
+      setInlineError("Please complete your upgrade on the MacroStack web portal (macrostack.co.uk).");
     }
   };
 
-  const resolvedTier = ((profile as any)?.subscription_tier || profile?.subscription_status || currentTier || "free").toLowerCase();
+  const formattedTrialExpiry = formatTrialExpiryUk(trialEndsAt);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
-        <TouchableOpacity onPress={handleClose} style={[styles.backBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]} activeOpacity={0.75} accessibilityLabel="Go back">
-          <Ionicons name="arrow-back" size={20} color={colors.text} />
-        </TouchableOpacity>
+        <View style={styles.headerSpacer} />
         <Text style={[styles.headerTitle, { color: colors.text }]}>Subscription Tiers</Text>
         <TouchableOpacity onPress={handleClose} style={[styles.backBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]} activeOpacity={0.75} accessibilityLabel="Close">
           <Ionicons name="close" size={20} color={colors.text} />
         </TouchableOpacity>
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollBody, { paddingBottom: Math.max(insets.bottom, 20) + 16 }]}>
+        {inlineError && (
+          <View
+            style={[
+              styles.inlineErrorBanner,
+              { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+            ]}
+          >
+            <Ionicons name="alert-circle-outline" size={18} color={colors.destructive} style={{ marginTop: 1 }} />
+            <Text style={[styles.inlineErrorText, { color: colors.text }]}>{inlineError}</Text>
+            <TouchableOpacity
+              onPress={() => setInlineError(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Dismiss error"
+            >
+              <Ionicons name="close" size={16} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+        )}
         <View style={styles.hero}>
           <View style={[styles.pill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary }]}>
             <Ionicons name="flash" size={13} color={colors.primaryText} />
@@ -136,11 +132,9 @@ export default function SubscriptionScreen() {
         ) : (
           <View style={styles.tiersContainer}>
             {CANONICAL_TIERS.map((tierItem) => {
-              const isCurrent =
-                resolvedTier === tierItem.id ||
-                (tierItem.id === "free" && !["pro", "athlete"].includes(resolvedTier));
-              const isTierLoading = loadingTier === tierItem.id;
+              const isCurrent = currentTier === tierItem.id;
               const isHighlighted = Boolean(tierItem.highlight);
+              const showTrialStatus = isCurrent && tierItem.id === "pro" && isTrial;
 
               return (
                 <View
@@ -152,7 +146,7 @@ export default function SubscriptionScreen() {
                   ]}
                 >
                   {tierItem.badge && (
-                    <View style={[styles.tierBadge, { backgroundColor: tierItem.id === "athlete" ? colors.primaryDark : colors.primary }]}>
+                    <View style={[styles.tierBadge, { backgroundColor: colors.primary }]}>
                       <Text style={styles.tierBadgeText}>{tierItem.badge}</Text>
                     </View>
                   )}
@@ -180,7 +174,11 @@ export default function SubscriptionScreen() {
                   {isCurrent ? (
                     <View style={[styles.statusBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
                       <Ionicons name="checkmark-circle" size={17} color={colors.primaryText} style={{ marginRight: 6 }} />
-                      <Text style={[styles.statusBtnText, { color: colors.textSecondary }]}>Current Plan</Text>
+                      <Text style={[styles.statusBtnText, { color: colors.textSecondary }]}>
+                        {showTrialStatus
+                          ? `Pro (Trial)${formattedTrialExpiry ? ` · Ends ${formattedTrialExpiry}` : ""}`
+                          : "Current Plan"}
+                      </Text>
                     </View>
                   ) : tierItem.id === "free" ? (
                     <View style={[styles.statusBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
@@ -188,18 +186,13 @@ export default function SubscriptionScreen() {
                     </View>
                   ) : (
                     <TouchableOpacity
-                      style={[styles.actionBtn, { backgroundColor: isDark ? colors.primary : colors.primaryDark }, isTierLoading && styles.btnDisabled]}
-                      onPress={() => handleUpgrade(tierItem.id as "pro" | "athlete")}
-                      disabled={Boolean(loadingTier)}
+                      style={[styles.actionBtn, { backgroundColor: isDark ? colors.primary : colors.primaryDark }]}
+                      onPress={handleUpgrade}
                       activeOpacity={0.85}
                     >
-                      {isTierLoading ? (
-                        <ActivityIndicator size="small" color={isDark ? colors.background : colors.surface} />
-                      ) : (
-                        <Text style={[styles.actionBtnText, { color: isDark ? colors.background : colors.surface }]}>
-                          Upgrade to {tierItem.name} — {tierItem.price}/mo
-                        </Text>
-                      )}
+                      <Text style={[styles.actionBtnText, { color: isDark ? colors.background : colors.surface }]}>
+                        Upgrade on Web Portal — {tierItem.price}/mo
+                      </Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -219,7 +212,24 @@ export default function SubscriptionScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1 },
+  headerSpacer: { width: 38 },
   backBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  inlineErrorBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 16,
+  },
+  inlineErrorText: {
+    flex: 1,
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 13,
+    lineHeight: 18,
+  },
   headerTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17, letterSpacing: -0.2 },
   scrollBody: { paddingHorizontal: 20, paddingTop: 20 },
   hero: { alignItems: "center", marginBottom: 20 },

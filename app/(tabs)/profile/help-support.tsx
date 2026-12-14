@@ -124,7 +124,7 @@ export default function HelpSupportScreen() {
             <View
               style={[
                 styles.iconCircle,
-                { backgroundColor: isDark ? "rgba(16, 185, 129, 0.14)" : "rgba(22, 163, 74, 0.1)" },
+                { backgroundColor: colors.primarySoft },
               ]}
             >
               <Ionicons name="help-circle-outline" size={20} color={colors.primaryText} />

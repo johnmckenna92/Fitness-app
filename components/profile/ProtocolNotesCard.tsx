@@ -33,19 +33,19 @@ export function ProtocolNotesCard({
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
-          <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="document-text-outline" size={18} color={colors.primary} />
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Notes & Protocol Guidelines</Text>
         </View>
 
         {isTrainerLinked ? (
-          <View style={[styles.pill, { backgroundColor: isDark ? "rgba(34, 197, 94, 0.15)" : "rgba(34, 197, 94, 0.12)", borderColor: isDark ? "rgba(34, 197, 94, 0.4)" : "#22c55e" }]}>
-            <Ionicons name="shield-checkmark" size={11} color="#22c55e" style={{ marginRight: 4 }} />
-            <Text style={[styles.pillText, { color: "#22c55e" }]}>PRESCRIBED BY COACH</Text>
+          <View style={[styles.pill, { backgroundColor: colors.primaryMuted, borderColor: colors.primaryBorder }]}>
+            <Ionicons name="shield-checkmark" size={11} color={colors.primaryText} style={{ marginRight: 4 }} />
+            <Text style={[styles.pillText, { color: colors.primaryText }]}>PRESCRIBED BY COACH</Text>
           </View>
         ) : isProUser ? (
-          <View style={[styles.pill, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)", borderColor: colors.primary }]}>
+          <View style={[styles.pill, { backgroundColor: colors.primaryMuted, borderColor: colors.primary }]}>
             <Ionicons name="star" size={11} color={colors.primaryText} style={{ marginRight: 4 }} />
             <Text style={[styles.pillText, { color: colors.primaryText }]}>PRO ATHLETE</Text>
           </View>
@@ -93,7 +93,7 @@ export function ProtocolNotesCard({
             </Text>
             {onScanPlan && (
               <TouchableOpacity
-                style={[styles.scanBtn, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.12)" : "rgba(74, 222, 128, 0.08)", borderColor: colors.primary }]}
+                style={[styles.scanBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
                 onPress={onScanPlan}
                 disabled={isScanning}
                 activeOpacity={0.7}

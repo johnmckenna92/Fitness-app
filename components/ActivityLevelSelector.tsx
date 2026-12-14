@@ -175,7 +175,7 @@ export function ActivityLevelSelector({
 
         <View style={styles.header}>
           <View style={styles.headerTitleRow}>
-            <View style={[styles.iconCircle, { backgroundColor: isDark ? 'rgba(74, 222, 128, 0.15)' : 'rgba(74, 222, 128, 0.12)' }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="fitness-outline" size={20} color={colors.primary} />
             </View>
             <View style={{ flex: 1 }}>
@@ -209,7 +209,7 @@ export function ActivityLevelSelector({
                   styles.optionCard,
                   {
                     backgroundColor: isSelected
-                      ? (isDark ? 'rgba(74, 222, 128, 0.12)' : 'rgba(74, 222, 128, 0.08)')
+                      ? colors.primarySoft
                       : (isDark ? colors.background : '#f8fafc'),
                     borderColor: isSelected ? colors.primary : colors.borderSubtle,
                   },

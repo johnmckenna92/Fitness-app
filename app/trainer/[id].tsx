@@ -227,9 +227,7 @@ export default function TrainerBioScreen() {
               style={[
                 styles.badge,
                 {
-                  backgroundColor: isDark
-                    ? "rgba(16, 185, 129, 0.15)"
-                    : "rgba(16, 185, 129, 0.1)",
+                  backgroundColor: colors.primaryMuted,
                 },
               ]}
             >

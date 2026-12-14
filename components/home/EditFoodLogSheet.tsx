@@ -188,9 +188,9 @@ export function EditFoodLogSheet({
                 key={slot}
                 onPress={() => setMealType(slot)}
                 activeOpacity={0.75}
-                style={[styles.mealChip, { backgroundColor: active ? (isDark ? "rgba(16, 185, 129, 0.18)" : "#059669") : colors.surfaceSubtle, borderColor: active ? colors.primary : colors.borderSubtle }]}
+                style={[styles.mealChip, { backgroundColor: active ? (isDark ? `${colors.primary}2E` : colors.primary) : colors.surfaceSubtle, borderColor: active ? colors.primary : colors.borderSubtle }]}
               >
-                <Text style={[styles.mealChipText, { color: active ? (isDark ? "#34d399" : "#ffffff") : colors.textSecondary }]}>
+                <Text style={[styles.mealChipText, { color: active ? (isDark ? colors.primaryText : "#ffffff") : colors.textSecondary }]}>
                   {slot}
                 </Text>
               </TouchableOpacity>

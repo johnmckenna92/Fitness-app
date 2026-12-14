@@ -119,11 +119,11 @@ export function TrainerBrandingCard({
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
       <View style={styles.headerRow}>
-        <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
+        <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
           <Ionicons name="ribbon-outline" size={18} color={colors.primary} />
         </View>
         <Text style={[styles.cardTitle, { color: colors.text }]}>Assigned Coach & Protocol</Text>
-        <View style={[styles.activeTag, { backgroundColor: isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(16, 185, 129, 0.1)" }]}>
+        <View style={[styles.activeTag, { backgroundColor: colors.primaryMuted }]}>
           <Text style={{ color: colors.success, fontSize: 10, fontWeight: "800" }}>ACTIVE</Text>
         </View>
       </View>
@@ -205,14 +205,12 @@ export function TrainerBrandingCard({
           style={[
             styles.proBadge,
             {
-              backgroundColor: isDark
-                ? "rgba(34, 197, 94, 0.15)"
-                : "rgba(34, 197, 94, 0.12)",
+              backgroundColor: colors.primaryMuted,
             },
           ]}
         >
-          <Ionicons name="shield-checkmark" size={10} color="#22c55e" />
-          <Text style={[styles.proText, { color: "#22c55e" }]}>Prescribed by Coach</Text>
+          <Ionicons name="shield-checkmark" size={10} color={colors.primaryText} />
+          <Text style={[styles.proText, { color: colors.primaryText }]}>Prescribed by Coach</Text>
         </View>
       </View>
 

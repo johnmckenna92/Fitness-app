@@ -51,7 +51,7 @@ const RecipeGridItem = memo(function RecipeGridItem({
   const coverImage = typeof rawCover === "string" && rawCover.trim().length > 0 ? rawCover.trim() : null;
   const timeFormatted = getCombinedTotalTime(recipe.prep_time, recipe.cook_time, recipe.total_time);
   const { calories, protein } = getMacrosPerServing(recipe);
-  const actionTextColor = isDark ? colors.background : colors.text;
+  const actionTextColor = colors.onPrimary;
 
   return (
     <View
@@ -108,7 +108,7 @@ const RecipeGridItem = memo(function RecipeGridItem({
           )}
 
           {typeof recipe.similarity === "number" && recipe.similarity > 0 && (
-            <View style={[styles.cookTimeTag, { right: 8, left: undefined, backgroundColor: "rgba(16, 185, 129, 0.9)" }]}>
+            <View style={[styles.cookTimeTag, { right: 8, left: undefined, backgroundColor: colors.primary }]}>
               <Ionicons name="checkmark-circle-outline" size={11} color="#ffffff" />
               <Text style={[styles.cookTimeTagText, { color: "#ffffff", fontWeight: "800", marginLeft: 3 }]}>
                 {Math.round(recipe.similarity * 100)}% Match
@@ -141,8 +141,8 @@ const RecipeGridItem = memo(function RecipeGridItem({
                   styles.macroPill,
                   styles.proteinPill,
                   {
-                    backgroundColor: isDark ? "rgba(74, 222, 128, 0.12)" : "rgba(74, 222, 128, 0.1)",
-                    borderColor: isDark ? "rgba(74, 222, 128, 0.3)" : "rgba(74, 222, 128, 0.25)",
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
                   },
                 ]}
               >
@@ -232,7 +232,7 @@ export function RecipeCatalog({
 }
 
 const styles = StyleSheet.create({
-  listContainer: { paddingHorizontal: 16, paddingBottom: 40 },
+  listContainer: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 40 },
   emptyListContainer: { flexGrow: 1, justifyContent: "center" },
   card: {
     width: ITEM_WIDTH,

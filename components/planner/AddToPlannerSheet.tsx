@@ -66,7 +66,7 @@ export function AddToPlannerSheet({
   };
 
   const macros = recipe ? getMacrosPerServing(recipe) : { calories: 0, protein: 0 };
-  const ctaTextColor = colors.background;
+  const ctaTextColor = colors.onPrimary;
 
   const handleConfirm = async () => {
     if (!recipe || isSubmitting || selectedDays.length === 0) return;

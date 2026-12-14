@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { Bell, RefreshCw, Scale } from "lucide-react-native";
+import { Bell, Scale } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
@@ -16,7 +16,6 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WidgetRenderer from "../../components/home/WidgetRenderer";
 import { QuickStartCard } from "../../components/home/QuickStartCard";
-import { QuickWeightLogSheet } from "../../components/home/QuickWeightLogSheet";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
@@ -42,6 +41,7 @@ export default function CommandCenterScreen() {
     syncHealth,
     isLoadingConfig,
     selectedDate,
+    syncCalendarDayOnResume,
     loadDailyLogsForDate,
     loadWeightLogsForDate,
     prefetchAdjacentDays,
@@ -50,7 +50,6 @@ export default function CommandCenterScreen() {
   const [needsCalibration, setNeedsCalibration] = useState(false);
   const [localWeighInDays, setLocalWeighInDays] = useState<number[] | null>(null);
   const [hasLoggedWeightToday, setHasLoggedWeightToday] = useState<boolean>(true);
-  const [isWeightSheetOpen, setIsWeightSheetOpen] = useState(false);
   const [quickStartRefresh, setQuickStartRefresh] = useState(0);
 
   useEffect(() => {
@@ -147,6 +146,7 @@ export default function CommandCenterScreen() {
       "change",
       (nextAppState: AppStateStatus) => {
         if (nextAppState === "active") {
+          syncCalendarDayOnResume();
           fetchDynamicConfig(profile?.trainer_id);
           if (profile?.id) {
             const currentSelectedDate = useAppStore.getState().selectedDate;
@@ -163,7 +163,7 @@ export default function CommandCenterScreen() {
     return () => {
       subscription.remove();
     };
-  }, [profile?.id, profile?.trainer_id, profile?.step_goal, fetchDynamicConfig, syncHealth, loadDailyLogsForDate, loadWeightLogsForDate, fetchUnreadBadge, checkWeighInStatus]);
+  }, [profile?.id, profile?.trainer_id, profile?.step_goal, syncCalendarDayOnResume, fetchDynamicConfig, syncHealth, loadDailyLogsForDate, loadWeightLogsForDate, fetchUnreadBadge, checkWeighInStatus]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -237,7 +237,7 @@ export default function CommandCenterScreen() {
             style={[
               styles.headerIconBtn,
               {
-                backgroundColor: isDark ? "rgba(16, 185, 129, 0.14)" : "rgba(22, 163, 74, 0.1)",
+                backgroundColor: colors.primarySoft,
                 borderColor: colors.primary,
               },
             ]}
@@ -284,9 +284,7 @@ export default function CommandCenterScreen() {
                 style={[
                   styles.weighInIconCircle,
                   {
-                    backgroundColor: isDark
-                      ? "rgba(74, 222, 128, 0.14)"
-                      : "rgba(16, 185, 129, 0.12)",
+                    backgroundColor: colors.primarySoft,
                   },
                 ]}
               >
@@ -306,13 +304,13 @@ export default function CommandCenterScreen() {
             </View>
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={() => setIsWeightSheetOpen(true)}
+              onPress={() => router.push("/weight" as any)}
               style={[styles.weighInBtn, { backgroundColor: colors.primary }]}
             >
               <Text
                 style={[
                   styles.weighInBtnText,
-                  { color: isDark ? colors.background : colors.text },
+                  { color: isDark ? colors.background : "#ffffff" },
                 ]}
               >
                 Log Weight
@@ -361,50 +359,9 @@ export default function CommandCenterScreen() {
         {/* Slim Collapsible Quick Start Card */}
         <QuickStartCard profile={profile} refreshTrigger={quickStartRefresh} />
 
-        {/* Compact Fix My Meal Entry Point */}
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={() => router.push("/fix-meal" as any)}
-          style={[
-            styles.fixMealCard,
-            { backgroundColor: colors.card, borderColor: colors.cardBorder },
-          ]}
-        >
-          <View
-            style={[
-              styles.fixMealIcon,
-              {
-                backgroundColor: isDark
-                  ? "rgba(74, 222, 128, 0.14)"
-                  : "rgba(16, 185, 129, 0.12)",
-              },
-            ]}
-          >
-            <RefreshCw size={16} color={colors.primaryText} />
-          </View>
-          <View style={styles.fixMealTextGroup}>
-            <Text style={[styles.fixMealTitle, { color: colors.text }]} numberOfLines={1}>
-              Fix My Meal
-            </Text>
-            <Text style={[styles.fixMealSub, { color: colors.textSecondary }]} numberOfLines={1}>
-              Re-engineer any meal for higher protein
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-        </TouchableOpacity>
-
-        {/* Primary Dashboard Widgets (Day selector, daily targets, insights, meal breakdown, weight, steps) */}
+        {/* Primary Dashboard Widgets (Day selector, daily targets, meal breakdown, Fix My Meal, weight, steps) */}
         <WidgetRenderer />
       </ScrollView>
-      <QuickWeightLogSheet
-        visible={isWeightSheetOpen}
-        onClose={() => setIsWeightSheetOpen(false)}
-        selectedDate={selectedDate}
-        onSaved={() => {
-          setHasLoggedWeightToday(true);
-        }}
-      />
-
     </View>
   );
 }
@@ -424,13 +381,11 @@ const styles = StyleSheet.create({
   headerSubtitle: {
     fontFamily: FONT_FAMILY.extrabold,
     fontSize: 11,
-    color: "#10b981",
     letterSpacing: 1.5,
   },
   headerTitle: {
     fontFamily: FONT_FAMILY.extrabold,
     fontSize: 24,
-    color: "#f8fafc",
     marginTop: 2,
     letterSpacing: -0.5,
   },
@@ -611,34 +566,5 @@ const styles = StyleSheet.create({
   coachBannerSubtitle: {
     fontSize: 12,
     marginTop: 2,
-  },
-  fixMealCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: 18,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 16,
-    gap: 12,
-  },
-  fixMealIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  fixMealTextGroup: {
-    flex: 1,
-    gap: 1,
-  },
-  fixMealTitle: {
-    fontFamily: FONT_FAMILY.extrabold,
-    fontSize: 14,
-  },
-  fixMealSub: {
-    fontFamily: FONT_FAMILY.regular,
-    fontSize: 12,
   },
 });

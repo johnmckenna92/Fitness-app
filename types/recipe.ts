@@ -1,7 +1,10 @@
+export type RecipeSource = "macrostack_catalog" | "user_custom" | "local" | string;
+
 export interface UnifiedRecipe {
   id: string | number;
+  slug?: string | null;
   user_id?: string | null;
-  source?: "local" | "fatsecret";
+  source?: RecipeSource;
   name?: string;
   title?: string;
   image_url?: string | null;
@@ -14,30 +17,36 @@ export interface UnifiedRecipe {
   // Extended / optional fields for rich UI & backwards compatibility
   images?: string[];
   tags?: string[];
+  meal_types?: string[];
+  allergens?: string[];
   ingredients?: string[];
   ingredient_quantities?: string[];
   instructions?: string[];
   servings?: number;
   cook_time?: string;
   total_time?: string;
-  description?: string;
+  description?: string | null;
   badgeText?: string;
   badgeType?: "success" | "warning";
   has_valid_image?: boolean;
   created_at?: string;
+  updated_at?: string;
   similarity?: number;
 }
 
 export interface Recipe {
   id: number | string;
+  slug?: string | null;
   user_id?: string | null;
   title: string;
   name?: string;
-  source?: "local" | "fatsecret";
+  source?: RecipeSource;
 
-  // Native JSONB columns parsed as string arrays
+  // Array & JSONB columns parsed as string arrays
   images: string[];
   tags: string[];
+  meal_types?: string[];
+  allergens?: string[];
   ingredients: string[];
   ingredient_quantities: string[];
   instructions: string[];
@@ -61,11 +70,12 @@ export interface Recipe {
 
   // Optional extensions & backwards compatibility
   image_url?: string;
-  description?: string;
+  description?: string | null;
   badgeText?: string;
   badgeType?: "success" | "warning";
   has_valid_image?: boolean;
   created_at?: string;
+  updated_at?: string;
   similarity?: number;
 }
 

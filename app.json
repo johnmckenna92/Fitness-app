@@ -26,9 +26,11 @@
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.health.READ_STEPS",
-        "android.permission.health.READ_ACTIVE_CALORIES_BURNED"
+        "android.permission.health.READ_ACTIVE_CALORIES_BURNED",
+        "android.permission.RECORD_AUDIO"
       ],
-      "package": "uk.co.macrostack.app"
+      "package": "uk.co.macrostack.app",
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "bundler": "metro",
@@ -91,8 +93,9 @@
         }
       },
       "eas": {
-        "projectId": "666fd616-a95c-421b-92bb-f203002f9d71"
+        "projectId": "113d08a9-9306-4a6e-81c2-213cc0c441d3"
       }
-    }
+    },
+    "owner": "jjmckenna1992"
   }
 }

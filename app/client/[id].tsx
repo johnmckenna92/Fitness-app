@@ -158,8 +158,8 @@ export default function ClientDetailScreen() {
                 </Text>
               </View>
               {shoppingSummary && (
-                <View style={[styles.adherenceBadge, { backgroundColor: shoppingSummary.adherenceRate >= 80 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(234, 179, 8, 0.15)' }]}>
-                  <Text style={[styles.adherenceBadgeText, { color: shoppingSummary.adherenceRate >= 80 ? '#10b981' : '#eab308' }]}>
+                <View style={[styles.adherenceBadge, { backgroundColor: shoppingSummary.adherenceRate >= 80 ? colors.primaryMuted : 'rgba(234, 179, 8, 0.15)' }]}>
+                  <Text style={[styles.adherenceBadgeText, { color: shoppingSummary.adherenceRate >= 80 ? colors.primaryText : '#eab308' }]}>
                     {shoppingSummary.adherenceRate}% ADHERENCE
                   </Text>
                 </View>

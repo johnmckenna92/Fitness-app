@@ -60,7 +60,7 @@ function sameStringSet(a: string[], b: string[]): boolean {
 export default function NutritionalTargetsScreen() {
   const router = useRouter();
   const navigation = useNavigation();
-  const { profile, session, refreshProfile, suppressLockForPicker, isPro } =
+  const { profile, session, refreshProfile, suppressLockForPicker } =
     useAuth();
   const { colors, isDark } = useTheme();
   const { hasFeature, isActiveTrainerLinked } = useEntitlements();
@@ -84,18 +84,8 @@ export default function NutritionalTargetsScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [isExtractingPT, setIsExtractingPT] = useState(false);
 
-  const rawTier = (
-    profile?.subscription_tier ||
-    profile?.subscription_status ||
-    ""
-  ).toLowerCase();
-  const userTier: "CORE" | "PRO" | "ATHLETE" =
-    rawTier === "athlete"
-      ? "ATHLETE"
-      : rawTier === "pro" || isPro || profile?.is_pro
-        ? "PRO"
-        : "CORE";
-  const isProUser = userTier === "ATHLETE" || userTier === "PRO";
+  const { hasProAccess: isProUser } = useEntitlements();
+  const userTier: "CORE" | "PRO" = isProUser ? "PRO" : "CORE";
   const isTrainerLinked = isActiveTrainerLinked;
   const isCoachLocked = Boolean(
     isActiveTrainerLinked && !(profile as any)?.self_managed_macros,
@@ -494,9 +484,7 @@ export default function NutritionalTargetsScreen() {
                 style={[
                   styles.iconCircle,
                   {
-                    backgroundColor: isDark
-                      ? "rgba(74, 222, 128, 0.15)"
-                      : "rgba(74, 222, 128, 0.12)",
+                    backgroundColor: colors.primaryMuted,
                   },
                 ]}
               >
@@ -515,9 +503,7 @@ export default function NutritionalTargetsScreen() {
                 style={[
                   styles.proBadge,
                   {
-                    backgroundColor: isDark
-                      ? "rgba(16, 185, 129, 0.15)"
-                      : "rgba(16, 185, 129, 0.1)",
+                    backgroundColor: colors.primaryMuted,
                   },
                 ]}
               >
@@ -557,11 +543,11 @@ export default function NutritionalTargetsScreen() {
                     {
                       backgroundColor: isSelected
                         ? isDark
-                          ? "rgba(16, 185, 129, 0.15)"
-                          : "#059669"
+                          ? colors.primaryMuted
+                          : colors.primary
                         : colors.surfaceSubtle,
                       borderColor: isSelected
-                        ? "#10b981"
+                        ? colors.primary
                         : colors.cardBorder,
                     },
                   ]}
@@ -572,8 +558,8 @@ export default function NutritionalTargetsScreen() {
                       {
                         color: isSelected
                           ? isDark
-                            ? "#34d399"
-                            : "#ffffff"
+                            ? colors.primaryText
+                            : colors.onPrimary
                           : colors.textSecondary,
                       },
                     ]}
@@ -650,9 +636,7 @@ export default function NutritionalTargetsScreen() {
                 style={[
                   styles.iconCircle,
                   {
-                    backgroundColor: isDark
-                      ? "rgba(74, 222, 128, 0.15)"
-                      : "rgba(74, 222, 128, 0.12)",
+                    backgroundColor: colors.primaryMuted,
                   },
                 ]}
               >
@@ -670,9 +654,7 @@ export default function NutritionalTargetsScreen() {
               style={[
                 styles.proBadge,
                 {
-                  backgroundColor: isDark
-                    ? "rgba(74, 222, 128, 0.15)"
-                    : "rgba(74, 222, 128, 0.1)",
+                  backgroundColor: colors.primaryMuted,
                 },
               ]}
             >
@@ -719,9 +701,9 @@ export default function NutritionalTargetsScreen() {
               style={[
                 styles.ptScanBtn,
                 {
-                  backgroundColor: isDark ? "#171717" : "#059669",
+                  backgroundColor: isDark ? colors.surface : colors.primary,
                   borderWidth: 1,
-                  borderColor: "#10b981",
+                  borderColor: colors.primary,
                 },
                 isExtractingPT && { opacity: 0.6 },
               ]}
@@ -750,9 +732,9 @@ export default function NutritionalTargetsScreen() {
               style={[
                 styles.ptScanBtn,
                 {
-                  backgroundColor: isDark ? "#171717" : "#059669",
+                  backgroundColor: isDark ? colors.surface : colors.primary,
                   borderWidth: 1,
-                  borderColor: "#10b981",
+                  borderColor: colors.primary,
                 },
               ]}
               onPress={() => router.push("/upgrade" as any)}
@@ -775,9 +757,9 @@ export default function NutritionalTargetsScreen() {
           style={[
             styles.saveBtn,
             {
-              backgroundColor: isDark ? "#171717" : "#059669",
+              backgroundColor: isDark ? colors.surface : colors.primary,
               borderWidth: 1,
-              borderColor: "#10b981",
+              borderColor: colors.primary,
             },
           ]}
           onPress={handleSave}

@@ -189,7 +189,6 @@ export default function AccountSecurityScreen() {
   const handleLinkCoach = () => {
     const cleanSuffix = inviteCode
       .replace(/^MS-/i, "")
-      .replace(/^KL-/i, "")
       .replace(/[^A-Za-z0-9]/g, "")
       .toUpperCase()
       .trim();
@@ -258,7 +257,7 @@ export default function AccountSecurityScreen() {
         {/* COACH LINKAGE SECTION */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardHeader}>
-            <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="link-outline" size={18} color={colors.primary} />
             </View>
             <Text style={[styles.cardTitle, { color: colors.text }]}>Coach Linkage</Text>
@@ -306,7 +305,7 @@ export default function AccountSecurityScreen() {
 
                 <View style={styles.inputRow}>
                   <View style={[styles.lockedInputContainer, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
-                    <View style={[styles.prefixBadge, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.12)" : "rgba(16, 185, 129, 0.08)", borderRightColor: colors.borderSubtle }]}>
+                    <View style={[styles.prefixBadge, { backgroundColor: colors.primarySoft, borderRightColor: colors.borderSubtle }]}>
                       <Text style={[styles.prefixText, { color: colors.primary }]}>MS-</Text>
                     </View>
                     <TextInput
@@ -317,7 +316,6 @@ export default function AccountSecurityScreen() {
                       onChangeText={(text) => {
                         const clean = text
                           .replace(/^MS-/i, "")
-                          .replace(/^KL-/i, "")
                           .replace(/[^A-Za-z0-9]/g, "")
                           .toUpperCase()
                           .slice(0, 12);
@@ -349,7 +347,7 @@ export default function AccountSecurityScreen() {
         {/* BIOMETRICS & APP LOCK */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardHeader}>
-            <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="finger-print-outline" size={18} color={colors.primary} />
             </View>
             <View style={{ flex: 1 }}>
@@ -372,7 +370,7 @@ export default function AccountSecurityScreen() {
         {/* SESSION ACTIONS */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardHeader}>
-            <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="log-out-outline" size={18} color={colors.primary} />
             </View>
             <Text style={[styles.cardTitle, { color: colors.text }]}>Session</Text>

@@ -14,7 +14,8 @@ import {
 
 export type StepsRAGStatus = "red" | "amber" | "green";
 
-const LOCAL_STEPS_STORAGE_KEY = "@kineticlab_local_steps_cache";
+const LOCAL_STEPS_STORAGE_KEY = "@macrostack_local_steps_cache";
+const LEGACY_LOCAL_STEPS_STORAGE_KEY = "@kineticlab_local_steps_cache";
 const BACKFILL_DATE_STORAGE_KEY = "@macrostack_hc_backfill_date";
 
 function getLocalDateString(now: Date = new Date()): string {
@@ -89,8 +90,28 @@ export function calculateStepsRAG(
  */
 export async function getLocalDeviceSteps(
   options: { interactive?: boolean; userId?: string } = {}
-): Promise<{ steps: number; calories: number; status: WearableSyncStatus; error?: string }> {
+): Promise<{
+  steps: number;
+  calories: number;
+  status: WearableSyncStatus;
+  dataOrigins?: string[];
+  error?: string;
+}> {
   try {
+    if (options.userId) {
+      const todayStr = getLocalDateString();
+      const legacyKey = `${LEGACY_LOCAL_STEPS_STORAGE_KEY}_${options.userId}_${todayStr}`;
+      const newKey = `${LOCAL_STEPS_STORAGE_KEY}_${options.userId}_${todayStr}`;
+      const legacyCached = await AsyncStorage.getItem(legacyKey);
+      if (legacyCached !== null) {
+        const existingNew = await AsyncStorage.getItem(newKey);
+        if (existingNew === null) {
+          await AsyncStorage.setItem(newKey, legacyCached);
+        }
+        await AsyncStorage.removeItem(legacyKey);
+      }
+    }
+
     const liveData: WearableSyncResult = await fetchLiveWearableData(options);
 
     // Cache locally on device strictly for offline / fast read.
@@ -107,6 +128,7 @@ export async function getLocalDeviceSteps(
       steps: liveData.steps || 0,
       calories: liveData.calories || 0,
       status: liveData.status,
+      dataOrigins: liveData.dataOrigins,
       error: liveData.error,
     };
   } catch (err: any) {
@@ -147,9 +169,16 @@ export async function syncHealthRAGToCloud(
   steps: number;
   dailySteps: Record<string, number>;
   status: WearableSyncStatus;
+  dataOrigins: string[];
   error?: string;
 }> {
-  const { steps: localSteps, status, error: syncError } = await getLocalDeviceSteps({
+  const {
+    steps: localSteps,
+    calories: localCalories,
+    status,
+    dataOrigins = [],
+    error: syncError,
+  } = await getLocalDeviceSteps({
     ...options,
     userId,
   });
@@ -157,11 +186,18 @@ export async function syncHealthRAGToCloud(
   // If wearable sync did not succeed (e.g. permission_required, sdk_unavailable, or error),
   // NEVER compute a synthetic 'red' RAG status or push false non-compliance data to Supabase!
   if (status !== "synced") {
-    return { rag: null, steps: localSteps, dailySteps: {}, status, error: syncError };
+    return {
+      rag: null,
+      steps: localSteps,
+      dailySteps: {},
+      status,
+      dataOrigins: [],
+      error: syncError,
+    };
   }
 
   const todayDate = getLocalDateString();
-  let cache = await recordTodayActivitySample(localSteps, 0, new Date(), userId);
+  let cache = await recordTodayActivitySample(localSteps, localCalories, new Date(), userId);
 
   try {
     const backfillMarkerKey = `${BACKFILL_DATE_STORAGE_KEY}_${userId}`;
@@ -206,7 +242,14 @@ export async function syncHealthRAGToCloud(
     console.error("[HealthSync] Failed to sync RAG status:", err);
   }
 
-  return { rag: ragStatus, steps: localSteps, dailySteps, status: "synced", error: syncError };
+  return {
+    rag: ragStatus,
+    steps: localSteps,
+    dailySteps,
+    status: "synced",
+    dataOrigins,
+    error: syncError,
+  };
 }
 
 

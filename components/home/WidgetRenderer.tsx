@@ -1,5 +1,10 @@
+import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
+import { RefreshCw } from "lucide-react-native";
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { FONT_FAMILY } from "../../constants/Typography";
+import { useTheme } from "../../ctx/ThemeContext";
 import { FeatureKey, useEntitlements } from "../../hooks/useEntitlements";
 import { UIWidgetConfig, useAppStore } from "../../store/useAppStore";
 import ActiveShopWidget from "./ActiveShopWidget";
@@ -38,6 +43,13 @@ const ADDON_ALIAS_MAP: Record<string, FeatureKey> = {
   smart_label_scanner: "smart_label_scanner",
   recipe_ocr: "smart_label_scanner",
   web_recipe_importer: "web_recipe_importer",
+  ai_meal_planner: "ai_meal_planner",
+  grocery_analytics: "grocery_analytics",
+  telemetry_flags: "telemetry_flags",
+  push_triggers: "push_triggers",
+  smart_kitchen: "smart_kitchen",
+  coach_automation: "coach_automation",
+  adaptive_performance: "adaptive_performance",
 };
 
 interface ErrorBoundaryProps {
@@ -83,6 +95,40 @@ class WidgetErrorBoundary extends React.Component<
   }
 }
 
+function FixMealEntryCard() {
+  const { colors, isDark } = useTheme();
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => router.push("/fix-meal" as any)}
+      style={[
+        styles.fixMealCard,
+        { backgroundColor: colors.card, borderColor: colors.cardBorder },
+      ]}
+    >
+      <View
+        style={[
+          styles.fixMealIcon,
+          {
+            backgroundColor: colors.primarySoft,
+          },
+        ]}
+      >
+        <RefreshCw size={16} color={colors.primaryText} />
+      </View>
+      <View style={styles.fixMealTextGroup}>
+        <Text style={[styles.fixMealTitle, { color: colors.text }]} numberOfLines={1}>
+          Fix My Meal
+        </Text>
+        <Text style={[styles.fixMealSub, { color: colors.textSecondary }]} numberOfLines={1}>
+          Re-engineer any meal for higher protein
+        </Text>
+      </View>
+      <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+    </TouchableOpacity>
+  );
+}
+
 export default function WidgetRenderer() {
   const { homeLayout, trainerAddOns, isLoadingConfig } = useAppStore();
   const { hasFeature, isActiveTrainerLinked } = useEntitlements();
@@ -101,6 +147,7 @@ export default function WidgetRenderer() {
     .filter((w: UIWidgetConfig) => {
       if (!w.visible) return false;
       if (w.type === "CookingModeBanner") return true;
+      if (w.requiredAddon === "bespoke_tile_editor") return true;
       if (w.requiredAddon) {
         const mappedFeature = ADDON_ALIAS_MAP[w.requiredAddon];
         return mappedFeature
@@ -110,6 +157,9 @@ export default function WidgetRenderer() {
       return true;
     })
     .sort((a: UIWidgetConfig, b: UIWidgetConfig) => a.order - b.order);
+
+  const hasMealBreakdown = visibleWidgets.some((w) => w.type === "MealBreakdownWidget");
+  let hasRenderedFixMeal = false;
 
   const renderedElements: React.ReactNode[] = [];
   for (let i = 0; i < visibleWidgets.length; i++) {
@@ -156,6 +206,27 @@ export default function WidgetRenderer() {
         </View>
       </WidgetErrorBoundary>
     );
+
+    if (widget.type === "MacrosWidget" && !hasMealBreakdown) {
+      renderedElements.push(
+        <WidgetErrorBoundary key="injected-meal-breakdown" widgetId="injected-meal-breakdown">
+          <View style={styles.widgetWrapper}>
+            <MealBreakdownWidget defaultExpanded={false} showRagBadges />
+          </View>
+        </WidgetErrorBoundary>
+      );
+      if (!hasRenderedFixMeal) {
+        hasRenderedFixMeal = true;
+        renderedElements.push(<FixMealEntryCard key="fix-meal-entry" />);
+      }
+    } else if (widget.type === "MealBreakdownWidget" && !hasRenderedFixMeal) {
+      hasRenderedFixMeal = true;
+      renderedElements.push(<FixMealEntryCard key="fix-meal-entry" />);
+    }
+  }
+
+  if (!hasRenderedFixMeal) {
+    renderedElements.push(<FixMealEntryCard key="fix-meal-entry" />);
   }
 
   return <View style={styles.container}>{renderedElements}</View>;
@@ -180,5 +251,33 @@ const styles = StyleSheet.create({
   centerContainer: {
     paddingVertical: 32,
     alignItems: "center",
+  },
+  fixMealCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  fixMealIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  fixMealTextGroup: {
+    flex: 1,
+    gap: 1,
+  },
+  fixMealTitle: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 14,
+  },
+  fixMealSub: {
+    fontFamily: FONT_FAMILY.regular,
+    fontSize: 12,
   },
 });

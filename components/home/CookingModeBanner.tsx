@@ -33,7 +33,7 @@ export default function CookingModeBanner() {
               <View
                 style={[
                   styles.iconCircle,
-                  { backgroundColor: isDark ? "rgba(16, 185, 129, 0.14)" : "rgba(22, 163, 74, 0.1)" },
+                  { backgroundColor: colors.primarySoft },
                 ]}
               >
                 <Ionicons name="flame-outline" size={16} color={colors.primaryText} />
@@ -47,7 +47,7 @@ export default function CookingModeBanner() {
               style={[
                 styles.proBadge,
                 {
-                  backgroundColor: isDark ? "rgba(16, 185, 129, 0.14)" : "rgba(22, 163, 74, 0.1)",
+                  backgroundColor: colors.primarySoft,
                   borderColor: colors.primary,
                 },
               ]}
@@ -89,7 +89,7 @@ export default function CookingModeBanner() {
           <View
             style={[
               styles.iconCircle,
-              { backgroundColor: isDark ? "rgba(16, 185, 129, 0.14)" : "rgba(22, 163, 74, 0.1)" },
+              { backgroundColor: colors.primarySoft },
             ]}
           >
             <Ionicons name="restaurant-outline" size={16} color={colors.primaryText} />

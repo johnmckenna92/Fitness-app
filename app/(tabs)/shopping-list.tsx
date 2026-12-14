@@ -4,13 +4,17 @@ import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
 import { CustomAlert, showAppAlert } from "../../components/CustomAlert";
+import { DailyInstanceView } from "../../components/planner/DailyInstanceView";
 import { PlannerView } from "../../components/planner/PlannerView";
 import { ShopView } from "../../components/planner/ShopView";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
+import { useEntitlements } from "../../hooks/useEntitlements";
 import { AisleGroup, optimizeShoppingList } from "../../lib/gemini";
+import { getOrGenerateDailyInstance } from "../../services/mealEngineService";
 import {
   aggregatePlannerIngredients,
   fetchSavedWeeklyPlans,
@@ -30,7 +34,7 @@ import {
   saveManualStaples,
   saveShoppingList,
 } from "../../services/shoppingListService";
-import { ChecklistSection, WeeklyMealPlan } from "../../types/database";
+import { ChecklistSection, ClientDailyMealInstance, WeeklyMealPlan } from "../../types/database";
 
 function autoGroupIngredientsByAisle(rawIngredients: string[]): ChecklistSection[] {
   const buckets: Record<string, string[]> = {
@@ -75,18 +79,24 @@ export default function PlannerAndShopScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const { profile } = useAuth();
   const { colors } = useTheme();
+  const { hasFeature } = useEntitlements();
+  const { targetDate, isTrainingDay, effectiveTargets } = useDailyBlueprint();
+  const hasMealPlannerAccess = hasFeature("ai_meal_planner");
   const userId = profile?.id;
 
-  const [activeSegment, setActiveSegment] = useState<"planner" | "shop">(
-    params.tab === "shop" ? "shop" : "planner"
+  const [activeSegment, setActiveSegment] = useState<"today" | "planner" | "shop">(
+    params.tab === "shop" ? "shop" : params.tab === "today" ? "today" : "planner"
   );
   const [prevTabParam, setPrevTabParam] = useState(params.tab);
   if (params.tab !== prevTabParam) {
     setPrevTabParam(params.tab);
-    if (params.tab === "shop" || params.tab === "planner") {
+    if (params.tab === "shop" || params.tab === "planner" || params.tab === "today") {
       setActiveSegment(params.tab);
     }
   }
+
+  const [dailyInstance, setDailyInstance] = useState<ClientDailyMealInstance | null>(null);
+  const [isLoadingDaily, setIsLoadingDaily] = useState(false);
 
   const weekStartDate = getWeekStartDate();
   const [plan, setPlan] = useState<WeeklyMealPlan>({
@@ -135,10 +145,33 @@ export default function PlannerAndShopScreen() {
     }
   }, [userId, weekStartDate]);
 
+  const refreshDailyInstance = useCallback(
+    async (forceRegenerate = false) => {
+      if (!userId || !hasMealPlannerAccess) return;
+      setIsLoadingDaily(true);
+      try {
+        const inst = await getOrGenerateDailyInstance({
+          userId,
+          dateStr: targetDate,
+          isTrainingDay,
+          effectiveTargets,
+          forceRegenerate,
+        });
+        setDailyInstance(inst);
+      } catch (err) {
+        console.warn("[planner-shop] Failed loading daily instance:", err);
+      } finally {
+        setIsLoadingDaily(false);
+      }
+    },
+    [userId, hasMealPlannerAccess, targetDate, isTrainingDay, effectiveTargets]
+  );
+
   useFocusEffect(
     useCallback(() => {
       void loadAllData();
-    }, [loadAllData])
+      void refreshDailyInstance(false);
+    }, [loadAllData, refreshDailyInstance])
   );
   const handleUpdateServings = async (mealId: string, nextServings: number) => {
     if (!userId) return;
@@ -295,7 +328,7 @@ export default function PlannerAndShopScreen() {
             { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
           ]}
         >
-          {(["planner", "shop"] as const).map((seg) => {
+          {(["today", "planner", "shop"] as const).map((seg) => {
             const active = activeSegment === seg;
             return (
               <TouchableOpacity
@@ -313,7 +346,7 @@ export default function PlannerAndShopScreen() {
                     { color: active ? ctaTextColor : colors.textSecondary },
                   ]}
                 >
-                  {seg === "planner" ? "Planner" : "Shop"}
+                  {seg === "today" ? "Today" : seg === "planner" ? "Planner" : "Shop"}
                 </Text>
               </TouchableOpacity>
             );
@@ -321,7 +354,16 @@ export default function PlannerAndShopScreen() {
         </View>
       </View>
 
-      {activeSegment === "planner" ? (
+      {activeSegment === "today" ? (
+        <DailyInstanceView
+          userId={userId || ""}
+          instance={dailyInstance}
+          isLoading={isLoadingDaily}
+          hasMealPlannerAccess={hasMealPlannerAccess}
+          onInstanceUpdated={setDailyInstance}
+          onRefresh={refreshDailyInstance}
+        />
+      ) : activeSegment === "planner" ? (
         <PlannerView
           plan={plan}
           savedPlans={savedPlans}

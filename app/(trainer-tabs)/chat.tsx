@@ -19,7 +19,7 @@ export default function TrainerChatScreen() {
 
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.emptyState}>
-            <View style={[styles.iconContainer, { backgroundColor: 'rgba(74, 222, 128, 0.1)' }]}>
+            <View style={[styles.iconContainer, { backgroundColor: colors.primarySoft }]}>
               <Ionicons name="chatbubbles-outline" size={32} color={colors.primary} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.text }]}>Inbox Clean</Text>

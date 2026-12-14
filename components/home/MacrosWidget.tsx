@@ -1,5 +1,5 @@
 import { router, useFocusEffect } from "expo-router";
-import { BarChart2, Info, Target } from "lucide-react-native";
+import { BarChart2, Info, Plus, Target } from "lucide-react-native";
 import React, { useCallback, useMemo, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -112,7 +112,7 @@ export default function MacrosWidget({ showRemaining = true, variant = "ring" }:
             style={[
               styles.dynamicPill,
               {
-                backgroundColor: isDark ? "rgba(16, 185, 129, 0.12)" : "rgba(22, 163, 74, 0.1)",
+                backgroundColor: colors.primarySoft,
                 borderColor: colors.primary,
                 marginBottom: 0,
               },
@@ -189,6 +189,28 @@ export default function MacrosWidget({ showRemaining = true, variant = "ring" }:
           );
         })}
       </View>
+
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={(e) => {
+          e.stopPropagation();
+          router.push("/(tabs)/log-food" as any);
+        }}
+        style={[
+          styles.logFoodCta,
+          { backgroundColor: colors.primary },
+        ]}
+      >
+        <Plus size={16} color={isDark ? colors.background : "#ffffff"} />
+        <Text
+          style={[
+            styles.logFoodCtaText,
+            { color: isDark ? colors.background : "#ffffff" },
+          ]}
+        >
+          Log Food
+        </Text>
+      </TouchableOpacity>
       </TouchableOpacity>
     </>
   );
@@ -231,4 +253,17 @@ const styles = StyleSheet.create({
   macroBarValue: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13, fontVariant: ["tabular-nums"] },
   macroTrack: { height: 7, borderRadius: 4, overflow: "hidden" },
   macroFill: { height: "100%", borderRadius: 4 },
+  logFoodCta: {
+    marginTop: 16,
+    height: 44,
+    borderRadius: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  logFoodCtaText: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 14,
+  },
 });

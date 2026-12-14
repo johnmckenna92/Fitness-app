@@ -76,3 +76,47 @@ export function isWeighInDueToday(
   const todayWeekday = now.getDay(); // 0 = Sun ... 6 = Sat
   return scheduledDays.includes(todayWeekday);
 }
+
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+
+export function formatWeighInWeekday(day: number): string {
+  return WEEKDAY_NAMES[((day % 7) + 7) % 7] ?? "Sunday";
+}
+
+export function normalizeWeighInTime(raw: string | null | undefined): string {
+  if (typeof raw === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  return "08:00";
+}
+
+export function resolveWeighInScheduleConfig(params: {
+  profile: Profile | null | undefined;
+  isActiveTrainerLinked: boolean;
+  hasProAccess: boolean;
+  localCustomDays?: number[] | null;
+}): { days: number[]; primaryDay: number; time: string } {
+  const { profile } = params;
+  const days = resolveWeighInDays(params);
+  const explicitDay =
+    typeof profile?.weigh_in_day === "number" &&
+    Number.isInteger(profile.weigh_in_day) &&
+    profile.weigh_in_day >= 0 &&
+    profile.weigh_in_day <= 6
+      ? profile.weigh_in_day
+      : null;
+
+  const primaryDay = explicitDay ?? days[0] ?? 0;
+  const effectiveDays = days.includes(primaryDay) ? days : [primaryDay, ...days];
+  const time = normalizeWeighInTime(profile?.weigh_in_time);
+
+  return { days: effectiveDays, primaryDay, time };
+}

@@ -146,7 +146,7 @@ export default function MealBreakdownWidget({
           <Utensils size={16} color={colors.primary} />
           <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>MEAL BREAKDOWN</Text>
         </View>
-        <TouchableOpacity onPress={() => router.push("/(tabs)/log-food" as any)} activeOpacity={0.8} style={[styles.logBtn, { backgroundColor: "rgba(16, 185, 129, 0.12)", borderColor: "rgba(16, 185, 129, 0.28)" }]}>
+        <TouchableOpacity onPress={() => router.push("/(tabs)/log-food" as any)} activeOpacity={0.8} style={[styles.logBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
           <Text style={[styles.logBtnText, { color: colors.primaryText }]}>Log Meal</Text>
         </TouchableOpacity>
       </View>

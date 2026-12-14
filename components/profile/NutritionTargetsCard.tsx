@@ -98,7 +98,7 @@ export function NutritionTargetsCard({
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
-          <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.12)" }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="nutrition-outline" size={18} color={colors.primary} />
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Nutritional Targets & Preferences</Text>
@@ -109,9 +109,7 @@ export function NutritionTargetsCard({
             style={[
               styles.managedBadge,
               {
-                backgroundColor: isDark
-                  ? "rgba(16, 185, 129, 0.15)"
-                  : "rgba(16, 185, 129, 0.1)",
+                backgroundColor: colors.primaryMuted,
               },
             ]}
           >
@@ -230,9 +228,7 @@ export function NutritionTargetsCard({
             style={[
               styles.managedBadge,
               {
-                backgroundColor: isDark
-                  ? "rgba(16, 185, 129, 0.15)"
-                  : "rgba(16, 185, 129, 0.1)",
+                backgroundColor: colors.primaryMuted,
               },
             ]}
           >
@@ -297,12 +293,12 @@ export function NutritionTargetsCard({
                 {
                   backgroundColor: isSelected
                     ? isDark
-                      ? "rgba(16, 185, 129, 0.15)"
-                      : "#059669"
+                      ? colors.primaryMuted
+                      : colors.primary
                     : isDark
                       ? colors.background
                       : "#f1f5f9",
-                  borderColor: isSelected ? "#10b981" : colors.borderSubtle,
+                  borderColor: isSelected ? colors.primary : colors.borderSubtle,
                 },
               ]}
               onPress={() => onToggleGoal(goal)}
@@ -314,8 +310,8 @@ export function NutritionTargetsCard({
                   {
                     color: isSelected
                       ? isDark
-                        ? "#34d399"
-                        : "#ffffff"
+                        ? colors.primaryText
+                        : colors.onPrimary
                       : colors.textSecondary,
                   },
                 ]}
@@ -326,7 +322,7 @@ export function NutritionTargetsCard({
                 <Ionicons
                   name="checkmark-circle"
                   size={18}
-                  color={isDark ? "#34d399" : "#ffffff"}
+                  color={isDark ? colors.primaryText : colors.onPrimary}
                 />
               ) : (
                 <Ionicons
@@ -345,7 +341,7 @@ export function NutritionTargetsCard({
       {/* Macro Flexibility Window */}
       <View style={styles.varianceHeader}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Ionicons name="speedometer-outline" size={15} color={isDark ? "#34d399" : "#15803d"} />
+          <Ionicons name="speedometer-outline" size={15} color={colors.primaryText} />
           <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>
             MACRO FLEXIBILITY WINDOW
           </Text>
@@ -355,9 +351,7 @@ export function NutritionTargetsCard({
             style={[
               styles.managedBadge,
               {
-                backgroundColor: isDark
-                  ? "rgba(16, 185, 129, 0.15)"
-                  : "rgba(16, 185, 129, 0.1)",
+                backgroundColor: colors.primaryMuted,
               },
             ]}
           >
@@ -365,7 +359,7 @@ export function NutritionTargetsCard({
             <Text style={[styles.managedBadgeText, { color: colors.success }]}>COACH MANAGED</Text>
           </View>
         ) : (
-          <View style={[styles.proBadge, { backgroundColor: isDark ? "rgba(74, 222, 128, 0.15)" : "rgba(74, 222, 128, 0.1)" }]}>
+          <View style={[styles.proBadge, { backgroundColor: colors.primaryMuted }]}>
             <Text style={[styles.proText, { color: colors.primary }]}>± {macroVariance}%</Text>
           </View>
         )}
@@ -381,7 +375,7 @@ export function NutritionTargetsCard({
           style={[styles.varianceBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-            <View style={[styles.iconCircle, { backgroundColor: isDark ? "rgba(16, 185, 129, 0.15)" : "rgba(16, 185, 129, 0.12)" }]}>
+            <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="analytics" size={18} color={colors.success} />
             </View>
             <View>
@@ -410,10 +404,10 @@ export function NutritionTargetsCard({
                   {
                     backgroundColor: isSelected
                       ? isDark
-                        ? "rgba(16, 185, 129, 0.15)"
-                        : "#059669"
+                        ? colors.primaryMuted
+                        : colors.primary
                       : colors.inputBg,
-                    borderColor: isSelected ? "#10b981" : colors.borderSubtle,
+                    borderColor: isSelected ? colors.primary : colors.borderSubtle,
                   },
                 ]}
                 onPress={() => onSelectVariance(v)}
@@ -425,8 +419,8 @@ export function NutritionTargetsCard({
                     {
                       color: isSelected
                         ? isDark
-                          ? "#34d399"
-                          : "#ffffff"
+                          ? colors.primaryText
+                          : colors.onPrimary
                         : colors.text,
                     },
                   ]}
@@ -467,7 +461,7 @@ export function NutritionTargetsCard({
                 {
                   backgroundColor: isSelected
                     ? isDark
-                      ? "rgba(16, 185, 129, 0.16)"
+                      ? colors.primarySoft
                       : colors.primary
                     : colors.surfaceSubtle,
                   borderColor: isSelected ? colors.primary : colors.borderSubtle,

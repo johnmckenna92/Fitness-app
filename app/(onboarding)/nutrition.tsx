@@ -280,7 +280,7 @@ export default function NutritionScreen() {
               return (
                 <TouchableOpacity
                   key={goal.id}
-                  style={[styles.goalCard, { backgroundColor: isSelected ? (isDark ? 'rgba(74, 222, 128, 0.08)' : 'rgba(74, 222, 128, 0.12)') : colors.surface, borderColor: isSelected ? colors.primary : colors.cardBorder }]}
+                  style={[styles.goalCard, { backgroundColor: isSelected ? colors.primarySoft : colors.surface, borderColor: isSelected ? colors.primary : colors.cardBorder }]}
                   onPress={() => toggleGoal(goal.id)}
                   activeOpacity={0.7}
                 >
@@ -304,7 +304,7 @@ export default function NutritionScreen() {
                 {isTrainerLinked ? (
           <View style={[styles.trainerCard, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
             <View style={styles.trainerHeaderRow}>
-              <View style={[styles.trainerIconCircle, { backgroundColor: 'rgba(74, 222, 128, 0.15)' }]}>
+              <View style={[styles.trainerIconCircle, { backgroundColor: colors.primaryMuted }]}>
                 <Ionicons name="shield-checkmark" size={24} color={colors.primary} />
               </View>
               <View style={{ flex: 1 }}>
@@ -337,7 +337,7 @@ export default function NutritionScreen() {
                         {
                           backgroundColor: isSelected
                             ? isDark
-                              ? 'rgba(16, 185, 129, 0.16)'
+                              ? colors.primarySoft
                               : colors.primary
                             : colors.surfaceSubtle,
                           borderColor: isSelected ? colors.primary : colors.borderSubtle,
@@ -465,9 +465,9 @@ export default function NutritionScreen() {
                 </Text>
 
                 {extractedSuccess && (
-                  <View style={styles.successBanner}>
-                    <Ionicons name="checkmark-circle" size={16} color="#34d399" />
-                    <Text style={styles.successBannerText}>Targets populated from coach document!</Text>
+                  <View style={[styles.successBanner, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}>
+                    <Ionicons name="checkmark-circle" size={16} color={colors.primaryText} />
+                    <Text style={[styles.successBannerText, { color: colors.primaryText }]}>Targets populated from coach document!</Text>
                   </View>
                 )}
 
@@ -564,17 +564,17 @@ export default function NutritionScreen() {
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.primaryBtn, { flex: 2 }]}
+            style={[styles.primaryBtn, { flex: 2, backgroundColor: colors.primary }]}
             onPress={handleCompleteSetup}
             disabled={isSubmitting}
             activeOpacity={0.8}
           >
             {isSubmitting ? (
-              <ActivityIndicator color={colors.background} size="small" />
+              <ActivityIndicator color={isDark ? colors.background : '#ffffff'} size="small" />
             ) : (
               <>
-                <Text style={styles.primaryBtnText}>Complete Setup</Text>
-                <Ionicons name="checkmark-done" size={20} color={colors.background} />
+                <Text style={[styles.primaryBtnText, { color: isDark ? colors.background : '#ffffff' }]}>Complete Setup</Text>
+                <Ionicons name="checkmark-done" size={20} color={isDark ? colors.background : '#ffffff'} />
               </>
             )}
           </TouchableOpacity>
@@ -636,13 +636,10 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 16,
   },
-  goalCardSelected: {
-    borderColor: "#10b981",
-    backgroundColor: 'rgba(74, 222, 128, 0.08)',
-  },
+  goalCardSelected: {},
   goalTextContainer: { flex: 1, paddingRight: 12 },
   goalTitle: { fontSize: 16, fontWeight: '700', color: '#f8fafc', marginBottom: 2 },
-  goalTitleSelected: { color: "#10b981" },
+  goalTitleSelected: {},
   goalDesc: { fontSize: 13, color: '#94a3b8' },
   textArea: {
     backgroundColor: '#171717',
@@ -655,9 +652,7 @@ const styles = StyleSheet.create({
     minHeight: 80,
   },
   proCard: {
-    backgroundColor: 'rgba(74, 222, 128, 0.08)',
     borderWidth: 1.5,
-    borderColor: "#10b981",
     borderRadius: 16,
     padding: 18,
     gap: 10,
@@ -668,7 +663,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   proBadge: {
-    backgroundColor: "#10b981",
     paddingVertical: 3,
     paddingHorizontal: 8,
     borderRadius: 6,
@@ -685,13 +679,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(52, 211, 153, 0.12)',
     borderWidth: 1,
-    borderColor: '#34d399',
     borderRadius: 8,
     padding: 10,
   },
-  successBannerText: { fontSize: 12, fontWeight: '600', color: '#34d399' },
+  successBannerText: { fontSize: 12, fontWeight: '600' },
   proButton: {
     backgroundColor: '#fbbf24',
     borderRadius: 12,
@@ -732,7 +724,6 @@ const styles = StyleSheet.create({
   },
   buttonRow: { flexDirection: 'row', gap: 12, marginTop: 4 },
   primaryBtn: {
-    backgroundColor: "#10b981",
     borderRadius: 14,
     paddingVertical: 16,
     paddingHorizontal: 20,
@@ -741,7 +732,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  primaryBtnText: { fontSize: 16, fontWeight: '700', color: '#0a0a0a' },
+  primaryBtnText: { fontSize: 16, fontWeight: '700' },
   secondaryBtn: {
     backgroundColor: '#171717',
     borderWidth: 1,

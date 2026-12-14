@@ -9,7 +9,10 @@ import { resetQuickStartState } from "../../../components/home/QuickStartCard";
 import { AppSettingsCard } from "../../../components/profile/AppSettingsCard";
 import { PermissionsAndAlertsCard } from "../../../components/profile/PermissionsAndAlertsCard";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
-import { openWearablePermissionsSettings } from "../../../utils/wearableSync";
+import {
+  openHealthConnectDataManagement,
+  openWearablePermissionsSettings,
+} from "../../../utils/wearableSync";
 
 const NOTIF_STORAGE_PREFIX = "@app_prefs_notif_";
 
@@ -25,6 +28,7 @@ export default function AppSettingsScreen() {
     syncHealth,
     healthSyncError,
     healthSyncStatus,
+    healthDataOrigins,
   } = useAppStore();
 
   const [pushEnabled, setPushEnabled] = useState(true);
@@ -81,7 +85,9 @@ export default function AppSettingsScreen() {
           stepsRAG={stepsRAG}
           healthSyncError={healthSyncError}
           healthSyncStatus={healthSyncStatus}
+          healthDataOrigins={healthDataOrigins}
           onOpenSettings={openWearablePermissionsSettings}
+          onOpenDataManagement={openHealthConnectDataManagement}
           onSyncHealth={() => {
             if (session?.user?.id) {
               syncHealth(session.user.id, profile?.step_goal ?? 10000, { interactive: true });

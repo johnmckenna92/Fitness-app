@@ -1,0 +1,696 @@
+[
+  {
+    "slug": "thai-king-prawn-rice-noodle-salad",
+    "title": "Thai King Prawn & Rice Noodle Salad",
+    "description": "Chilled rice vermicelli noodles tossed with cooked king prawns, crunchy cucumber, grated carrot, spring onions, and a zesty tamari-lime dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 10,
+    "cook_mins": 4,
+    "ingredients": [
+      { "id": "cooked_king_prawns", "grams": 150, "quantityLabel": "150g" },
+      { "id": "rice_noodles_dried", "grams": 50, "quantityLabel": "50g" },
+      { "id": "cucumber", "grams": 70, "quantityLabel": "70g" },
+      { "id": "carrot", "grams": 50, "quantityLabel": "50g" },
+      { "id": "spring_onions", "grams": 20, "quantityLabel": "20g" },
+      { "id": "tamari_soy_sauce", "grams": 15, "quantityLabel": "15ml" },
+      { "id": "lime_juice", "grams": 15, "quantityLabel": "15ml" },
+      { "id": "sriracha", "grams": 10, "quantityLabel": "10g" },
+      { "id": "rapeseed_oil", "grams": 4, "quantityLabel": "4ml" }
+    ],
+    "instructions": [
+      "Soak the dried rice vermicelli noodles in boiling water for 4 minutes until tender, then drain and rinse under cold water.",
+      "Whisk the tamari soy sauce, lime juice, sriracha, and rapeseed oil in a bowl to make the dressing.",
+      "Toss the cooled noodles with cooked king prawns, ribboned cucumber, grated carrot, sliced spring onions, and the dressing."
+    ]
+  },
+  {
+    "slug": "roast-turkey-cottage-cheese-salad-box",
+    "title": "Roast Turkey, Cottage Cheese & Celery Salad Box",
+    "description": "Ready-to-eat roast turkey breast slices paired with low-fat cottage cheese, crisp celery, cherry tomatoes, cucumber, and pumpkin seeds.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "cooked_turkey_breast", "grams": 110, "quantityLabel": "110g" },
+      { "id": "cottage_cheese_low_fat", "grams": 100, "quantityLabel": "100g" },
+      { "id": "mixed_salad_leaves", "grams": 60, "quantityLabel": "60g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "cucumber", "grams": 70, "quantityLabel": "70g" },
+      { "id": "celery", "grams": 50, "quantityLabel": "50g" },
+      { "id": "olive_oil", "grams": 10, "quantityLabel": "10ml" },
+      { "id": "balsamic_vinegar", "grams": 15, "quantityLabel": "15ml" },
+      { "id": "pumpkin_seeds", "grams": 5, "quantityLabel": "5g" }
+    ],
+    "instructions": [
+      "Layer the mixed salad leaves, sliced cucumber, halved cherry tomatoes, and chopped celery in a lunchbox.",
+      "Top with sliced roast turkey breast and a generous scoop of low-fat cottage cheese.",
+      "Scatter over the pumpkin seeds and drizzle with extra virgin olive oil and balsamic vinegar before serving."
+    ]
+  },
+  {
+    "slug": "spiced-red-lentil-carrot-soup",
+    "title": "Spiced Red Lentil, Carrot & Celery Soup",
+    "description": "Warming, velvety British soup simmered from red split lentils, sweet carrots, celery, brown onion, and garlic.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 20,
+    "ingredients": [
+      { "id": "red_lentils_raw", "grams": 75, "quantityLabel": "75g" },
+      { "id": "carrot", "grams": 150, "quantityLabel": "150g" },
+      { "id": "brown_onion", "grams": 70, "quantityLabel": "70g" },
+      { "id": "celery", "grams": 50, "quantityLabel": "50g" },
+      { "id": "garlic", "grams": 5, "quantityLabel": "1 clove (5g)" },
+      { "id": "olive_oil", "grams": 8, "quantityLabel": "8ml" }
+    ],
+    "instructions": [
+      "Heat the olive oil in a saucepan and soften the diced brown onion, carrot, celery, and garlic for 5 minutes with a pinch of ground cumin.",
+      "Rinse the red split lentils, add them to the pan with 450ml boiling water, and simmer for 15 minutes until soft.",
+      "Blend until smooth or leave slightly chunky, season with black pepper, and serve hot."
+    ]
+  },
+  {
+    "slug": "tuna-sweetcorn-light-mayo-wholemeal-pitta",
+    "title": "Tuna, Sweetcorn & Light Mayo Wholemeal Pitta",
+    "description": "Toasted wholemeal pitta pocket stuffed with drained tuna chunks, sweetcorn, lighter mayonnaise, spring onions, and mixed salad leaves.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 2,
+    "ingredients": [
+      { "id": "wholemeal_pitta", "grams": 60, "quantityLabel": "1 pitta (60g)" },
+      { "id": "tuna_tinned_spring_water", "grams": 120, "quantityLabel": "120g drained" },
+      { "id": "mayonnaise_lighter", "grams": 30, "quantityLabel": "30g" },
+      { "id": "sweetcorn_tinned", "grams": 50, "quantityLabel": "50g" },
+      { "id": "mixed_salad_leaves", "grams": 40, "quantityLabel": "40g" },
+      { "id": "spring_onions", "grams": 15, "quantityLabel": "15g" }
+    ],
+    "instructions": [
+      "Mix the drained tuna chunks with tinned sweetcorn, lighter mayonnaise, finely sliced spring onions, and black pepper.",
+      "Lightly toast the wholemeal pitta, slice open along one edge, and tuck in the mixed salad leaves.",
+      "Spoon the tuna sweetcorn filling into the pitta pocket and serve."
+    ]
+  },
+  {
+    "slug": "greek-feta-chickpea-courgette-salad",
+    "title": "Greek Feta, Chickpea & Courgette Salad",
+    "description": "No-cook Mediterranean salad combining tinned chickpeas, crumbled Greek feta, diced courgette, cherry tomatoes, cucumber, and lemon-olive oil dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 10,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "chickpeas_tinned", "grams": 150, "quantityLabel": "150g drained" },
+      { "id": "feta_cheese", "grams": 50, "quantityLabel": "50g" },
+      { "id": "courgette", "grams": 100, "quantityLabel": "100g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "cucumber", "grams": 70, "quantityLabel": "70g" },
+      { "id": "red_onion", "grams": 30, "quantityLabel": "30g" },
+      { "id": "olive_oil", "grams": 8, "quantityLabel": "8ml" },
+      { "id": "lemon_juice", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Combine the drained chickpeas, diced raw courgette, halved cherry tomatoes, chopped cucumber, and thinly sliced red onion in a bowl.",
+      "Whisk the extra virgin olive oil with fresh lemon juice and dried oregano, then toss through the salad.",
+      "Scatter over the crumbled Greek feta cheese and serve."
+    ]
+  },
+  {
+    "slug": "smoky-tofu-edamame-tamari-stir-fry",
+    "title": "Smoky Tofu, Edamame & Courgette Tamari Stir-Fry",
+    "description": "Fast plant-based stir-fry of cubed extra-firm tofu, shelled edamame beans, courgette, and red bell pepper glazed in gluten-free tamari.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "tofu_firm", "grams": 180, "quantityLabel": "180g" },
+      { "id": "edamame_shelled", "grams": 80, "quantityLabel": "80g" },
+      { "id": "courgette", "grams": 100, "quantityLabel": "100g" },
+      { "id": "bell_pepper_red", "grams": 80, "quantityLabel": "80g" },
+      { "id": "spring_onions", "grams": 25, "quantityLabel": "25g" },
+      { "id": "tamari_soy_sauce", "grams": 15, "quantityLabel": "15ml" },
+      { "id": "rapeseed_oil", "grams": 8, "quantityLabel": "8ml" },
+      { "id": "garlic", "grams": 5, "quantityLabel": "1 clove (5g)" }
+    ],
+    "instructions": [
+      "Cut the extra-firm tofu into cubes and pan-fry in rapeseed oil over high heat for 4 minutes until lightly crisp.",
+      "Add the sliced courgette, diced red bell pepper, and crushed garlic, stir-frying for 3 minutes.",
+      "Toss in the shelled edamame, spring onions, and tamari soy sauce for a final minute before serving."
+    ]
+  },
+  {
+    "slug": "lemon-herb-chicken-puy-lentil-bowl",
+    "title": "Lemon Herb Chicken & Puy Lentil Salad Bowl",
+    "description": "Speedy lunchbox combining ready-to-eat roast chicken breast with microwave Puy lentils, baby spinach, cherry tomatoes, and lemon-olive oil dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 2,
+    "ingredients": [
+      { "id": "cooked_chicken_breast", "grams": 120, "quantityLabel": "120g" },
+      { "id": "microwave_puy_lentils", "grams": 125, "quantityLabel": "1/2 pouch (125g)" },
+      { "id": "spinach_baby", "grams": 50, "quantityLabel": "50g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "red_onion", "grams": 30, "quantityLabel": "30g" },
+      { "id": "olive_oil", "grams": 10, "quantityLabel": "10ml" },
+      { "id": "lemon_juice", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Heat the Puy lentils according to packet instructions for 90 seconds, or enjoy them chilled straight from the pouch.",
+      "Toss the lentils with baby spinach, halved cherry tomatoes, finely sliced red onion, olive oil, and fresh lemon juice.",
+      "Top with sliced roast chicken breast and season with cracked black pepper."
+    ]
+  },
+  {
+    "slug": "jacket-potato-baked-beans-cottage-cheese",
+    "title": "Jacket Potato with Reduced-Sugar Baked Beans & Cottage Cheese",
+    "description": "Fluffy Maris Piper jacket potato split open and loaded with warm reduced-sugar baked beans, low-fat cottage cheese, and spring onions.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 4,
+    "cook_mins": 14,
+    "ingredients": [
+      { "id": "white_potato", "grams": 320, "quantityLabel": "1 large (320g)" },
+      { "id": "baked_beans_reduced_sugar", "grams": 200, "quantityLabel": "200g" },
+      { "id": "cottage_cheese_low_fat", "grams": 120, "quantityLabel": "120g" },
+      { "id": "mixed_salad_leaves", "grams": 40, "quantityLabel": "40g" },
+      { "id": "spring_onions", "grams": 15, "quantityLabel": "15g" }
+    ],
+    "instructions": [
+      "Prick the Maris Piper potato with a fork and microwave for 8-10 minutes until tender, crisping in an air fryer or oven for 4 minutes if liked.",
+      "Warm the reduced-sugar baked beans in a small saucepan for 3-4 minutes.",
+      "Cut a deep cross in the jacket potato, spoon over the hot beans and low-fat cottage cheese, and serve with salad leaves and spring onions."
+    ]
+  },
+  {
+    "slug": "prawn-avocado-spring-onion-wholemeal-wrap",
+    "title": "King Prawn, Avocado & Spring Onion Wholemeal Wrap",
+    "description": "Soft wholemeal tortilla wrap filled with cooked king prawns, sliced ripe avocado, cos lettuce, and a spicy sriracha-lime mayo.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "tortilla_wrap", "grams": 65, "quantityLabel": "1 wrap (65g)" },
+      { "id": "cooked_king_prawns", "grams": 130, "quantityLabel": "130g" },
+      { "id": "avocado", "grams": 70, "quantityLabel": "70g" },
+      { "id": "cos_lettuce", "grams": 50, "quantityLabel": "50g" },
+      { "id": "mayonnaise_lighter", "grams": 20, "quantityLabel": "20g" },
+      { "id": "spring_onions", "grams": 20, "quantityLabel": "20g" },
+      { "id": "sriracha", "grams": 10, "quantityLabel": "10g" },
+      { "id": "lime_juice", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Stir together the lighter mayonnaise, sriracha, and fresh lime juice in a small bowl.",
+      "Spread the spicy mayo down the centre of the wholemeal wrap and layer on shredded cos lettuce and sliced avocado.",
+      "Top with cooked king prawns and sliced spring onions, fold in the sides, and roll tightly."
+    ]
+  },
+  {
+    "slug": "roast-chicken-hummus-red-pepper-pitta",
+    "title": "Roast Chicken, Hummus & Red Pepper Wholemeal Pitta",
+    "description": "Wholemeal pitta generously spread with classic chickpea hummus and stuffed with roast chicken breast, crisp red pepper, and cucumber.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 2,
+    "ingredients": [
+      { "id": "wholemeal_pitta", "grams": 60, "quantityLabel": "1 pitta (60g)" },
+      { "id": "cooked_chicken_breast", "grams": 110, "quantityLabel": "110g" },
+      { "id": "hummus", "grams": 60, "quantityLabel": "60g" },
+      { "id": "bell_pepper_red", "grams": 70, "quantityLabel": "70g" },
+      { "id": "mixed_salad_leaves", "grams": 40, "quantityLabel": "40g" },
+      { "id": "cucumber", "grams": 50, "quantityLabel": "50g" }
+    ],
+    "instructions": [
+      "Warm the wholemeal pitta briefly in a toaster and slice open to form a pocket.",
+      "Spread the chickpea hummus inside the pitta, then pack in the mixed salad leaves, sliced red pepper, and cucumber.",
+      "Tuck in the roast chicken breast slices and serve."
+    ]
+  },
+  {
+    "slug": "roasted-aubergine-butter-bean-tomato-stew",
+    "title": "Roasted Aubergine & Butter Bean Tomato Stew",
+    "description": "Rich Mediterranean stew of pan-roasted aubergine, creamy butter beans, tinned chopped tomatoes, baby spinach, and toasted pumpkin seeds.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 18,
+    "ingredients": [
+      { "id": "aubergine", "grams": 180, "quantityLabel": "180g" },
+      { "id": "butter_beans_tinned", "grams": 200, "quantityLabel": "200g drained" },
+      { "id": "chopped_tomatoes_tinned", "grams": 200, "quantityLabel": "200g" },
+      { "id": "brown_onion", "grams": 60, "quantityLabel": "60g" },
+      { "id": "garlic", "grams": 8, "quantityLabel": "2 cloves (8g)" },
+      { "id": "spinach_baby", "grams": 50, "quantityLabel": "50g" },
+      { "id": "olive_oil", "grams": 15, "quantityLabel": "15ml" },
+      { "id": "pumpkin_seeds", "grams": 10, "quantityLabel": "10g" }
+    ],
+    "instructions": [
+      "Heat the olive oil in a deep frying pan and cook the diced aubergine and brown onion for 8 minutes until golden and softened.",
+      "Add the crushed garlic, drained butter beans, chopped tomatoes, and a pinch of smoked paprika, simmering for 8 minutes.",
+      "Fold through the baby spinach until wilted, transfer to a bowl, and scatter over the pumpkin seeds."
+    ]
+  },
+  {
+    "slug": "smoked-mackerel-new-potato-salad",
+    "title": "Peppered Smoked Mackerel & Baby New Potato Salad",
+    "description": "Flaked peppered smoked mackerel tossed with boiled baby new potatoes, mixed salad leaves, cherry tomatoes, and a Dijon-lemon dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 14,
+    "ingredients": [
+      { "id": "smoked_mackerel", "grams": 95, "quantityLabel": "95g" },
+      { "id": "new_potatoes", "grams": 220, "quantityLabel": "220g" },
+      { "id": "mixed_salad_leaves", "grams": 50, "quantityLabel": "50g" },
+      { "id": "cherry_tomatoes", "grams": 60, "quantityLabel": "60g" },
+      { "id": "spring_onions", "grams": 20, "quantityLabel": "20g" },
+      { "id": "olive_oil", "grams": 5, "quantityLabel": "5ml" },
+      { "id": "dijon_mustard", "grams": 8, "quantityLabel": "8g" },
+      { "id": "lemon_juice", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Halve the baby new potatoes and boil in salted water for 12-14 minutes until tender, then drain and cool slightly.",
+      "Whisk the olive oil, Dijon mustard, and fresh lemon juice together in a large bowl.",
+      "Toss the warm potatoes with the dressing, mixed salad leaves, halved cherry tomatoes, spring onions, and flaked smoked mackerel."
+    ]
+  },
+  {
+    "slug": "light-halloumi-courgette-couscous-bowl",
+    "title": "Grilled Light Halloumi, Courgette & Wholewheat Couscous Bowl",
+    "description": "Golden pan-seared reduced-fat halloumi and courgette slices served over fluffy wholewheat couscous with cherry tomatoes and lemon dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 10,
+    "ingredients": [
+      { "id": "halloumi_light", "grams": 90, "quantityLabel": "90g" },
+      { "id": "couscous_raw", "grams": 65, "quantityLabel": "65g" },
+      { "id": "courgette", "grams": 100, "quantityLabel": "100g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "mixed_salad_leaves", "grams": 40, "quantityLabel": "40g" },
+      { "id": "olive_oil", "grams": 7, "quantityLabel": "7ml" },
+      { "id": "lemon_juice", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Soak the wholewheat couscous in 120ml boiling water for 5 minutes, then fluff with a fork.",
+      "Griddle or fry the sliced courgette and reduced-fat halloumi in olive oil for 3-4 minutes per side until charred and golden.",
+      "Assemble the couscous, mixed salad leaves, halved cherry tomatoes, courgette, and halloumi in a bowl and finish with lemon juice."
+    ]
+  },
+  {
+    "slug": "turkey-mince-black-bean-rice-box",
+    "title": "Spiced Turkey Mince, Black Bean & Brown Rice Box",
+    "description": "Lean turkey breast mince pan-fried with black beans, red pepper, and red onion, served over microwave wholegrain brown basmati rice.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 10,
+    "ingredients": [
+      { "id": "turkey_breast_mince_2pct", "grams": 150, "quantityLabel": "150g" },
+      { "id": "microwave_brown_basmati_rice", "grams": 160, "quantityLabel": "160g" },
+      { "id": "black_beans_tinned", "grams": 80, "quantityLabel": "80g drained" },
+      { "id": "bell_pepper_red", "grams": 70, "quantityLabel": "70g" },
+      { "id": "red_onion", "grams": 40, "quantityLabel": "40g" },
+      { "id": "rapeseed_oil", "grams": 5, "quantityLabel": "5ml" }
+    ],
+    "instructions": [
+      "Heat the rapeseed oil in a frying pan and brown the lean turkey breast mince with a pinch of ground cumin and smoked paprika for 5 minutes.",
+      "Add the diced red bell pepper, red onion, and drained black beans, cooking for a further 4 minutes.",
+      "Microwave the wholegrain brown basmati rice according to pack instructions and serve topped with the turkey mince mixture."
+    ]
+  },
+  {
+    "slug": "tuna-jacket-potato-sweetcorn-cottage-cheese",
+    "title": "Tuna, Sweetcorn & Cottage Cheese Jacket Potato",
+    "description": "Baked Maris Piper potato topped with a high-protein mix of tuna chunks, low-fat cottage cheese, sweetcorn, lighter mayonnaise, and spring onions.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 14,
+    "ingredients": [
+      { "id": "white_potato", "grams": 300, "quantityLabel": "1 large (300g)" },
+      { "id": "tuna_tinned_spring_water", "grams": 140, "quantityLabel": "140g drained" },
+      { "id": "cottage_cheese_low_fat", "grams": 100, "quantityLabel": "100g" },
+      { "id": "sweetcorn_tinned", "grams": 60, "quantityLabel": "60g" },
+      { "id": "mayonnaise_lighter", "grams": 20, "quantityLabel": "20g" },
+      { "id": "spring_onions", "grams": 15, "quantityLabel": "15g" }
+    ],
+    "instructions": [
+      "Prick the baking potato and microwave for 8-10 minutes until soft inside, finishing in a hot oven or air fryer for 4 minutes if desired.",
+      "Combine the drained tuna, low-fat cottage cheese, sweetcorn, lighter mayonnaise, and sliced spring onions in a bowl.",
+      "Split the hot jacket potato, pile the tuna filling on top, and season with black pepper."
+    ]
+  },
+  {
+    "slug": "chicken-cos-lettuce-parmesan-wrap",
+    "title": "Roast Chicken, Cos Lettuce & Parmesan Wholemeal Wrap",
+    "description": "Caesar-style wholemeal tortilla wrap filled with roast chicken breast slices, crisp cos lettuce, grated Parmigiano Reggiano, and Dijon-lemon mayo.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 0,
+    "ingredients": [
+      { "id": "tortilla_wrap", "grams": 65, "quantityLabel": "1 wrap (65g)" },
+      { "id": "cooked_chicken_breast", "grams": 120, "quantityLabel": "120g" },
+      { "id": "cos_lettuce", "grams": 60, "quantityLabel": "60g" },
+      { "id": "parmesan_cheese", "grams": 25, "quantityLabel": "25g" },
+      { "id": "mayonnaise_lighter", "grams": 30, "quantityLabel": "30g" },
+      { "id": "dijon_mustard", "grams": 5, "quantityLabel": "5g" },
+      { "id": "lemon_juice", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Mix the lighter mayonnaise, Dijon mustard, and lemon juice together until smooth.",
+      "Toss the shredded cos lettuce with half the dressing and spread the rest over the wholemeal wrap.",
+      "Layer on the roast chicken breast slices, dressed lettuce, and grated parmesan, then roll up tightly."
+    ]
+  },
+  {
+    "slug": "vegan-tempeh-tahini-quinoa-bowl",
+    "title": "Seared Tempeh, Tahini & Quinoa Bowl",
+    "description": "Pan-seared organic tempeh strips served over fluffy white quinoa with baby spinach, grated carrot, cucumber, and a lemon-tahini tamari dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 14,
+    "ingredients": [
+      { "id": "tempeh", "grams": 110, "quantityLabel": "110g" },
+      { "id": "quinoa_raw", "grams": 60, "quantityLabel": "60g" },
+      { "id": "tahini", "grams": 18, "quantityLabel": "18g" },
+      { "id": "spinach_baby", "grams": 50, "quantityLabel": "50g" },
+      { "id": "carrot", "grams": 60, "quantityLabel": "60g" },
+      { "id": "cucumber", "grams": 60, "quantityLabel": "60g" },
+      { "id": "tamari_soy_sauce", "grams": 10, "quantityLabel": "10ml" },
+      { "id": "lemon_juice", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Rinse the white quinoa and simmer in 150ml water for 12-14 minutes until fluffy, then drain any excess liquid.",
+      "Dry-fry the sliced tempeh in a non-stick pan for 4-5 minutes until browned, splashing with half the tamari soy sauce.",
+      "Whisk the tahini, lemon juice, remaining tamari, and 1 tbsp warm water until smooth, then drizzle over the quinoa, veg, and tempeh."
+    ]
+  },
+  {
+    "slug": "pesto-chicken-cherry-tomato-wholemeal-pasta",
+    "title": "Green Pesto Chicken & Cherry Tomato Wholemeal Pasta",
+    "description": "Wholewheat penne tossed with green basil pesto, roast chicken breast slices, halved cherry tomatoes, baby spinach, and parmesan.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 12,
+    "ingredients": [
+      { "id": "wholemeal_pasta_raw", "grams": 75, "quantityLabel": "75g" },
+      { "id": "cooked_chicken_breast", "grams": 110, "quantityLabel": "110g" },
+      { "id": "green_pesto", "grams": 35, "quantityLabel": "35g" },
+      { "id": "cherry_tomatoes", "grams": 90, "quantityLabel": "90g" },
+      { "id": "spinach_baby", "grams": 50, "quantityLabel": "50g" },
+      { "id": "parmesan_cheese", "grams": 10, "quantityLabel": "10g" }
+    ],
+    "instructions": [
+      "Boil the wholewheat penne pasta for 10-12 minutes until al dente, reserving 2 tbsp pasta water before draining.",
+      "Return the hot pasta to the pan off the heat and stir through the green basil pesto and reserved water to coat.",
+      "Fold in the roast chicken breast slices, halved cherry tomatoes, baby spinach, and grated parmesan; serve warm or chilled."
+    ]
+  },
+  {
+    "slug": "salmon-edamame-brown-basmati-poke-bowl",
+    "title": "Atlantic Salmon, Edamame & Brown Basmati Bowl",
+    "description": "Pan-seared Atlantic salmon fillet flaked over microwave brown basmati rice with edamame, cucumber, grated carrot, and tamari-lime dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "salmon_fillet_raw", "grams": 140, "quantityLabel": "1 fillet (140g)" },
+      { "id": "microwave_brown_basmati_rice", "grams": 150, "quantityLabel": "150g" },
+      { "id": "edamame_shelled", "grams": 70, "quantityLabel": "70g" },
+      { "id": "cucumber", "grams": 60, "quantityLabel": "60g" },
+      { "id": "carrot", "grams": 50, "quantityLabel": "50g" },
+      { "id": "spring_onions", "grams": 15, "quantityLabel": "15g" },
+      { "id": "tamari_soy_sauce", "grams": 15, "quantityLabel": "15ml" },
+      { "id": "lime_juice", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Pan-fry the salmon fillet skin-side down in a non-stick pan for 4 minutes, then flip and cook for 3 minutes until cooked through.",
+      "Microwave the wholegrain brown basmati rice for 90 seconds and transfer to a bowl.",
+      "Top with shelled edamame, diced cucumber, grated carrot, spring onions, and flaked salmon, then drizzle with tamari and lime juice."
+    ]
+  },
+  {
+    "slug": "mediterranean-aubergine-hummus-pitta-wrap",
+    "title": "Charred Aubergine, Chickpea & Hummus Wholemeal Wrap",
+    "description": "Pan-charred aubergine slices and spiced chickpeas rolled in a wholemeal tortilla wrap with classic hummus, salad leaves, and balsamic vinegar.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 10,
+    "ingredients": [
+      { "id": "tortilla_wrap", "grams": 65, "quantityLabel": "1 wrap (65g)" },
+      { "id": "aubergine", "grams": 150, "quantityLabel": "150g" },
+      { "id": "chickpeas_tinned", "grams": 120, "quantityLabel": "120g drained" },
+      { "id": "hummus", "grams": 70, "quantityLabel": "70g" },
+      { "id": "mixed_salad_leaves", "grams": 40, "quantityLabel": "40g" },
+      { "id": "olive_oil", "grams": 10, "quantityLabel": "10ml" },
+      { "id": "balsamic_vinegar", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Slice the aubergine into strips and fry in olive oil for 6-7 minutes until tender and charred, adding the drained chickpeas for the final 3 minutes.",
+      "Splash the pan with balsamic vinegar and remove from the heat.",
+      "Spread the chickpea hummus over the wholemeal wrap, pile on the mixed salad leaves and aubergine-chickpea mix, then roll tightly."
+    ]
+  },
+  {
+    "slug": "beef-mince-sweet-potato-chilli-box",
+    "title": "Extra-Lean Beef Mince & Sweet Potato Chilli Box",
+    "description": "Hearty 5% fat British beef mince simmered with diced sweet potato, red kidney beans, tinned chopped tomatoes, red bell pepper, and garlic.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 18,
+    "ingredients": [
+      { "id": "beef_mince_5pct", "grams": 160, "quantityLabel": "160g" },
+      { "id": "sweet_potato", "grams": 220, "quantityLabel": "220g" },
+      { "id": "kidney_beans_tinned", "grams": 100, "quantityLabel": "100g drained" },
+      { "id": "chopped_tomatoes_tinned", "grams": 150, "quantityLabel": "150g" },
+      { "id": "bell_pepper_red", "grams": 70, "quantityLabel": "70g" },
+      { "id": "red_onion", "grams": 50, "quantityLabel": "50g" },
+      { "id": "rapeseed_oil", "grams": 8, "quantityLabel": "8ml" },
+      { "id": "garlic", "grams": 5, "quantityLabel": "1 clove (5g)" }
+    ],
+    "instructions": [
+      "Heat the rapeseed oil in a deep frying pan and brown the extra-lean beef mince with the diced red onion and garlic for 5 minutes.",
+      "Stir in the 1cm diced sweet potato, diced red bell pepper, drained kidney beans, chopped tomatoes, and a pinch of chilli powder.",
+      "Cover and simmer gently for 12-13 minutes until the sweet potato is tender and the sauce has thickened."
+    ]
+  },
+  {
+    "slug": "smoked-salmon-new-potato-feta-bowl",
+    "title": "Scottish Smoked Salmon, New Potato & Feta Bowl",
+    "description": "Chilled lunch bowl of Scottish smoked salmon, baby new potatoes, crumbled Greek feta, ripe avocado, and mixed salad leaves with lemon dressing.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "smoked_salmon", "grams": 100, "quantityLabel": "100g" },
+      { "id": "new_potatoes", "grams": 240, "quantityLabel": "240g" },
+      { "id": "feta_cheese", "grams": 50, "quantityLabel": "50g" },
+      { "id": "avocado", "grams": 60, "quantityLabel": "60g" },
+      { "id": "mixed_salad_leaves", "grams": 50, "quantityLabel": "50g" },
+      { "id": "olive_oil", "grams": 10, "quantityLabel": "10ml" },
+      { "id": "lemon_juice", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Halve the baby new potatoes and steam or microwave in a covered bowl for 7-8 minutes until tender, then cool slightly.",
+      "Arrange the mixed salad leaves, new potatoes, diced avocado, and Scottish smoked salmon in a bowl.",
+      "Crumble over the Greek feta cheese and drizzle with extra virgin olive oil and fresh lemon juice."
+    ]
+  },
+  {
+    "slug": "peri-peri-chicken-brown-rice-prep-box",
+    "title": "Spiced Chicken Breast, Sweetcorn & Brown Rice Box",
+    "description": "Quick pan-seared chicken breast strips tossed with sriracha and lemon, served over microwave brown basmati rice with sweetcorn and red pepper.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 9,
+    "ingredients": [
+      { "id": "chicken_breast_raw", "grams": 180, "quantityLabel": "180g" },
+      { "id": "microwave_brown_basmati_rice", "grams": 200, "quantityLabel": "200g" },
+      { "id": "sweetcorn_tinned", "grams": 70, "quantityLabel": "70g drained" },
+      { "id": "bell_pepper_red", "grams": 80, "quantityLabel": "80g" },
+      { "id": "sriracha", "grams": 15, "quantityLabel": "15g" },
+      { "id": "olive_oil", "grams": 12, "quantityLabel": "12ml" },
+      { "id": "lemon_juice", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Slice the chicken breast into strips and fry in olive oil over medium-high heat with diced red bell pepper for 6-7 minutes until cooked through.",
+      "Stir in the sriracha, fresh lemon juice, and drained sweetcorn for the final minute.",
+      "Microwave the wholegrain brown basmati rice for 90 seconds and serve topped with the spiced chicken."
+    ]
+  },
+  {
+    "slug": "crispy-tofu-peanut-rice-noodle-bowl",
+    "title": "Crispy Tofu, Peanut & Edamame Rice Noodle Bowl",
+    "description": "Golden pan-fried extra-firm tofu over rice vermicelli noodles with edamame, grated carrot, and a rich peanut-tamari lime sauce.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 8,
+    "ingredients": [
+      { "id": "tofu_firm", "grams": 170, "quantityLabel": "170g" },
+      { "id": "rice_noodles_dried", "grams": 75, "quantityLabel": "75g" },
+      { "id": "peanut_butter", "grams": 25, "quantityLabel": "25g" },
+      { "id": "edamame_shelled", "grams": 50, "quantityLabel": "50g" },
+      { "id": "carrot", "grams": 50, "quantityLabel": "50g" },
+      { "id": "tamari_soy_sauce", "grams": 15, "quantityLabel": "15ml" },
+      { "id": "lime_juice", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Soak the rice vermicelli noodles in boiling water for 4 minutes until tender, then drain.",
+      "Dry-fry the cubed extra-firm tofu in a non-stick pan for 6-7 minutes until golden and crisp on all sides.",
+      "Whisk the smooth peanut butter, tamari soy sauce, lime juice, and 2 tbsp warm water into a glossy sauce, then toss with the noodles, edamame, carrot, and tofu."
+    ]
+  },
+  {
+    "slug": "jacket-potato-cheddar-baked-beans-salad",
+    "title": "Jacket Potato with Mature Cheddar, Baked Beans & Salad",
+    "description": "Classic British Maris Piper jacket potato loaded with reduced-sugar baked beans and melted mature cheddar, served with a balsamic side salad.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 14,
+    "ingredients": [
+      { "id": "white_potato", "grams": 340, "quantityLabel": "1 large (340g)" },
+      { "id": "baked_beans_reduced_sugar", "grams": 220, "quantityLabel": "220g" },
+      { "id": "cheddar_mature", "grams": 55, "quantityLabel": "55g" },
+      { "id": "mixed_salad_leaves", "grams": 50, "quantityLabel": "50g" },
+      { "id": "cherry_tomatoes", "grams": 60, "quantityLabel": "60g" },
+      { "id": "olive_oil", "grams": 6, "quantityLabel": "6ml" },
+      { "id": "balsamic_vinegar", "grams": 10, "quantityLabel": "10ml" }
+    ],
+    "instructions": [
+      "Prick the Maris Piper potato and microwave for 8-10 minutes until tender, finishing in a hot oven or air fryer for 4 minutes to crisp the skin.",
+      "Warm the reduced-sugar baked beans in a small saucepan for 3-4 minutes.",
+      "Split the jacket potato, top with grated mature cheddar and hot beans so the cheese melts, and serve with dressed salad leaves and cherry tomatoes."
+    ]
+  },
+  {
+    "slug": "garlic-king-prawn-wholemeal-penne-passata",
+    "title": "Garlic King Prawn & Passata Wholemeal Penne",
+    "description": "Wholewheat penne pasta tossed in a garlicky Italian passata sauce with seared king prawns, baby spinach, and sweet cherry tomatoes.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 5,
+    "cook_mins": 10,
+    "ingredients": [
+      { "id": "wholemeal_pasta_raw", "grams": 105, "quantityLabel": "105g" },
+      { "id": "king_prawns_raw", "grams": 160, "quantityLabel": "160g" },
+      { "id": "passata", "grams": 180, "quantityLabel": "180g" },
+      { "id": "spinach_baby", "grams": 60, "quantityLabel": "60g" },
+      { "id": "garlic", "grams": 10, "quantityLabel": "2 cloves (10g)" },
+      { "id": "olive_oil", "grams": 20, "quantityLabel": "20ml" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" }
+    ],
+    "instructions": [
+      "Boil the wholewheat penne pasta for 10 minutes until al dente, then drain.",
+      "Meanwhile, heat the olive oil in a frying pan and sauté the crushed garlic and raw king prawns for 3 minutes until pink.",
+      "Pour in the tomato passata and halved cherry tomatoes, simmer for 3 minutes, then fold through the baby spinach and drained pasta."
+    ]
+  },
+  {
+    "slug": "greek-chicken-feta-couscous-meal-box",
+    "title": "Greek Chicken, Feta & Wholewheat Couscous Prep Box",
+    "description": "No-cook meal-prep lunchbox of wholewheat couscous, ready-to-eat roast chicken breast, Greek feta, cucumber, cherry tomatoes, and lemon-olive oil.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 5,
+    "ingredients": [
+      { "id": "cooked_chicken_breast", "grams": 130, "quantityLabel": "130g" },
+      { "id": "couscous_raw", "grams": 85, "quantityLabel": "85g" },
+      { "id": "feta_cheese", "grams": 50, "quantityLabel": "50g" },
+      { "id": "cucumber", "grams": 70, "quantityLabel": "70g" },
+      { "id": "cherry_tomatoes", "grams": 80, "quantityLabel": "80g" },
+      { "id": "olive_oil", "grams": 12, "quantityLabel": "12ml" },
+      { "id": "lemon_juice", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Pour 150ml boiling water over the wholewheat couscous, cover for 5 minutes, and fluff with a fork.",
+      "Stir the extra virgin olive oil, fresh lemon juice, and dried oregano through the couscous.",
+      "Top with sliced roast chicken breast, diced cucumber, halved cherry tomatoes, and crumbled Greek feta."
+    ]
+  },
+  {
+    "slug": "loaded-black-bean-avocado-quinoa-bowl",
+    "title": "Loaded Black Bean, Avocado & Quinoa Burrito Bowl",
+    "description": "Plant-based burrito bowl built on fluffy white quinoa, tinned black beans, ripe avocado, sweetcorn, diced red pepper, and fresh lime juice.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 8,
+    "cook_mins": 14,
+    "ingredients": [
+      { "id": "quinoa_raw", "grams": 80, "quantityLabel": "80g" },
+      { "id": "black_beans_tinned", "grams": 160, "quantityLabel": "160g drained" },
+      { "id": "avocado", "grams": 100, "quantityLabel": "100g" },
+      { "id": "sweetcorn_tinned", "grams": 80, "quantityLabel": "80g drained" },
+      { "id": "bell_pepper_red", "grams": 80, "quantityLabel": "80g" },
+      { "id": "cherry_tomatoes", "grams": 70, "quantityLabel": "70g" },
+      { "id": "olive_oil", "grams": 5, "quantityLabel": "5ml" },
+      { "id": "lime_juice", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Rinse the white quinoa and simmer in 200ml water for 12-14 minutes until tender, then fluff with a fork.",
+      "Warm the drained black beans and sweetcorn in a pan or microwave, or serve chilled for a cold lunchbox.",
+      "Arrange the quinoa, black beans, sweetcorn, diced red pepper, halved cherry tomatoes, and sliced avocado in a bowl; dress with olive oil and lime juice."
+    ]
+  },
+  {
+    "slug": "lean-rump-steak-sweet-potato-prep-box",
+    "title": "Lean Rump Steak, Sweet Potato & Tenderstem Broccoli Box",
+    "description": "Seared lean British beef rump steak sliced over roasted sweet potato cubes, Tenderstem broccoli, chestnut mushrooms, and balsamic glaze.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 7,
+    "cook_mins": 18,
+    "ingredients": [
+      { "id": "rump_steak_lean", "grams": 210, "quantityLabel": "210g" },
+      { "id": "sweet_potato", "grams": 300, "quantityLabel": "300g" },
+      { "id": "tenderstem_broccoli", "grams": 100, "quantityLabel": "100g" },
+      { "id": "mushrooms_chestnut", "grams": 80, "quantityLabel": "80g" },
+      { "id": "olive_oil", "grams": 20, "quantityLabel": "20ml" },
+      { "id": "garlic", "grams": 6, "quantityLabel": "1 clove (6g)" },
+      { "id": "balsamic_vinegar", "grams": 15, "quantityLabel": "15ml" }
+    ],
+    "instructions": [
+      "Toss the diced sweet potato with half the olive oil and roast at 200°C (180°C fan) or air-fry for 16-18 minutes until golden.",
+      "Pan-sear the lean rump steak in the remaining olive oil for 2-3 minutes per side for medium-rare, then rest for 3 minutes.",
+      "Sauté the Tenderstem broccoli, sliced chestnut mushrooms, and garlic in the steak pan for 4 minutes, splash with balsamic vinegar, and plate with the sweet potato and sliced steak."
+    ]
+  },
+  {
+    "slug": "salmon-pesto-mozzarella-wholemeal-pasta-box",
+    "title": "Salmon, Light Mozzarella & Pesto Wholemeal Pasta Box",
+    "description": "High-calorie wholewheat penne tossed with flaked Atlantic salmon, green basil pesto, reduced-fat mozzarella, baby spinach, and cherry tomatoes.",
+    "meal_types": ["Lunch"],
+    "servings": 1,
+    "prep_mins": 6,
+    "cook_mins": 12,
+    "ingredients": [
+      { "id": "salmon_fillet_raw", "grams": 140, "quantityLabel": "1 fillet (140g)" },
+      { "id": "wholemeal_pasta_raw", "grams": 85, "quantityLabel": "85g" },
+      { "id": "green_pesto", "grams": 30, "quantityLabel": "30g" },
+      { "id": "mozzarella_light", "grams": 45, "quantityLabel": "45g" },
+      { "id": "spinach_baby", "grams": 50, "quantityLabel": "50g" },
+      { "id": "cherry_tomatoes", "grams": 60, "quantityLabel": "60g" }
+    ],
+    "instructions": [
+      "Boil the wholewheat penne pasta for 10-12 minutes until tender, then drain.",
+      "Pan-fry or bake the Atlantic salmon fillet for 8-10 minutes until cooked through and flaky.",
+      "Stir the green basil pesto, baby spinach, halved cherry tomatoes, and torn light mozzarella through the pasta, then top with flaked salmon."
+    ]
+  }
+]

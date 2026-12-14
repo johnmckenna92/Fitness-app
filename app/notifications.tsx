@@ -138,7 +138,7 @@ export default function NotificationsScreen() {
           <View
             style={[
               styles.iconBadge,
-              { backgroundColor: isDark ? "rgba(74, 222, 128, 0.14)" : "rgba(16, 185, 129, 0.12)" },
+              { backgroundColor: colors.primarySoft },
             ]}
           >
             <Bell size={15} color={colors.primaryText} />

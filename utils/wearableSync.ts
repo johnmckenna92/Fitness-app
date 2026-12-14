@@ -12,7 +12,13 @@ export interface WearableSyncResult {
   steps: number;
   calories: number;
   status: WearableSyncStatus;
+  dataOrigins?: string[];
   error?: string;
+}
+
+export interface HealthConnectStepSource {
+  packageName: string;
+  steps: number;
 }
 
 export interface FetchWearableOptions {
@@ -59,6 +65,35 @@ export async function openWearablePermissionsSettings(): Promise<void> {
       }
     } catch (err) {
       console.warn("[wearableSync] Failed to open Health Connect settings:", err);
+    }
+  }
+  try {
+    await Linking.openSettings();
+  } catch (err) {
+    console.warn("[wearableSync] Failed to open app settings:", err);
+  }
+}
+
+/**
+ * Opens Health Connect's Data & Access / App Priority management screen on Android.
+ * Falls back to Health Connect settings or app settings if unavailable.
+ */
+export async function openHealthConnectDataManagement(): Promise<void> {
+  setIsIntentionalBackground(true);
+  if (Platform.OS === "android") {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const healthConnect = require("react-native-health-connect");
+      if (typeof healthConnect.openHealthConnectDataManagement === "function") {
+        healthConnect.openHealthConnectDataManagement();
+        return;
+      }
+      if (typeof healthConnect.openHealthConnectSettings === "function") {
+        healthConnect.openHealthConnectSettings();
+        return;
+      }
+    } catch (err) {
+      console.warn("[wearableSync] Failed to open Health Connect data management:", err);
     }
   }
   try {
@@ -137,6 +172,99 @@ async function fetchAppleHealthData(): Promise<WearableSyncResult> {
       });
     });
   });
+}
+
+async function readAllHealthConnectRecords(
+  readRecords: any,
+  recordType: string,
+  timeRangeFilter: { operator: "between"; startTime: string; endTime: string }
+): Promise<any[]> {
+  const all: any[] = [];
+  let pageToken: string | undefined;
+  let pages = 0;
+  do {
+    const res = await readRecords(recordType, {
+      timeRangeFilter,
+      pageSize: 1000,
+      ...(pageToken ? { pageToken } : {}),
+    });
+    const records = res?.records || res?.result || [];
+    if (Array.isArray(records)) {
+      all.push(...records);
+    }
+    pageToken = typeof res?.pageToken === "string" && res.pageToken.length > 0 ? res.pageToken : undefined;
+    pages += 1;
+  } while (pageToken && pages < 20);
+  return all;
+}
+
+/**
+ * Queries today's Health Connect step totals grouped per contributing dataOrigin package.
+ * Strictly local-only for on-device diagnostics (never sent to Supabase).
+ */
+export async function fetchHealthConnectStepSourcesToday(): Promise<HealthConnectStepSource[]> {
+  if (Platform.OS !== "android") return [];
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const healthConnect = require("react-native-health-connect");
+    const { initialize, getGrantedPermissions, aggregateRecord, readRecords } = healthConnect || {};
+    if (!initialize || !getGrantedPermissions || !readRecords) return [];
+
+    const isInitialized = await initialize();
+    if (!isInitialized) return [];
+
+    const grantedList = await getGrantedPermissions().catch(() => []);
+    const hasStepsPermission =
+      Array.isArray(grantedList) &&
+      grantedList.some(
+        (p: any) => p?.recordType === "Steps" && (p?.accessType === "read" || p?.accessType === 1)
+      );
+    if (!hasStepsPermission) return [];
+
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const timeRangeFilter = {
+      operator: "between" as const,
+      startTime: startOfDay.toISOString(),
+      endTime: endOfDay.toISOString(),
+    };
+
+    const records = await readAllHealthConnectRecords(readRecords, "Steps", timeRangeFilter);
+    const rawCountsByOrigin = new Map<string, number>();
+    for (const rec of records) {
+      const origin = rec?.metadata?.dataOrigin;
+      if (typeof origin === "string" && origin.length > 0) {
+        const count = typeof rec?.count === "number" ? rec.count : 0;
+        rawCountsByOrigin.set(origin, (rawCountsByOrigin.get(origin) ?? 0) + count);
+      }
+    }
+
+    const sources: HealthConnectStepSource[] = [];
+    for (const [packageName, rawSum] of rawCountsByOrigin.entries()) {
+      let originSteps = rawSum;
+      if (typeof aggregateRecord === "function") {
+        try {
+          const aggRes = await aggregateRecord({
+            recordType: "Steps",
+            timeRangeFilter,
+            dataOriginFilter: [packageName],
+          });
+          if (typeof aggRes?.COUNT_TOTAL === "number") {
+            originSteps = aggRes.COUNT_TOTAL;
+          }
+        } catch {
+          // Keep rawSum fallback for this origin
+        }
+      }
+      sources.push({ packageName, steps: Math.max(0, Math.round(originSteps)) });
+    }
+
+    return sources.sort((a, b) => b.steps - a.steps);
+  } catch (err) {
+    console.warn("[wearableSync] fetchHealthConnectStepSourcesToday warning:", err);
+    return [];
+  }
 }
 
 async function fetchHealthConnectData(interactive: boolean): Promise<WearableSyncResult> {
@@ -257,22 +385,28 @@ async function fetchHealthConnectData(interactive: boolean): Promise<WearableSyn
       }
     }
 
-    // 5. Query daily aggregated metrics
+    // 5. Query daily aggregated metrics using full local calendar day [00:00:00.000, 23:59:59.999]
+    // so bucketed tracker records near `now` are not clipped at the boundary.
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
     const timeRangeFilter = {
       operator: "between" as const,
       startTime: startOfDay.toISOString(),
-      endTime: now.toISOString(),
+      endTime: endOfDay.toISOString(),
     };
 
     let steps = 0;
+    let dataOrigins: string[] = [];
     try {
       if (typeof aggregateRecord === "function") {
         const aggRes = await aggregateRecord({
           recordType: "Steps",
           timeRangeFilter,
         });
+        if (Array.isArray(aggRes?.dataOrigins)) {
+          dataOrigins = aggRes.dataOrigins.filter((o: unknown): o is string => typeof o === "string");
+        }
         if (typeof aggRes?.COUNT_TOTAL === "number") {
           steps = aggRes.COUNT_TOTAL;
         } else {
@@ -282,16 +416,17 @@ async function fetchHealthConnectData(interactive: boolean): Promise<WearableSyn
         throw new Error("aggregateRecord not available");
       }
     } catch {
-      // Fallback to readRecords
+      // Fallback to paginated readRecords
       try {
-        const res = await readRecords("Steps", { timeRangeFilter });
-        const records = res?.records || res?.result || [];
-        if (Array.isArray(records)) {
-          steps = records.reduce(
-            (acc: number, it: any) => acc + (typeof it?.count === "number" ? it.count : 0),
-            0
-          );
-        }
+        const records = await readAllHealthConnectRecords(readRecords, "Steps", timeRangeFilter);
+        const originSet = new Set<string>(dataOrigins);
+        steps = records.reduce((acc: number, it: any) => {
+          if (typeof it?.metadata?.dataOrigin === "string") {
+            originSet.add(it.metadata.dataOrigin);
+          }
+          return acc + (typeof it?.count === "number" ? it.count : 0);
+        }, 0);
+        dataOrigins = Array.from(originSet);
       } catch (e: any) {
         console.warn("[wearableSync] Steps read fallback error:", e);
       }
@@ -314,21 +449,22 @@ async function fetchHealthConnectData(interactive: boolean): Promise<WearableSyn
         throw new Error("aggregateRecord not available");
       }
     } catch {
-      // Fallback to readRecords
+      // Fallback to paginated readRecords
       try {
-        const res = await readRecords("ActiveCaloriesBurned", { timeRangeFilter });
-        const records = res?.records || res?.result || [];
-        if (Array.isArray(records)) {
-          calories = records.reduce((acc: number, it: any) => {
-            const kcal =
-              typeof it?.energy?.inKilocalories === "number"
-                ? it.energy.inKilocalories
-                : typeof it?.energy?.inCalories === "number"
-                ? it.energy.inCalories / 1000
-                : 0;
-            return acc + kcal;
-          }, 0);
-        }
+        const records = await readAllHealthConnectRecords(
+          readRecords,
+          "ActiveCaloriesBurned",
+          timeRangeFilter
+        );
+        calories = records.reduce((acc: number, it: any) => {
+          const kcal =
+            typeof it?.energy?.inKilocalories === "number"
+              ? it.energy.inKilocalories
+              : typeof it?.energy?.inCalories === "number"
+              ? it.energy.inCalories / 1000
+              : 0;
+          return acc + kcal;
+        }, 0);
       } catch (e: any) {
         console.warn("[wearableSync] Calories read fallback error:", e);
       }
@@ -338,6 +474,7 @@ async function fetchHealthConnectData(interactive: boolean): Promise<WearableSyn
       steps: Math.max(0, Math.round(steps)),
       calories: Math.max(0, Math.round(calories)),
       status: "synced",
+      dataOrigins,
     };
   } catch (err: any) {
     return {
@@ -373,6 +510,7 @@ export async function fetchHealthConnectStepsBackfill(
     const {
       initialize,
       getGrantedPermissions,
+      aggregateGroupByPeriod,
       aggregateRecord,
       readRecords,
     } = healthConnect || {};
@@ -395,6 +533,64 @@ export async function fetchHealthConnectStepsBackfill(
     const now = new Date();
     const safeDays = Math.min(Math.max(1, days), 30);
 
+    // Pre-populate all calendar days in the window so sparse Health Connect buckets
+    // (days with 0 steps omitted by aggregateGroupByPeriod) still map cleanly.
+    for (let offset = safeDays - 1; offset >= 0; offset--) {
+      const targetDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+      result[toLocalDateKey(targetDay)] = 0;
+    }
+
+    const rangeStart = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - (safeDays - 1),
+      0,
+      0,
+      0,
+      0
+    );
+    const rangeEnd = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+      23,
+      59,
+      59,
+      999
+    );
+
+    if (typeof aggregateGroupByPeriod === "function") {
+      try {
+        const buckets = await aggregateGroupByPeriod({
+          recordType: "Steps",
+          timeRangeFilter: {
+            operator: "between",
+            startTime: rangeStart.toISOString(),
+            endTime: rangeEnd.toISOString(),
+          },
+          timeRangeSlicer: {
+            period: "DAYS",
+            length: 1,
+          },
+        });
+
+        if (Array.isArray(buckets)) {
+          for (const bucket of buckets) {
+            const rawStart = typeof bucket?.startTime === "string" ? bucket.startTime : "";
+            const dateKey = rawStart.slice(0, 10);
+            if (dateKey && Object.prototype.hasOwnProperty.call(result, dateKey)) {
+              const count =
+                typeof bucket?.result?.COUNT_TOTAL === "number" ? bucket.result.COUNT_TOTAL : 0;
+              result[dateKey] = Math.max(0, Math.round(count));
+            }
+          }
+          return result;
+        }
+      } catch (groupErr) {
+        console.warn("[wearableSync] aggregateGroupByPeriod fallback:", groupErr);
+      }
+    }
+
     for (let offset = 0; offset < safeDays; offset++) {
       const targetDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
       const startOfDay = new Date(
@@ -406,18 +602,15 @@ export async function fetchHealthConnectStepsBackfill(
         0,
         0
       );
-      const endOfDay =
-        offset === 0
-          ? now
-          : new Date(
-              targetDay.getFullYear(),
-              targetDay.getMonth(),
-              targetDay.getDate(),
-              23,
-              59,
-              59,
-              999
-            );
+      const endOfDay = new Date(
+        targetDay.getFullYear(),
+        targetDay.getMonth(),
+        targetDay.getDate(),
+        23,
+        59,
+        59,
+        999
+      );
 
       const timeRangeFilter = {
         operator: "between" as const,
@@ -443,14 +636,11 @@ export async function fetchHealthConnectStepsBackfill(
       } catch {
         try {
           if (typeof readRecords === "function") {
-            const res = await readRecords("Steps", { timeRangeFilter });
-            const records = res?.records || res?.result || [];
-            if (Array.isArray(records)) {
-              daySteps = records.reduce(
-                (acc: number, it: any) => acc + (typeof it?.count === "number" ? it.count : 0),
-                0
-              );
-            }
+            const records = await readAllHealthConnectRecords(readRecords, "Steps", timeRangeFilter);
+            daySteps = records.reduce(
+              (acc: number, it: any) => acc + (typeof it?.count === "number" ? it.count : 0),
+              0
+            );
           }
         } catch {
           daySteps = 0;

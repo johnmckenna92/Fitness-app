@@ -141,7 +141,7 @@ export const ClientCard: React.FC<ClientCardProps> = ({ client, todayLogs, onNud
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
           style={[
             globalStyles.nudgeButton,
-            { backgroundColor: 'rgba(74, 222, 128, 0.12)', borderColor: colors.primary },
+            { backgroundColor: colors.primarySoft, borderColor: colors.primary },
           ]}
         >
           <Ionicons name="notifications-outline" size={18} color={colors.primaryText} />

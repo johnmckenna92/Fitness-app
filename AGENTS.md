@@ -39,3 +39,12 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Canonical Living Docs & Mandatory TECH_DEBT.md Governance Rule
+
+All cross-repo architecture, schema, security, pricing, and technical debt docs live in `../fitness-app-living-document/` (`DATABASE_SCHEMA.md`, `PROJECT_RULES.md`, `WEB_RULES.md`, `SECURITY_RULES.md`, `PRICING_AND_ENTITLEMENTS.md`, `TECH_DEBT.md`). Repo-local doc files are thin pointer stubs — always read the canonical files in `../fitness-app-living-document/` directly.
+
+- **Canonical Ledger:** `../fitness-app-living-document/TECH_DEBT.md`
+- **PLAN MODE:** Always scan `TECH_DEBT.md` for entries whose `Affected Files / RPCs` overlap the requested task. Surface every matching item explicitly in the plan and state whether each will be resolved in-scope or left deferred.
+- **ACT MODE:** Never silently modify unrelated `Parked` debt without explicit user approval. Whenever a code, Edge Function, or schema change resolves, narrows, or introduces debt, update or close the affected `TECH_DEBT.md` entry in the same turn.
+

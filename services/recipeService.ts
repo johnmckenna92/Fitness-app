@@ -1,11 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { LookAlikeDictionary, Recipe, UnifiedRecipe, UserPreferences } from "../types/database";
-import {
-  isCircuitBreakerOpen,
-  recordCircuitFailure,
-  recordCircuitSuccess,
-} from "../utils/circuitBreaker";
 
 const PREFERENCES_STORAGE_PREFIX = "@user_recipe_preferences_v1_";
 const RECIPE_CACHE_PREFIX = "@recipe_cache_";
@@ -119,6 +114,7 @@ export interface RecipeSortOptions {
 }
 
 export interface RecipeCatalogParams {
+  query?: string | null;
   mealType?: string | null;
   protein?: string | null;
   sortBy?: "recommended" | "fewest_ingredients" | "highest_protein" | "under_30_mins";
@@ -138,7 +134,7 @@ export interface RecipeQueryResult {
 }
 
 const RECIPE_COLUMNS =
-  "id, title, images, tags, ingredients, ingredient_quantities, instructions, calories, protein, carbs, fats, saturated_fats, cholesterol, sodium, fiber, sugar, servings, cook_time, prep_time, total_time";
+  "id, slug, source, title, description, images, tags, meal_types, allergens, ingredients, ingredient_quantities, instructions, calories, protein, carbs, fats, saturated_fats, cholesterol, sodium, fiber, sugar, servings, cook_time, prep_time, total_time";
 
 function parseJsonbArray(val: any): string[] {
   if (Array.isArray(val)) return val.map((v) => (typeof v === "string" ? v : JSON.stringify(v)));
@@ -183,11 +179,15 @@ export function normalizeRecipe(item: any): Recipe {
 
   return {
     id: safeId,
+    slug: item?.slug ?? null,
     title: String(item?.title || item?.name || "Untitled Recipe"),
     name: String(item?.name || item?.title || "Untitled Recipe"),
-    source: item?.source || (String(safeId).startsWith("fatsecret_") ? "fatsecret" : "local"),
+    description: item?.description ?? null,
+    source: item?.source || "macrostack_catalog",
     images,
     tags: parseJsonbArray(item?.tags),
+    meal_types: parseJsonbArray(item?.meal_types),
+    allergens: parseJsonbArray(item?.allergens),
     ingredients: parseJsonbArray(item?.ingredients),
     ingredient_quantities: parseJsonbArray(item?.ingredient_quantities),
     instructions: parseJsonbArray(item?.instructions),
@@ -506,20 +506,24 @@ export function passesHardDietaryFilter(
   const exclTokens = extractExclusionTokens(hardExclusions);
   if (prefTokens.length === 0 && exclTokens.length === 0) return true;
 
-  const recipeTags = (recipe.tags || []).map((t) => String(t).toLowerCase());
+  const recipeAllergens = (recipe.allergens || []).map((a) => String(a).toLowerCase());
   const recipeIngs = (recipe.ingredients || []).map((i) => String(i).toLowerCase());
   const recipeTitle = String(recipe.title || recipe.name || "").toLowerCase();
+
+  const matchesTerm = (term: string): boolean => {
+    if (recipeAllergens.some((a) => a.includes(term) || term.includes(a))) return true;
+    if (recipeIngs.some((ing) => ing.includes(term))) return true;
+    // Avoid false positives on positive "*-free" badges in titles (e.g. "Dairy-Free Bowl")
+    if (recipeTitle.includes(term) && !recipeTitle.includes(`${term}-free`) && !recipeTitle.includes(`${term} free`)) {
+      return true;
+    }
+    return false;
+  };
 
   for (const token of prefTokens) {
     const exactList = RESTRICTION_FORBIDDEN_TERMS[token];
     if (exactList) {
-      const hasViolation = exactList.some(
-        (term) =>
-          recipeIngs.some((ing) => ing.includes(term)) ||
-          recipeTags.some((tag) => tag.includes(term)) ||
-          recipeTitle.includes(term)
-      );
-      if (hasViolation) return false;
+      if (exactList.some(matchesTerm)) return false;
       continue;
     }
 
@@ -527,30 +531,16 @@ export function passesHardDietaryFilter(
     for (const [key, forbiddenList] of Object.entries(RESTRICTION_FORBIDDEN_TERMS)) {
       if (token.includes(key)) {
         matchedKnownKey = true;
-        const hasViolation = forbiddenList.some(
-          (term) =>
-            recipeIngs.some((ing) => ing.includes(term)) ||
-            recipeTags.some((tag) => tag.includes(term)) ||
-            recipeTitle.includes(term)
-        );
-        if (hasViolation) return false;
+        if (forbiddenList.some(matchesTerm)) return false;
       }
     }
     if (!matchedKnownKey) {
-      const hasDirectExclusion =
-        recipeIngs.some((ing) => ing.includes(token)) ||
-        recipeTags.some((tag) => tag.includes(token)) ||
-        recipeTitle.includes(token);
-      if (hasDirectExclusion) return false;
+      if (matchesTerm(token)) return false;
     }
   }
 
   for (const excl of exclTokens) {
-    const hasDirectExclusion =
-      recipeIngs.some((ing) => ing.includes(excl)) ||
-      recipeTags.some((tag) => tag.includes(excl)) ||
-      recipeTitle.includes(excl);
-    if (hasDirectExclusion) return false;
+    if (matchesTerm(excl)) return false;
   }
 
   return true;
@@ -607,13 +597,16 @@ export function matchesRecipeFilter(
   }
 ): boolean {
   const tags = (recipe.tags || []).map((t) => String(t).toLowerCase());
+  const mealTypes = (recipe.meal_types || []).map((m) => String(m).toLowerCase());
   const title = String(recipe.title || (recipe as any).name || "").toLowerCase();
   const ings = (recipe.ingredients || []).map((i) => String(i).toLowerCase());
 
   if (filter.mealType) {
     const mt = filter.mealType.toLowerCase().trim();
     const hasMeal =
-      tags.some((t) => t.includes(mt)) || title.includes(mt);
+      mealTypes.some((m) => m === mt || m.includes(mt)) ||
+      tags.some((t) => t.includes(mt)) ||
+      title.includes(mt);
     if (!hasMeal) return false;
   }
 
@@ -735,10 +728,11 @@ async function getAuthHeaders(): Promise<Record<string, string> | undefined> {
 
 /**
  * Recipe Catalog retrieval through the unified 'get-recipes' Edge Function.
- * Merges curated local database meals and real-time FatSecret external recipes.
+ * Serves MacroStack catalog and approved/owned recipes from Supabase.
  * Eliminates direct client-side querying against local database tables.
  */
 export async function fetchRecipesCatalog({
+  query = null,
   mealType = null,
   protein = null,
   sortBy = "recommended",
@@ -750,11 +744,6 @@ export async function fetchRecipesCatalog({
   pageSize = 40,
   sortOptions,
 }: RecipeCatalogParams): Promise<RecipeQueryResult> {
-  const breakerStatus = isCircuitBreakerOpen("fatsecret");
-  if (breakerStatus.isOpen) {
-    console.warn("[recipeService] FatSecret Circuit Breaker is OPEN. Bypassing external catalog queries.");
-  }
-
   const resolvedSortBy =
     sortBy !== "recommended"
       ? sortBy
@@ -777,6 +766,7 @@ export async function fetchRecipesCatalog({
           page: page + 1,
           limit: pageSize,
           pageSize,
+          query,
           mealType,
           protein,
           sortBy: resolvedSortBy,
@@ -789,7 +779,6 @@ export async function fetchRecipesCatalog({
     );
 
     if (edgeError) {
-      recordCircuitFailure("fatsecret", edgeError);
       console.error("[recipeService] 'get-recipes' catalog error:", edgeError);
       const status = (edgeError as any).context?.status ?? (edgeError as any).status;
       const is429 =
@@ -802,8 +791,6 @@ export async function fetchRecipesCatalog({
         hasMore: false,
       };
     }
-
-    recordCircuitSuccess("fatsecret");
 
     const rawList = edgeData?.data || edgeData?.recipes || [];
     let recipes: Recipe[] = rawList.map(normalizeRecipe);
@@ -836,7 +823,6 @@ export async function fetchRecipesCatalog({
       hasMore,
     };
   } catch (err: any) {
-    recordCircuitFailure("fatsecret", err);
     console.error("[recipeService] fetchRecipesCatalog exception:", err);
     const status = err?.context?.status ?? err?.status;
     const is429 =
@@ -852,19 +838,9 @@ export async function fetchRecipesCatalog({
 }
 
 /**
- * Fetches full details for a single recipe by its ID via the 'get-recipes' Edge Function.
- * Seamlessly resolves external FatSecret meals (e.g. 'fatsecret_1234') or local DB meals.
+ * Fetches full details for a single recipe by its numeric ID or slug via the 'get-recipes' Edge Function.
  */
 export async function fetchRecipeById(id: string | number): Promise<Recipe | null> {
-  const isExternal = String(id).startsWith("fatsecret_");
-  if (isExternal) {
-    const breakerStatus = isCircuitBreakerOpen("fatsecret");
-    if (breakerStatus.isOpen) {
-      console.warn("[recipeService] FatSecret Breaker is OPEN. Skipping external recipe lookup:", id);
-      return null;
-    }
-  }
-
   try {
     const authHeaders = await getAuthHeaders();
     const { data, error } = await supabase.functions.invoke("get-recipes", {
@@ -876,23 +852,13 @@ export async function fetchRecipeById(id: string | number): Promise<Recipe | nul
     });
 
     if (error || !data) {
-      if (isExternal) {
-        recordCircuitFailure("fatsecret", error || "External recipe not found");
-      }
       console.error("[recipeService] fetchRecipeById error:", error);
       return null;
-    }
-
-    if (isExternal) {
-      recordCircuitSuccess("fatsecret");
     }
 
     const item = data?.data || data?.recipe;
     return item ? normalizeRecipe(item) : null;
   } catch (err: any) {
-    if (isExternal) {
-      recordCircuitFailure("fatsecret", err);
-    }
     console.error("[recipeService] fetchRecipeById exception:", err);
     return null;
   }
@@ -900,8 +866,7 @@ export async function fetchRecipeById(id: string | number): Promise<Recipe | nul
 
 
 /**
- * Fetch a deck of recipes for the Tinder-style Swipe Protocol.
- * Calls the 'get-recipes' Edge Function to mix local database recipes and FatSecret API meals.
+ * Fetch a deck of recipes for the Tinder-style Swipe Protocol via the 'get-recipes' Edge Function.
  * Direct database calls to supabase.from('recipes') are completely eliminated.
  */
 export async function fetchSwipeDeck(
@@ -915,12 +880,6 @@ export async function fetchSwipeDeck(
   },
   sortOptions?: RecipeSortOptions
 ): Promise<UnifiedRecipe[]> {
-  const breakerStatus = isCircuitBreakerOpen("fatsecret");
-  if (breakerStatus.isOpen) {
-    console.warn("[recipeService] FatSecret Breaker is OPEN. Bypassing swipe deck lookup.");
-    return [];
-  }
-
   try {
     // Normalise daily macro targets into single-meal target bounds for accurate recipe matching
     const mealsPerDay = Math.max(1, targets?.mealsPerDay || 3);
@@ -954,12 +913,9 @@ export async function fetchSwipeDeck(
     });
 
     if (error) {
-      recordCircuitFailure("fatsecret", error);
       console.error("[recipeService] 'get-recipes' Edge Function error:", error);
       return [];
     }
-
-    recordCircuitSuccess("fatsecret");
 
     let deck: UnifiedRecipe[] = [];
     if (Array.isArray(data?.data)) {
@@ -974,7 +930,6 @@ export async function fetchSwipeDeck(
 
     return deck;
   } catch (err) {
-    recordCircuitFailure("fatsecret", err);
     console.error("[recipeService] fetchSwipeDeck unexpected exception:", err);
     return [];
   }
@@ -1314,6 +1269,7 @@ function calculateLookAlikes(
 export interface CustomRecipePayload {
   id?: number;
   title: string;
+  description?: string | null;
   prep_time?: string;
   cook_time?: string;
   total_time?: string;
@@ -1321,6 +1277,8 @@ export interface CustomRecipePayload {
   ingredient_quantities?: string[];
   instructions: string[];
   tags?: string[];
+  meal_types?: string[];
+  allergens?: string[];
   calories: number;
   protein: number;
   carbs: number;

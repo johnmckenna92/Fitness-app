@@ -55,16 +55,16 @@ export function AppLockModal({
             ]}
           >
             <Ionicons
-              name="finger-print"
-              size={52}
+              name="lock-closed-outline"
+              size={48}
               color={colors.primaryText}
             />
           </View>
 
           <Text style={[styles.title, { color: colors.text }]}>App Locked</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Verify your identity to access your workouts and nutritional
-            blueprints.
+            Verify your identity with biometrics or your device PIN to access
+            your workouts and nutritional blueprints.
           </Text>
 
           <TouchableOpacity

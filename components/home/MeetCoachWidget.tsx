@@ -66,7 +66,7 @@ export default function MeetCoachWidget() {
               <Ionicons
                 name="person"
                 size={24}
-                color={isDark ? "#34d399" : "#15803d"}
+                color={colors.primaryText}
               />
             </View>
           )}
@@ -107,7 +107,7 @@ export default function MeetCoachWidget() {
         <Ionicons
           name="chatbubble-ellipses"
           size={16}
-          color={isDark ? "#34d399" : "#15803d"}
+          color={colors.primaryText}
           style={{ marginRight: 8 }}
         />
         <Text className="text-sm font-bold text-zinc-900 dark:text-zinc-100">

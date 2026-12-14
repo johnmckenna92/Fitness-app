@@ -141,7 +141,7 @@ export default function TrainerRosterScreen() {
             Live macro compliance and athlete command center
           </Text>
         </View>
-        <View style={[styles.badge, { backgroundColor: 'rgba(74, 222, 128, 0.15)', borderColor: colors.primary }]}>
+        <View style={[styles.badge, { backgroundColor: colors.primaryMuted, borderColor: colors.primary }]}>
           <Ionicons name="shield-checkmark" size={13} color={colors.primaryText} />
           <Text style={[styles.badgeText, { color: colors.primaryText }]}>Trainer Portal</Text>
         </View>
@@ -190,7 +190,7 @@ export default function TrainerRosterScreen() {
     if (loading) return null;
     return (
       <View style={[styles.emptyCard, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-        <View style={[styles.iconContainer, { backgroundColor: 'rgba(74, 222, 128, 0.1)' }]}>
+        <View style={[styles.iconContainer, { backgroundColor: colors.primarySoft }]}>
           <Ionicons name="people-outline" size={36} color={colors.primary} />
         </View>
         <Text style={[styles.emptyTitle, { color: colors.text }]}>No Clients Assigned</Text>

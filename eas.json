@@ -24,7 +24,12 @@
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_I24xdafCZ0LiqPrt-yT2_Q_DxjF-qbb"
       }
     },
-    "production": {}
+    "production": {
+      "env": {
+        "EXPO_PUBLIC_SUPABASE_URL": "https://mdhacslestacihqwohop.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_I24xdafCZ0LiqPrt-yT2_Q_DxjF-qbb"
+      }
+    }
   }
 }
 

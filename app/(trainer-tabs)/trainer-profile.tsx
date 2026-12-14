@@ -35,13 +35,13 @@ export default function TrainerProfileScreen() {
         </View>
 
         <View style={[styles.profileCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={[styles.avatarCircle, { backgroundColor: 'rgba(74, 222, 128, 0.15)', borderColor: colors.primary }]}>
+          <View style={[styles.avatarCircle, { backgroundColor: colors.primaryMuted, borderColor: colors.primary }]}>
             <Ionicons name="person" size={36} color={colors.primary} />
           </View>
           <Text style={[styles.name, { color: colors.text }]}>
             {profile?.full_name || 'Coach'}
           </Text>
-          <View style={[styles.roleBadge, { backgroundColor: 'rgba(74, 222, 128, 0.15)', borderColor: colors.primary }]}>
+          <View style={[styles.roleBadge, { backgroundColor: colors.primaryMuted, borderColor: colors.primary }]}>
             <Ionicons name="shield-checkmark" size={12} color={colors.primaryText} />
             <Text style={[styles.roleBadgeText, { color: colors.primaryText }]}>Certified Trainer</Text>
           </View>

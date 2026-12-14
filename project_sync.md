@@ -424,7 +424,7 @@ supabase\functions\parse-pt-plan\index.ts
 ```markdown
 # WEB_RULES.md — Living Project Documentation
 
-Welcome to the **KineticLab Web Portal** living architectural guidelines. This document records the core technical decisions, styling guidelines, routing topology, and Supabase integration patterns.
+Welcome to the **MacroStack Web Portal** living architectural guidelines. This document records the core technical decisions, styling guidelines, routing topology, and Supabase integration patterns.
 
 ---
 
@@ -530,7 +530,7 @@ Welcome to the **KineticLab Web Portal** living architectural guidelines. This d
 ## 5. Business Model, Brand Tone & UK Localization Rules
 
 ### B2B2C SaaS Business Model
-- **We are NOT a Personal Training Agency:** KineticLab does **not** employ personal trainers. We build and operate the software infrastructure.
+- **We are NOT a Personal Training Agency:** MacroStack does **not** employ personal trainers. We build and operate the software infrastructure.
 - **B2B (Coaches):** Independent personal trainers use our enterprise workspace to manage client rosters, monitor meal logs in real-time, and maintain client retention.
 - **B2C (Users):** Standalone athletes track macros using our freemium app, optionally upgrading to Pro.
 - **Multi-Tenant Tiering:** Assigning a `trainer_id` to a client dynamically binds them to an independent coach's enterprise umbrella. The client automatically inherits Pro access, bypasses consumer paywalls, and shares real-time log visibility with their coach. If unlinked, accounts transition to a locked state that cleanly reactivates to standalone Free while strictly preserving all historical logs and data.
@@ -602,7 +602,7 @@ Welcome to the **KineticLab Web Portal** living architectural guidelines. This d
 ### Client Companion Download Hub
 - **Web Download Hub (`ClientDashboard.tsx`):**
   - Web view for clients (`role === 'client'`) strictly restricts access to personal health metrics, macro targets, profile settings, and coaches' details.
-  - Replaces all legacy dashboards with a clean, mobile-first download hub stating that KineticLab tracking and nutrition protocol enforcement require the iOS/Android companion app.
+  - Replaces all legacy dashboards with a clean, mobile-first download hub stating that MacroStack tracking and nutrition protocol enforcement require the iOS/Android companion app.
   - Features App Store & Google Play download badges alongside an explicit "Sign Out" button.
 
 ### Skeleton Loading & UX Quality
@@ -2424,7 +2424,7 @@ export const TrainerRoster = () => {
   return (
     <>
       <SEO
-        title="Active Athlete Roster & Telemetry | KineticLab Trainer Workspace"
+        title="Active Athlete Roster & Telemetry | MacroStack Trainer Workspace"
         description="Comprehensive enterprise personal training CRM with AI summary briefing, custom alerting logic, and live telemetry multi-streams."
       />
 
@@ -2551,7 +2551,7 @@ export const ClientDeepDive = () => {
   return (
     <>
       <SEO
-        title={`${client?.full_name || 'Client'} Control Hub | KineticLab Trainer Workspace`}
+        title={`${client?.full_name || 'Client'} Control Hub | MacroStack Trainer Workspace`}
         description="Athlete control hub with Web-to-Mobile Tile Editor, macro tolerance protocols, and push dispatcher."
       />
 
@@ -2662,7 +2662,7 @@ export const SuperAdminDashboard = () => {
   return (
     <>
       <SEO
-        title="Platform Control & Super-Admin | KineticLab"
+        title="Platform Control & Super-Admin | MacroStack"
         description="Global platform telemetry, pricing controls, and multi-tenant license modules."
       />
 
@@ -3386,7 +3386,7 @@ export default function TabLayout() {
           Trainer Web Portal Access
         </Text>
         <Text style={{ fontSize: 14, color: colors.textSecondary ?? "#94a3b8", textAlign: "center", lineHeight: 20, marginBottom: 24 }}>
-          Trainers must access the KineticLab Web Admin Dashboard to manage clients and configure home layouts. The mobile dashboard is reserved for client accounts.
+          Trainers must access the MacroStack Web Admin Dashboard to manage clients and configure home layouts. The mobile dashboard is reserved for client accounts.
         </Text>
         <TouchableOpacity
           onPress={() => signOut()}
@@ -3997,7 +3997,7 @@ export default function ChatScreen() {
       const targetCarbs = profile?.target_carbs || 200;
       const targetFats = profile?.target_fats || 65;
 
-      const systemPrompt = `You are the KineticLab Enterprise AI Coaching Assistant.
+      const systemPrompt = `You are the MacroStack Enterprise AI Coaching Assistant.
 Client Personal Trainer Directives:
 "${ptNotes}"
 
@@ -6168,11 +6168,11 @@ import { supabase } from "../lib/supabase";
 
 export type StepsRAGStatus = "red" | "amber" | "green";
 
-const LOCAL_STEPS_STORAGE_KEY = "@kineticlab_local_steps_cache";
+const LOCAL_STEPS_STORAGE_KEY = "@macrostack_local_steps_cache";
 
 /**
  * Evaluates raw steps on-device against target.
- * KineticLab Zero-Medical Compliance: Raw values are NEVER sent to the cloud.
+ * MacroStack Zero-Medical Compliance: Raw values are NEVER sent to the cloud.
  * Target default: Green >= 10,000 (or target), Amber >= 5,000 (50%), Red < 5,000.
  * Time-Decay Logic: If current device time is past 20:00 (8:00 PM) and steps < 80% of target,
  * status must evaluate as 'red', overriding standard thresholds.

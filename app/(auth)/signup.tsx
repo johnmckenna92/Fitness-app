@@ -60,10 +60,10 @@ export default function SignupScreen() {
 
   const strengthLabel = useMemo(() => {
     if (!password) return { label: '', color: '#475569' };
-    if (strengthScore <= 1) return { label: 'Weak', color: '#ef4444' };
-    if (strengthScore === 2) return { label: 'Moderate', color: '#f59e0b' };
-    return { label: 'Strong', color: '#10b981' };
-  }, [password, strengthScore]);
+    if (strengthScore <= 1) return { label: 'Weak', color: colors.destructive };
+    if (strengthScore === 2) return { label: 'Moderate', color: colors.warning };
+    return { label: 'Strong', color: colors.primary };
+  }, [password, strengthScore, colors.destructive, colors.warning, colors.primary]);
 
   const passwordsMatch = useMemo(() => {
     return password.length > 0 && confirmPassword.length > 0 && password === confirmPassword;
@@ -195,7 +195,7 @@ export default function SignupScreen() {
             style={[
               styles.successIconOuter,
               {
-                backgroundColor: isDark ? 'rgba(16, 185, 129, 0.12)' : 'rgba(22, 163, 74, 0.1)',
+                backgroundColor: colors.primarySoft,
                 borderColor: colors.primary,
               },
             ]}
@@ -297,7 +297,7 @@ export default function SignupScreen() {
               <View style={styles.labelRow}>
                 <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Confirm Password</Text>
                 {confirmPassword.length > 0 && (
-                  <Text style={[styles.matchText, { color: passwordsMatch ? '#10b981' : '#ef4444' }]}>
+                  <Text style={[styles.matchText, { color: passwordsMatch ? colors.primaryText : colors.destructive }]}>
                     {passwordsMatch ? '✓ Match' : '✕ No match'}
                   </Text>
                 )}
@@ -309,7 +309,7 @@ export default function SignupScreen() {
                     backgroundColor: colors.inputBg,
                     borderColor: colors.inputBorder,
                   },
-                  confirmPassword.length > 0 && (passwordsMatch ? styles.validBorder : styles.invalidBorder),
+                  confirmPassword.length > 0 && { borderColor: passwordsMatch ? colors.primary : colors.destructive },
                 ]}
               >
                 <TextInput
@@ -452,8 +452,8 @@ const styles = StyleSheet.create({
     padding: 0,
     backgroundColor: 'transparent',
   },
-  validBorder: { borderColor: '#10b981' },
-  invalidBorder: { borderColor: '#ef4444' },
+  validBorder: {},
+  invalidBorder: {},
   strengthContainer: { marginTop: 6, gap: 4 },
   strengthBarRow: { flexDirection: 'row', gap: 6 },
   strengthBar: { flex: 1, height: 4, borderRadius: 2 },

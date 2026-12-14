@@ -189,19 +189,20 @@ Deno.serve(async (req: Request) => {
       const merged = (profilesRes.data ?? []).map((p) => {
         const authInfo = authMap.get(p.id);
         const hasActiveTrial = Boolean(p.trial_tier && p.trial_ends_at && new Date(p.trial_ends_at).getTime() > nowMs);
-        const rawTier = String(p.subscription_tier || "standard").toLowerCase();
+        const rawTier = String(p.subscription_tier || "free").toLowerCase();
+        const normalizedTier = rawTier === "standard" ? "free" : rawTier;
         const effectiveTier =
           p.role === "trainer"
             ? "trainer"
             : hasActiveTrial
               ? String(p.trial_tier)
-              : rawTier === "pro" || rawTier === "athlete"
-                ? rawTier
+              : normalizedTier === "pro" || normalizedTier === "athlete"
+                ? normalizedTier
                 : "free";
 
         return {
           id: p.id, email: authInfo?.email ?? null, full_name: p.full_name, role: p.role,
-          subscription_tier: rawTier, effective_tier: effectiveTier, trial_tier: p.trial_tier,
+          subscription_tier: normalizedTier, effective_tier: effectiveTier, trial_tier: p.trial_tier,
           trial_ends_at: p.trial_ends_at, has_active_trial: hasActiveTrial,
           is_banned: Boolean(p.is_banned), banned_reason: p.banned_reason ?? null,
           is_super_admin: Boolean(p.is_super_admin),
@@ -287,6 +288,14 @@ Deno.serve(async (req: Request) => {
         }
       }
 
+      const { error: authBanErr } = await adminDb.auth.admin.updateUserById(targetUserId, {
+        ban_duration: isBanned ? "876000h" : "none",
+      });
+      if (authBanErr) {
+        console.error("[admin-actions] Failed to update auth ban_duration:", authBanErr.message);
+        return jsonResponse({ error: "Failed to update authentication suspension status." }, 500);
+      }
+
       const { error: updErr } = await adminDb
         .from("profiles")
         .update({ is_banned: isBanned, banned_reason: isBanned ? reason : null, updated_at: new Date().toISOString() })
@@ -337,7 +346,8 @@ Deno.serve(async (req: Request) => {
           const authInfo = authMap.get(userId);
           return {
             user_id: userId, full_name: prof?.full_name ?? null, email: authInfo?.email ?? null,
-            role: prof?.role ?? "client", subscription_tier: prof?.subscription_tier ?? "standard",
+            role: prof?.role ?? "client",
+            subscription_tier: prof?.subscription_tier === "standard" ? "free" : (prof?.subscription_tier ?? "free"),
             is_banned: Boolean(prof?.is_banned), total_calls: stats.total_calls, by_feature: stats.by_feature,
           };
         })

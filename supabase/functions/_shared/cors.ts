@@ -3,6 +3,7 @@ const DEFAULT_ALLOWED_ORIGINS = [
   "https://www.macrostack.co.uk",
   "https://app.macrostack.co.uk",
   "http://localhost:5173",
+  "http://localhost:4173",
   "http://127.0.0.1:5173",
   "http://localhost:8081",
   "http://127.0.0.1:8081",

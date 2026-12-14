@@ -24,8 +24,9 @@ import {
 import { RecipeCatalog } from "../../components/RecipeCatalog";
 import { FilterState, RecipeFiltersModal } from "../../components/RecipeFiltersModal";
 import { RecipeSwipeDeck } from "../../components/RecipeSwipeDeck";
-import { getDailyTargets, useAuth } from "../../ctx/AuthContext";
+import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import {
   RecipeSortOptions,
@@ -47,7 +48,6 @@ import {
   SwipeLimitStatus,
   getDailySwipeStatus,
   recordDailySwipe,
-  upgradeSubscriptionTier,
 } from "../../services/subscriptionService";
 import { MealType, Recipe, UnifiedRecipe, UserPreferences } from "../../types/database";
 
@@ -123,10 +123,11 @@ export default function RecipesCatalogScreen() {
     tier,
     limits: tierLimits,
     hasProAccess,
+    isActiveTrainerLinked,
     getLimitReachedMessage,
     shouldShowPaywall,
   } = useEntitlements();
-  const dailyTargets = useMemo(() => getDailyTargets(profile, true), [profile]);
+  const { effectiveTargets: dailyTargets } = useDailyBlueprint();
   const dietaryPreferences = profile?.dietary_preferences ?? null;
   const hardExclusions = profile?.hard_exclusions ?? null;
 
@@ -155,7 +156,6 @@ export default function RecipesCatalogScreen() {
   // Subscription & Daily Swipe Limit State
   const [swipeStatus, setSwipeStatus] = useState<SwipeLimitStatus | null>(null);
   const [isLimitReached, setIsLimitReached] = useState(false);
-  const [isUpgradingTier, setIsUpgradingTier] = useState<string | null>(null);
 
   // Custom Alert State (Zero native OS alerts)
   const [alert, setAlert] = useState({ visible: false, title: "", message: "" });
@@ -454,32 +454,9 @@ export default function RecipesCatalogScreen() {
   const handleSwipeRight = (recipe: Recipe | UnifiedRecipe) => handleSwipeAction(recipe, "like");
   const handleSwipeLeft = (recipe: Recipe | UnifiedRecipe) => handleSwipeAction(recipe, "dislike");
 
-  const handleUpgrade = async (targetTier: "pro" | "athlete") => {
-    if (!profile?.id) {
-      router.push("/subscription" as any);
-      return;
-    }
-    try {
-      setIsUpgradingTier(targetTier);
-      const res = await upgradeSubscriptionTier(profile.id, targetTier);
-      if (res.success) {
-        await refreshProfile();
-        const updatedStatus = await getDailySwipeStatus(profile.id, targetTier);
-        setSwipeStatus(updatedStatus);
-        setIsLimitReached(!updatedStatus.allowed);
-        setAlert({
-          visible: true,
-          title: "TIER UPGRADED",
-          message: `Welcome to ${targetTier.toUpperCase()}! You now have ${updatedStatus.limit} daily swipes.`,
-        });
-      } else {
-        router.push("/subscription" as any);
-      }
-    } catch {
-      router.push("/subscription" as any);
-    } finally {
-      setIsUpgradingTier(null);
-    }
+  const handleUpgrade = () => {
+    if (isActiveTrainerLinked) return;
+    router.push("/subscription" as any);
   };
 
   const [plannerTargetRecipe, setPlannerTargetRecipe] = useState<Recipe | null>(null);
@@ -711,47 +688,19 @@ export default function RecipesCatalogScreen() {
                 {getLimitReachedMessage("swipes")}
               </Text>
 
-              {shouldShowPaywall() && (
+              {shouldShowPaywall() && !isActiveTrainerLinked && (
                 <View style={s.paywallActions}>
-                  {tier !== "pro" && tier !== "athlete" && (
+                  {tier !== "pro" && (
                     <TouchableOpacity
-                      style={s.upgradeProBtn}
-                      onPress={() => handleUpgrade("pro")}
+                      style={[s.upgradeProBtn, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
+                      onPress={handleUpgrade}
                       activeOpacity={0.8}
-                      disabled={isUpgradingTier !== null}
                     >
-                      {isUpgradingTier === "pro" ? (
-                        <ActivityIndicator size="small" color={colors.background} />
-                      ) : (
-                        <>
-                          <View style={s.btnContentRow}>
-                            <Text style={s.upgradeProBtnText}>Upgrade to Pro</Text>
-                            <Text style={s.btnSubText}>5 Daily Swipes • PT Uploads</Text>
-                          </View>
-                          <Ionicons name="arrow-forward" size={18} color={colors.background} />
-                        </>
-                      )}
-                    </TouchableOpacity>
-                  )}
-
-                  {tier !== "athlete" && (
-                    <TouchableOpacity
-                      style={s.upgradeAthleteBtn}
-                      onPress={() => handleUpgrade("athlete")}
-                      activeOpacity={0.8}
-                      disabled={isUpgradingTier !== null}
-                    >
-                      {isUpgradingTier === "athlete" ? (
-                        <ActivityIndicator size="small" color="#f8fafc" />
-                      ) : (
-                        <>
-                          <View style={s.btnContentRow}>
-                            <Text style={s.upgradeAthleteBtnText}>Upgrade to Athlete</Text>
-                            <Text style={s.athleteBtnSubText}>20 Daily Swipes • Deep Analytics</Text>
-                          </View>
-                          <Ionicons name="flash" size={18} color="#f59e0b" />
-                        </>
-                      )}
+                      <View style={s.btnContentRow}>
+                        <Text style={s.upgradeProBtnText}>Upgrade to Pro</Text>
+                        <Text style={s.btnSubText}>20 Daily Swipes • Unlimited Recipes</Text>
+                      </View>
+                      <Ionicons name="arrow-forward" size={18} color={colors.background} />
                     </TouchableOpacity>
                   )}
 
@@ -1009,7 +958,7 @@ const s = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: "#262626",
   },
-  sub: { fontSize: 10, fontWeight: "700", color: "#10b981", letterSpacing: 1 },
+  sub: { fontSize: 10, fontWeight: "700", letterSpacing: 1 },
   t: { fontSize: 20, fontWeight: "800", color: "#f8fafc" },
   headerActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 },
   modalOverlay: {
@@ -1079,8 +1028,8 @@ const s = StyleSheet.create({
     gap: 6,
     minWidth: 78,
   },
-  modeBtnActive: { backgroundColor: "#10b981" },
-  modeText: { fontSize: 11, fontWeight: "800", color: "#10b981" },
+  modeBtnActive: {},
+  modeText: { fontSize: 11, fontWeight: "800" },
   modeTextActive: { color: "#0a0a0a" },
   btn: {
     backgroundColor: "#171717",
@@ -1160,9 +1109,7 @@ const s = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1,
-    borderColor: "#10b981",
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 16,
@@ -1183,7 +1130,6 @@ const s = StyleSheet.create({
   reloadDeckBtn: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#10b981",
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderRadius: 10,
@@ -1214,10 +1160,7 @@ const s = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#262626",
   },
-  filterChipActive: {
-    backgroundColor: "#10b981",
-    borderColor: "#10b981",
-  },
+  filterChipActive: {},
   filterChipText: {
     fontSize: 11,
     fontWeight: "700",
@@ -1236,14 +1179,12 @@ const s = StyleSheet.create({
     borderBottomColor: "#262626",
   },
   pill: {
-    backgroundColor: "rgba(74, 222, 128, 0.15)",
-    borderColor: "#10b981",
     borderWidth: 1,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
-  pText: { fontSize: 9, fontWeight: "700", color: "#10b981" },
+  pText: { fontSize: 9, fontWeight: "700" },
   list: { padding: 8, paddingBottom: 30 },
   quotaBadge: {
     backgroundColor: "#171717",
@@ -1251,7 +1192,6 @@ const s = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: "rgba(74, 222, 128, 0.3)",
   },
   quotaText: {
     color: "#cbd5e1",
@@ -1268,13 +1208,10 @@ const s = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 34,
-    backgroundColor: "rgba(74, 222, 128, 0.12)",
     borderWidth: 1.5,
-    borderColor: "#10b981",
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 20,
-    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 10,
@@ -1305,11 +1242,9 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#10b981",
     paddingVertical: 14,
     paddingHorizontal: 18,
     borderRadius: 12,
-    shadowColor: "#10b981",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 8,
