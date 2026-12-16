@@ -235,6 +235,20 @@ export default function NutritionScreen() {
 
       if (profileError) throw profileError;
 
+      if (stdWeightKg && stdWeightKg > 0 && stdWeightKg < 500) {
+        const { count } = await (supabase as any)
+          .from('weight_logs')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', session.user.id);
+        if ((count ?? 0) === 0) {
+          await (supabase as any).from('weight_logs').insert({
+            user_id: session.user.id,
+            weight_kg: stdWeightKg,
+            logged_at: new Date().toISOString(),
+          });
+        }
+      }
+
       await supabase.auth.updateUser({
         data: {
           full_name: fullName,

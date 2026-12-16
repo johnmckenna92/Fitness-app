@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { AppState as RNAppState, AppStateStatus } from "react-native";
 import { supabase } from "../lib/supabase";
-import { DailyLog } from "../types/database";
+import { DailyLog, UserMealSlot } from "../types/database";
+import { fetchUserMealSlots } from "../services/mealSlotsService";
 import {
   WeightLogEntry,
   deleteDailyLog,
@@ -15,6 +16,7 @@ import { StepsRAGStatus, syncHealthRAGToCloud } from "../utils/healthSync";
 import { WearableSyncStatus } from "../utils/wearableSync";
 
 export type DashboardWidgetType =
+  | "TodayOverviewWidget"
   | "DaySelectorWidget"
   | "MacrosWidget"
   | "CoachInsightWidget"
@@ -41,52 +43,31 @@ export interface UIWidgetConfig {
 
 export const DEFAULT_HOME_LAYOUT: UIWidgetConfig[] = [
   {
-    id: "day_selector",
-    type: "DaySelectorWidget",
+    id: "today_overview",
+    type: "TodayOverviewWidget",
     order: 0,
     visible: true,
     isPinned: true,
-    props: { windowDays: 7, sticky: true, allowFutureDays: false },
-  },
-  {
-    id: "macros_summary",
-    type: "MacrosWidget",
-    order: 1,
-    visible: true,
-    props: { showRemaining: true, variant: "ring" },
+    props: {},
   },
   {
     id: "meal_breakdown",
     type: "MealBreakdownWidget",
-    order: 2,
+    order: 1,
     visible: true,
     props: { defaultExpanded: false, showRagBadges: true },
   },
   {
-    id: "steps_rag_card",
-    type: "StepsRAGWidget",
-    order: 3,
-    visible: true,
-    props: { compact: true },
-  },
-  {
-    id: "weight_progress",
-    type: "WeightProgressWidget",
-    order: 4,
-    visible: true,
-    props: { showDelta: true, compact: true },
-  },
-  {
     id: "weekly_review",
     type: "WeeklyReviewWidget",
-    order: 5,
+    order: 2,
     visible: true,
     props: {},
   },
   {
     id: "active_shop",
     type: "ActiveShopWidget",
-    order: 6,
+    order: 3,
     visible: true,
     props: { compact: true },
   },
@@ -114,6 +95,10 @@ interface AppState {
   loadedLogDates: Record<string, boolean>;
   loadedWeightDates: Record<string, boolean>;
   isLoadingLogs: boolean;
+  userMealSlots: UserMealSlot[];
+
+  loadUserMealSlots: (userId: string) => Promise<UserMealSlot[]>;
+  setUserMealSlots: (slots: UserMealSlot[]) => void;
 
   setSelectedDate: (dateStr: string) => void;
   syncCalendarDayOnResume: () => void;
@@ -166,6 +151,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadedLogDates: {},
   loadedWeightDates: {},
   isLoadingLogs: false,
+  userMealSlots: [],
+
+  loadUserMealSlots: async (userId: string) => {
+    if (!userId) return [];
+    const slots = await fetchUserMealSlots(userId);
+    set({ userMealSlots: slots });
+    return slots;
+  },
+
+  setUserMealSlots: (slots: UserMealSlot[]) => {
+    set({ userMealSlots: slots });
+  },
 
   setSelectedDate: (dateStr: string) => {
     set({ selectedDate: dateStr });
@@ -454,6 +451,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       loadedLogDates: {},
       loadedWeightDates: {},
       isLoadingLogs: false,
+      userMealSlots: [],
     });
   },
 }));

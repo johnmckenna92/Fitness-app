@@ -1,5 +1,13 @@
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@^2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { passesServerDietaryFilter } from "../_shared/exclusions.ts";
+import {
+  CuratedListResolution,
+  getBoostSetForCategory,
+  getRestrictSetForCategory,
+  normalizeBaseCategory,
+  resolveClientCuratedLists,
+} from "../_shared/curatedLists.ts";
 
 /**
  * Unified recipe data structure for MacroStack catalog and user custom recipes.
@@ -30,6 +38,8 @@ export interface UnifiedRecipe {
   instructions?: string[];
   has_valid_image?: boolean;
   similarity?: number;
+  is_coach_curated?: boolean;
+  curated_mode?: "boost" | "restrict" | null;
 }
 
 export interface RequestPayload {
@@ -168,7 +178,8 @@ export function mapLocalRecipeToUnified(raw: any): UnifiedRecipe {
 export async function fetchLocalRecipeDetail(
   supabase: SupabaseClient,
   idOrSlug: string | number,
-  userId?: string | null
+  userId?: string | null,
+  curatedIds?: Set<string>
 ): Promise<any | null> {
   const rawKey = String(idOrSlug).trim();
   if (!rawKey) return null;
@@ -192,7 +203,8 @@ export async function fetchLocalRecipeDetail(
     data.moderation_status === "approved" &&
     data.has_valid_image === true;
   const isOwner = Boolean(userId && data.user_id === userId);
-  if (!isCatalogPublic && !isApprovedCommunity && !isOwner) {
+  const isCurated = Boolean(curatedIds && curatedIds.has(String(data.id)));
+  if (!isCatalogPublic && !isApprovedCommunity && !isOwner && !isCurated) {
     return null;
   }
 
@@ -290,10 +302,16 @@ function applyCatalogSort(list: UnifiedRecipe[], targets: RequestPayload): Unifi
   return list;
 }
 
+export interface ProfileDietaryContext {
+  hardExclusions?: string[];
+  dietaryPreferences?: string[];
+}
+
 export async function fetchLocalUnifiedRecipes(
   supabase: SupabaseClient,
   targets: RequestPayload = {},
-  userId?: string | null
+  userId?: string | null,
+  dietaryContext?: ProfileDietaryContext
 ): Promise<UnifiedRecipe[]> {
   const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 100);
   const page = Math.max(targets.page ?? 1, 1);
@@ -302,6 +320,10 @@ export async function fetchLocalUnifiedRecipes(
   const hasFilters = Boolean(
     hasSearch || targets.mealType || targets.protein || targets.selectedTag || targets.under30Mins ||
     (targets.sortBy && targets.sortBy !== "recommended") || targets.simplicitySort || targets.sortByProtein
+  );
+  const hasExclusions = Boolean(
+    (dietaryContext?.hardExclusions && dietaryContext.hardExclusions.length > 0) ||
+    (dietaryContext?.dietaryPreferences && dietaryContext.dietaryPreferences.length > 0)
   );
 
   const visibilityFilter = userId
@@ -314,15 +336,19 @@ export async function fetchLocalUnifiedRecipes(
     .neq("source", "fatsecret_cache")
     .or(visibilityFilter);
 
-  // Keep the visibility .or() untouched; expand fetch window for in-memory search/filter
-  query = hasSearch
+  // Expand fetch window whenever searching, filtering, or applying server-side dietary exclusions
+  query = (hasSearch || hasFilters || hasExclusions)
     ? query.range(0, 499)
-    : hasFilters
-    ? query.range(0, 199)
     : query.range(offset, offset + limit - 1);
 
   const { data } = await query;
   let mapped = (data || []).map(mapLocalRecipeToUnified);
+
+  if (hasExclusions) {
+    mapped = mapped.filter((r) =>
+      passesServerDietaryFilter(r, dietaryContext?.dietaryPreferences, dietaryContext?.hardExclusions)
+    );
+  }
 
   // In fetch_catalog cold-start / fallback mode, exclude only left/disliked swipes.
   if (userId && targets.action !== "fetch_deck") {
@@ -352,15 +378,21 @@ export async function fetchLocalUnifiedRecipes(
     mapped = applyCatalogSort(mapped.filter((r) => matchesCatalogFilters(r, targets)), targets);
     return mapped.slice(offset, offset + limit);
   }
+  if (hasExclusions) {
+    return mapped.slice(offset, offset + limit);
+  }
   return mapped;
 }
 
 export async function fetchPersonalizedCatalog(
   supabase: SupabaseClient,
   targets: RequestPayload = {},
-  userId?: string | null
+  userId?: string | null,
+  dietaryContext?: ProfileDietaryContext
 ): Promise<UnifiedRecipe[]> {
   const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 100);
+  const page = Math.max(targets.page ?? 1, 1);
+  const offset = (page - 1) * limit;
   const hasSearch = Boolean((targets.query || targets.search || "").trim());
   const hasFilters = Boolean(
     hasSearch || targets.mealType || targets.protein || targets.selectedTag || targets.under30Mins ||
@@ -371,18 +403,33 @@ export async function fetchPersonalizedCatalog(
     try {
       const { data, error } = await supabase.rpc("match_recipes_vector", {
         p_user_id: userId,
-        p_limit: hasFilters ? Math.max(limit * 4, 150) : limit,
+        p_limit: hasFilters ? Math.max(offset + limit * 4, 200) : Math.min(200, offset + limit + 20),
         p_threshold: 0.0,
       });
 
       if (!error && Array.isArray(data) && data.length > 0) {
-        let results: UnifiedRecipe[] = data.map((raw: any) => mapLocalRecipeToUnified(raw));
+        const seen = new Set<string>();
+        let results: UnifiedRecipe[] = [];
+        for (const raw of data) {
+          const unified = mapLocalRecipeToUnified(raw);
+          const idStr = String(unified.id);
+          if (seen.has(idStr)) continue;
+          if (!passesServerDietaryFilter(unified, dietaryContext?.dietaryPreferences, dietaryContext?.hardExclusions)) {
+            continue;
+          }
+          seen.add(idStr);
+          results.push(unified);
+        }
 
         if (hasFilters) {
           results = results.filter((r) => matchesCatalogFilters(r, targets));
-          if (results.length < 5) {
-            const dbFallback = await fetchLocalUnifiedRecipes(supabase, targets, userId);
-            const seen = new Set(results.map((r) => String(r.id)));
+          if (results.length < offset + limit) {
+            const dbFallback = await fetchLocalUnifiedRecipes(
+              supabase,
+              { ...targets, page: 1, limit: 200 },
+              userId,
+              dietaryContext
+            );
             for (const item of dbFallback) {
               if (!seen.has(String(item.id))) {
                 seen.add(String(item.id));
@@ -393,8 +440,11 @@ export async function fetchPersonalizedCatalog(
           results = applyCatalogSort(results, targets);
         }
 
-        if (results.length > 0) {
-          return results.slice(0, limit);
+        if (results.length > offset) {
+          return results.slice(offset, offset + limit);
+        }
+        if (results.length > 0 && page > 1) {
+          return [];
         }
       }
     } catch (rpcErr) {
@@ -402,7 +452,57 @@ export async function fetchPersonalizedCatalog(
     }
   }
 
-  return fetchLocalUnifiedRecipes(supabase, targets, userId);
+  return fetchLocalUnifiedRecipes(supabase, targets, userId, dietaryContext);
+}
+
+function applyCuratedListPreferences(
+  recipes: UnifiedRecipe[],
+  targets: RequestPayload,
+  curated: CuratedListResolution
+): { recipes: UnifiedRecipe[]; curatedFallbackApplied: boolean } {
+  if (!curated.hasActiveAssignments) {
+    return { recipes, curatedFallbackApplied: false };
+  }
+
+  const requestedCategory = normalizeBaseCategory(targets.mealType);
+  const restrictSet = getRestrictSetForCategory(curated, requestedCategory);
+  const boostSet = getBoostSetForCategory(curated, requestedCategory);
+
+  let working = recipes;
+  let curatedFallbackApplied = false;
+
+  if (restrictSet && restrictSet.size > 0) {
+    const filtered = working.filter((r) => restrictSet.has(String(r.id)));
+    if (filtered.length > 0) {
+      working = filtered;
+    } else {
+      curatedFallbackApplied = true;
+    }
+  }
+
+  const annotated = working.map((r) => {
+    const idStr = String(r.id);
+    const isRestrict = Boolean(restrictSet?.has(idStr));
+    const isBoost = boostSet.has(idStr);
+    return {
+      ...r,
+      is_coach_curated: curated.allCuratedRecipeIds.has(idStr),
+      curated_mode: isRestrict ? ("restrict" as const) : isBoost ? ("boost" as const) : null,
+    };
+  });
+
+  const resolvedSort = targets.sortBy || "recommended";
+  if (resolvedSort === "recommended" && boostSet.size > 0) {
+    const boosted: UnifiedRecipe[] = [];
+    const standard: UnifiedRecipe[] = [];
+    for (const r of annotated) {
+      if (boostSet.has(String(r.id))) boosted.push(r);
+      else standard.push(r);
+    }
+    return { recipes: [...boosted, ...standard], curatedFallbackApplied };
+  }
+
+  return { recipes: annotated, curatedFallbackApplied };
 }
 
 Deno.serve(async (req: Request) => {
@@ -454,7 +554,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: banProfile, error: banErr } = await supabase
       .from("profiles")
-      .select("is_banned, banned_reason")
+      .select("id, trainer_id, client_state, is_banned, banned_reason, hard_exclusions, dietary_preferences")
       .eq("id", userId)
       .maybeSingle();
 
@@ -477,18 +577,30 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const dietaryContext: ProfileDietaryContext = {
+      hardExclusions: Array.isArray(banProfile?.hard_exclusions) ? banProfile.hard_exclusions : [],
+      dietaryPreferences: Array.isArray(banProfile?.dietary_preferences) ? banProfile.dietary_preferences : [],
+    };
+    const curatedLists = await resolveClientCuratedLists(supabase, banProfile);
+
     let body: RequestPayload = {};
     if (req.method === "POST") {
       body = await req.json().catch(() => ({}));
     }
 
     if (body.action === "fetch_catalog") {
-      const personalizedRecipes = await fetchPersonalizedCatalog(supabase, body, userId);
+      const personalizedRecipes = await fetchPersonalizedCatalog(supabase, body, userId, dietaryContext);
+      const { recipes: curatedRecipes, curatedFallbackApplied } = applyCuratedListPreferences(
+        personalizedRecipes,
+        body,
+        curatedLists
+      );
       return new Response(
         JSON.stringify({
-          data: personalizedRecipes,
-          recipes: personalizedRecipes,
-          count: personalizedRecipes.length,
+          data: curatedRecipes,
+          recipes: curatedRecipes,
+          count: curatedRecipes.length,
+          curated_fallback_applied: curatedFallbackApplied,
         }),
         {
           status: 200,
@@ -645,7 +757,9 @@ Deno.serve(async (req: Request) => {
     const targetId = body.id || body.recipe_id;
     if (body.action === "get_recipe" || (targetId && !body.action)) {
       const idStr = String(targetId || "").trim();
-      const recipe = idStr ? await fetchLocalRecipeDetail(supabase, idStr, userId) : null;
+      const recipe = idStr
+        ? await fetchLocalRecipeDetail(supabase, idStr, userId, curatedLists.allCuratedRecipeIds)
+        : null;
 
       if (!recipe) {
         return new Response(
@@ -660,7 +774,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    let combined = await fetchLocalUnifiedRecipes(supabase, body, userId).catch(() => []);
+    let combined = await fetchLocalUnifiedRecipes(supabase, body, userId, dietaryContext).catch(() => []);
 
     if (body.action === "fetch_deck" && userId) {
       const [swipesRes, prefsRes] = await Promise.all([

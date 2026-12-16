@@ -32,6 +32,9 @@ export interface UnifiedRecipe {
   created_at?: string;
   updated_at?: string;
   similarity?: number;
+  matchScore?: number;
+  is_coach_curated?: boolean;
+  curated_mode?: "boost" | "restrict" | null;
 }
 
 export interface Recipe {
@@ -77,5 +80,8 @@ export interface Recipe {
   created_at?: string;
   updated_at?: string;
   similarity?: number;
+  matchScore?: number;
+  is_coach_curated?: boolean;
+  curated_mode?: "boost" | "restrict" | null;
 }
 

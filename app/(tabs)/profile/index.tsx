@@ -1,21 +1,23 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useScrollToTop } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
+import Constants from "expo-constants";
 import { Image } from "expo-image";
 import { useFocusEffect, useRouter } from "expo-router";
+import { showAppAlert } from "../../../components/CustomAlert";
+import { AppText } from "../../../components/ui/AppText";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { useAuth } from "../../../ctx/AuthContext";
 import { useTheme } from "../../../ctx/ThemeContext";
 import { useEntitlements } from "../../../hooks/useEntitlements";
-import { getSecureAvatarUrl } from "../../../lib/storage";
+import { buildAvatarCacheKey } from "../../../lib/storage";
 
 interface SettingsMenuItem {
   id: string;
@@ -25,50 +27,10 @@ interface SettingsMenuItem {
   route: string;
 }
 
-const MENU_ITEMS: SettingsMenuItem[] = [
-  {
-    id: "personal-details",
-    title: "Personal Details",
-    subtitle: "Name, age, sex, height, weight & activity",
-    icon: "person-outline",
-    route: "/(tabs)/profile/personal-details",
-  },
-  {
-    id: "nutritional-targets",
-    title: "Nutritional Targets",
-    subtitle: "Daily calories, macros, goals & PT plan",
-    icon: "nutrition-outline",
-    route: "/(tabs)/profile/nutritional-targets",
-  },
-  {
-    id: "taste-profile",
-    title: "Taste Profile Calibration",
-    subtitle: "Calibrate or refresh your meal preferences",
-    icon: "flame-outline",
-    route: "/(onboarding)/taste-profile",
-  },
-  {
-    id: "app-settings",
-    title: "App Settings & Permissions",
-    subtitle: "Theme, notifications, alerts & health sync",
-    icon: "options-outline",
-    route: "/(tabs)/profile/app-settings",
-  },
-  {
-    id: "account-security",
-    title: "Account & Security",
-    subtitle: "Trainer linkage, biometrics, security & sign out",
-    icon: "shield-checkmark-outline",
-    route: "/(tabs)/profile/account-security",
-  },
-  {
-    id: "help-support",
-    title: "Help & Support",
-    subtitle: "FAQs and quick MacroStack usage guidance",
-    icon: "help-circle-outline",
-    route: "/(tabs)/profile/help-support",
-  },
-];
+interface SettingsSection {
+  title: string;
+  items: SettingsMenuItem[];
+}
 
 export default function ProfileMenuScreen() {
   const router = useRouter();
@@ -83,23 +45,124 @@ export default function ProfileMenuScreen() {
       scrollRef.current?.scrollTo({ y: 0, animated: false });
     }, [])
   );
-  const { profile, session } = useAuth();
-  const { hasProAccess: isPaidTier, isTrial } = useEntitlements();
+  const { profile, session, signOut, resolvedAvatarUrl } = useAuth();
+  const { hasProAccess: isPaidTier, isTrial, isActiveTrainerLinked } = useEntitlements();
   const { colors, isDark } = useTheme();
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [techExpanded, setTechExpanded] = useState(false);
+
+  const sections: SettingsSection[] = useMemo(() => {
+    const coachingItem: SettingsMenuItem = isActiveTrainerLinked
+      ? {
+          id: "my-coach",
+          title: "My Coach",
+          subtitle: "Bio, credentials, protocol notes & unlink",
+          icon: "ribbon-outline",
+          route: "/(tabs)/profile/my-coach",
+        }
+      : {
+          id: "link-coach",
+          title: "Link a Coach",
+          subtitle: "Connect using your trainer's MS- invite code",
+          icon: "link-outline",
+          route: "/(tabs)/profile/link-coach",
+        };
+
+    return [
+      {
+        title: "NUTRITION & ROUTINE",
+        items: [
+          {
+            id: "personal-details",
+            title: "Personal Details",
+            subtitle: "Name, avatar, metrics, activity & dynamic scaling",
+            icon: "person-outline",
+            route: "/(tabs)/profile/personal-details",
+          },
+          {
+            id: "macros-targets",
+            title: "Macros & Goals",
+            subtitle: "Daily calories, P/C/F, step goal & flexibility",
+            icon: "nutrition-outline",
+            route: "/(tabs)/profile/macros-targets",
+          },
+          {
+            id: "meal-slots",
+            title: "Meal Slots & Training Schedule",
+            subtitle: "Custom meal slots, calorie shares & training days",
+            icon: "restaurant-outline",
+            route: "/(tabs)/profile/meal-slots",
+          },
+          {
+            id: "dietary-allergens",
+            title: "Dietary & Allergens",
+            subtitle: "Dietary preferences & hard ingredient exclusions",
+            icon: "leaf-outline",
+            route: "/(tabs)/profile/dietary-allergens",
+          },
+        ],
+      },
+      {
+        title: "COACHING",
+        items: [coachingItem],
+      },
+      {
+        title: "APP & PREFERENCES",
+        items: [
+          {
+            id: "movement-activity",
+            title: "Movement & Health Sync",
+            subtitle: "Health Connect permissions, steps & workouts",
+            icon: "walk-outline",
+            route: "/movement-activity",
+          },
+          {
+            id: "display-accessibility",
+            title: "Display & Accessibility",
+            subtitle: "Light, Obsidian Dark, High Contrast & text size",
+            icon: "contrast-outline",
+            route: "/(tabs)/profile/display-accessibility",
+          },
+          {
+            id: "notifications-reminders",
+            title: "Notifications & Reminders",
+            subtitle: "Push notifications, meal reminders & coach alerts",
+            icon: "notifications-outline",
+            route: "/(tabs)/profile/notifications-reminders",
+          },
+        ],
+      },
+      {
+        title: "ACCOUNT & SUPPORT",
+        items: [
+          {
+            id: "account-security",
+            title: "Account & Security",
+            subtitle: "Biometrics, password & account deletion",
+            icon: "shield-checkmark-outline",
+            route: "/(tabs)/profile/account-security",
+          },
+          {
+            id: "help-support",
+            title: "Help & Support",
+            subtitle: "FAQs, Quick Start reset & OGL v3.0 attribution",
+            icon: "help-circle-outline",
+            route: "/(tabs)/profile/help-support",
+          },
+        ],
+      },
+    ];
+  }, [isActiveTrainerLinked]);
+
+  const handleSignOut = () => {
+    showAppAlert("Sign Out", "Are you sure you want to sign out of MacroStack?", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Sign Out", style: "destructive", onPress: () => void signOut() },
+    ]);
+  };
 
   const userTier = isTrial ? "PRO TRIAL" : isPaidTier ? "PRO" : "CORE";
-
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect */
-    if (profile?.avatar_url) {
-      getSecureAvatarUrl(profile.avatar_url).then((url) => {
-        setAvatarUrl(url || profile.avatar_url || null);
-      });
-    } else {
-      setAvatarUrl(null);
-    }
-  }, [profile?.avatar_url]);
+  const appVersion = Constants.expoConfig?.version || "1.0.0";
+  const avatarUri = resolvedAvatarUrl || profile?.avatar_url || null;
 
   return (
     <SafeAreaView
@@ -118,8 +181,17 @@ export default function ProfileMenuScreen() {
           ]}
         >
           <View style={styles.avatarContainer}>
-            {avatarUrl ? (
-              <Image source={{ uri: avatarUrl }} style={styles.avatar} contentFit="cover" />
+            {avatarUri ? (
+              <Image
+                source={{
+                  uri: avatarUri,
+                  cacheKey: buildAvatarCacheKey(profile?.id, profile?.avatar_url),
+                }}
+                style={styles.avatar}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                transition={0}
+              />
             ) : (
               <View
                 style={[
@@ -132,20 +204,20 @@ export default function ProfileMenuScreen() {
             )}
             {isPaidTier && (
               <View style={[styles.proBadge, { backgroundColor: colors.primary }]}>
-                <Ionicons name="flash" size={10} color="#0a0a0a" />
-                <Text style={styles.proBadgeText}>{userTier}</Text>
+                <Ionicons name="flash" size={10} color={colors.onPrimary} />
+                <AppText style={[styles.proBadgeText, { color: colors.onPrimary }]}>{userTier}</AppText>
               </View>
             )}
           </View>
 
           <View style={styles.heroDetails}>
-            <Text style={[styles.userName, { color: colors.text }]}>
+            <AppText style={[styles.userName, { color: colors.text }]} numberOfLines={1}>
               {profile?.full_name?.trim() || "Member"}
-            </Text>
-            <Text style={[styles.userEmail, { color: colors.textSecondary }]} numberOfLines={1}>
+            </AppText>
+            <AppText style={[styles.userEmail, { color: colors.textSecondary }]} numberOfLines={1}>
               {session?.user?.email || "Personalized Fitness"}
-            </Text>
-            {profile?.trainer_id ? (
+            </AppText>
+            {isActiveTrainerLinked ? (
               <View
                 style={[
                   styles.coachTag,
@@ -156,44 +228,89 @@ export default function ProfileMenuScreen() {
                 ]}
               >
                 <View style={[styles.coachTagDot, { backgroundColor: colors.success }]} />
-                <Text style={[styles.coachTagText, { color: colors.primary }]}>Trainer Linked</Text>
+                <AppText style={[styles.coachTagText, { color: colors.primaryText }]}>Trainer Linked</AppText>
               </View>
             ) : null}
           </View>
         </View>
 
-        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>SETTINGS & PREFERENCES</Text>
+        {sections.map((section) => (
+          <View key={section.title} style={{ gap: 8 }}>
+            <AppText style={[styles.sectionHeader, { color: colors.textMuted }]}>
+              {section.title}
+            </AppText>
+            <View style={[styles.menuListCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+              {section.items.map((item, index) => {
+                const isLast = index === section.items.length - 1;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[
+                      styles.menuItem,
+                      !isLast && { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+                    ]}
+                    onPress={() => router.push(item.route as any)}
+                    activeOpacity={0.7}
+                  >
+                    <View
+                      style={[
+                        styles.iconCircle,
+                        { backgroundColor: colors.primarySoft },
+                      ]}
+                    >
+                      <Ionicons name={item.icon} size={20} color={colors.primary} />
+                    </View>
+                    <View style={styles.itemTextContainer}>
+                      <AppText style={[styles.itemTitle, { color: colors.text }]}>{item.title}</AppText>
+                      <AppText style={[styles.itemSubtitle, { color: colors.textSecondary }]}>{item.subtitle}</AppText>
+                    </View>
+                    <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        ))}
 
-        <View style={[styles.menuListCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          {MENU_ITEMS.map((item, index) => {
-            const isLast = index === MENU_ITEMS.length - 1;
-            return (
-              <TouchableOpacity
-                key={item.id}
-                style={[
-                  styles.menuItem,
-                  !isLast && { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
-                ]}
-                onPress={() => router.push(item.route as any)}
-                activeOpacity={0.7}
-              >
-                <View
-                  style={[
-                    styles.iconCircle,
-                    { backgroundColor: colors.primarySoft },
-                  ]}
-                >
-                  <Ionicons name={item.icon} size={20} color={colors.primary} />
-                </View>
-                <View style={styles.itemTextContainer}>
-                  <Text style={[styles.itemTitle, { color: colors.text }]}>{item.title}</Text>
-                  <Text style={[styles.itemSubtitle, { color: colors.textSecondary }]}>{item.subtitle}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-              </TouchableOpacity>
-            );
-          })}
+        {/* Subtle Expandable Version & Technical Details Footer */}
+        <View style={[styles.versionCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <TouchableOpacity
+            onPress={() => setTechExpanded((prev) => !prev)}
+            activeOpacity={0.75}
+            style={styles.versionRow}
+          >
+            <AppText style={[styles.versionText, { color: colors.textMuted }]}>
+              MacroStack v{appVersion}
+            </AppText>
+            <Ionicons
+              name={techExpanded ? "chevron-up" : "chevron-down"}
+              size={16}
+              color={colors.textMuted}
+            />
+          </TouchableOpacity>
+          {techExpanded && (
+            <View style={[styles.techDetailsBox, { borderTopColor: colors.borderSubtle }]}>
+              <AppText style={[styles.techLine, { color: colors.textSecondary }]}>
+                Account ID: {(profile as any)?.account_number || "Pending Assignment"}
+              </AppText>
+              <AppText style={[styles.techLine, { color: colors.textSecondary }]}>
+                Account State: {profile?.client_state || "active"} · Status: {profile?.account_status || "active"}
+              </AppText>
+            </View>
+          )}
         </View>
+
+        <TouchableOpacity
+          onPress={handleSignOut}
+          activeOpacity={0.8}
+          style={[
+            styles.signOutBtn,
+            { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+          ]}
+        >
+          <Ionicons name="log-out-outline" size={18} color={colors.destructive} />
+          <AppText style={[styles.signOutText, { color: colors.destructive }]}>Sign Out</AppText>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -215,11 +332,27 @@ const styles = StyleSheet.create({
   coachTag: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 6, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8, borderWidth: 1, marginTop: 4 },
   coachTagDot: { width: 6, height: 6, borderRadius: 3 },
   coachTagText: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
-  sectionHeader: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, letterSpacing: 0.9, marginTop: 6, marginLeft: 4 },
-  menuListCard: { borderRadius: 24, borderWidth: 1, overflow: "hidden" },
-  menuItem: { flexDirection: "row", alignItems: "center", minHeight: 72, paddingVertical: 18, paddingHorizontal: 20, gap: 16 },
-  iconCircle: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
-  itemTextContainer: { flex: 1, gap: 3 },
-  itemTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 16 },
-  itemSubtitle: { fontFamily: FONT_FAMILY.regular, fontSize: 13, lineHeight: 18 },
+  sectionHeader: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.9, marginLeft: 4 },
+  menuListCard: { borderRadius: 22, borderWidth: 1, overflow: "hidden" },
+  menuItem: { flexDirection: "row", alignItems: "center", minHeight: 68, paddingVertical: 15, paddingHorizontal: 18, gap: 14 },
+  iconCircle: { width: 42, height: 42, borderRadius: 21, alignItems: "center", justifyContent: "center" },
+  itemTextContainer: { flex: 1, gap: 2 },
+  itemTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 15.5 },
+  itemSubtitle: { fontFamily: FONT_FAMILY.regular, fontSize: 12.5, lineHeight: 17 },
+  versionCard: { borderRadius: 16, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 12 },
+  versionRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  versionText: { fontFamily: FONT_FAMILY.semibold, fontSize: 12 },
+  techDetailsBox: { marginTop: 10, paddingTop: 10, borderTopWidth: 1, gap: 4 },
+  techLine: { fontFamily: FONT_FAMILY.regular, fontSize: 12 },
+  signOutBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    height: 50,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginTop: 6,
+  },
+  signOutText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 15 },
 });

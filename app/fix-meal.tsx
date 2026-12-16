@@ -21,6 +21,7 @@ import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { fixMyMeal } from "../lib/gemini";
+import { buildLocalHealthRagSnapshot } from "../services/localHealthRagService";
 import { FormattedMarkdown } from "../components/FormattedMarkdown";
 import { prepareImageForUpload } from "../utils/mediaUpload";
 import { setIsIntentionalBackground } from "./_layout";
@@ -35,7 +36,7 @@ const SAMPLE_MEALS = [
 export default function FixMealScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { suppressLockForPicker } = useAuth();
+  const { suppressLockForPicker, profile } = useAuth();
   const { hasProAccess: isProUser } = useEntitlements();
   const { colors } = useTheme();
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -139,7 +140,11 @@ export default function FixMealScreen() {
 
     setIsLoading(true);
     try {
-      const response = await fixMyMeal(trimmed, photoBase64, "image/jpeg");
+      const enhancedContext =
+        profile?.id && (profile as any)?.enhanced_coach_context_enabled
+          ? await buildLocalHealthRagSnapshot(profile.id, profile.step_goal ?? 10000)
+          : undefined;
+      const response = await fixMyMeal(trimmed, photoBase64, "image/jpeg", enhancedContext);
       setResult(response);
       setTimeout(() => {
         scrollViewRef.current?.scrollTo({ y: 240, animated: true });

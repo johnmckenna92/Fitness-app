@@ -112,6 +112,29 @@ export async function fetchSwapCandidates(params: {
   };
 }
 
+export async function fetchCategorySwapCandidates(params: {
+  baseCategory: string;
+  targetCalories: number;
+  targetProtein: number;
+  excludeRecipeId?: string | number;
+  query?: string;
+}): Promise<SwapCandidate[]> {
+  const { data, error } = await supabase.functions.invoke("meal-engine", {
+    body: {
+      action: "get_category_swap_candidates",
+      base_category: params.baseCategory,
+      target_calories: params.targetCalories,
+      target_protein: params.targetProtein,
+      exclude_recipe_id: params.excludeRecipeId ?? null,
+      query: params.query || "",
+    },
+  });
+  if (error) {
+    throw new Error(error.message || "Failed to load meal suggestions");
+  }
+  return Array.isArray(data?.candidates) ? data.candidates : [];
+}
+
 export async function applySlotSwap(params: {
   userId: string;
   instanceId: string;

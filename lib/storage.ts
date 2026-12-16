@@ -93,6 +93,24 @@ export async function getSecureSignedUrl(
   }
 }
 
+const avatarRevMap = new Map<string, number>();
+
+export function bumpAvatarCacheRev(ownerId: string): number {
+  const next = (avatarRevMap.get(ownerId) ?? 0) + 1;
+  avatarRevMap.set(ownerId, next);
+  return next;
+}
+
+export function buildAvatarCacheKey(
+  ownerId: string | null | undefined,
+  pathOrUrl: string | null | undefined
+): string | undefined {
+  if (!ownerId) return undefined;
+  const cleanPath = pathOrUrl ? extractStoragePath("avatars", pathOrUrl) : "default";
+  const rev = avatarRevMap.get(ownerId);
+  return rev ? `avatar-${ownerId}-${cleanPath}-r${rev}` : `avatar-${ownerId}-${cleanPath}`;
+}
+
 /**
  * Convenience helper to resolve an avatar path or Supabase URL to a GDPR-compliant signed URL.
  */
@@ -125,6 +143,8 @@ export async function uploadAvatar(
       console.error("Error uploading avatar to Supabase storage:", uploadError);
       return null;
     }
+
+    bumpAvatarCacheRev(userId);
 
     // Return secure signed URL (valid for 1 week)
     const { data, error: signError } = await supabase.storage

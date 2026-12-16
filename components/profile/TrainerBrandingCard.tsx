@@ -11,8 +11,8 @@ import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import { useTheme } from "../../ctx/ThemeContext";
 import { supabase } from "../../lib/supabase";
-import { Profile, TrainerProfile } from "../../ctx/AuthContext";
-import { getSecureAvatarUrl } from "../../lib/storage";
+import { Profile, TrainerProfile, useAuth } from "../../ctx/AuthContext";
+import { buildAvatarCacheKey, getSecureAvatarUrl } from "../../lib/storage";
 import { CoachBioModal } from "./CoachBioModal";
 
 interface TrainerBrandingCardProps {
@@ -35,9 +35,10 @@ export function TrainerBrandingCard({
   isScanning = false,
 }: TrainerBrandingCardProps) {
   const { colors, isDark } = useTheme();
+  const { resolvedTrainerAvatarUrl } = useAuth();
   const router = useRouter();
   const [fetchedTrainer, setFetchedTrainer] = useState<(Profile & { display_name?: string }) | TrainerProfile | null>(null);
-  const [avatarUri, setAvatarUri] = useState<string | null>(null);
+  const [avatarUri, setAvatarUri] = useState<string | null>(resolvedTrainerAvatarUrl || null);
   const [bioModalVisible, setBioModalVisible] = useState(false);
 
   const rawTrainer = propTrainer || fetchedTrainer;
@@ -138,7 +139,16 @@ export function TrainerBrandingCard({
             <ActivityIndicator size="small" color={colors.primary} />
           </View>
         ) : avatarUri ? (
-          <Image source={{ uri: avatarUri }} style={styles.avatar} contentFit="cover" />
+          <Image
+            source={{
+              uri: avatarUri,
+              cacheKey: buildAvatarCacheKey(trainerId || (trainer as any)?.id, trainer?.avatar_url),
+            }}
+            style={styles.avatar}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            transition={0}
+          />
         ) : (
           <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: colors.surfaceSubtle }]}>
             <Text style={{ color: colors.primaryText, fontSize: 20, fontWeight: "800" }}>

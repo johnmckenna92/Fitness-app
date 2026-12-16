@@ -2,10 +2,12 @@ import { createClient } from "jsr:@supabase/supabase-js@^2";
 import { enforceAiGuard } from "../_shared/aiGuard.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildUserDossier } from "../_shared/userDossier.ts";
+import { formatTransientEnhancedContext } from "../_shared/enhancedContext.ts";
 
 interface ChatRequestBody {
   session_id?: string;
   message?: string;
+  enhanced_context?: unknown;
 }
 
 Deno.serve(async (req: Request) => {
@@ -31,7 +33,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const body: ChatRequestBody = await req.json().catch(() => ({}));
-    const { session_id, message } = body;
+    const { session_id, message, enhanced_context } = body;
 
     if (!session_id || typeof session_id !== "string" || !session_id.trim()) {
       return Response.json(
@@ -136,6 +138,7 @@ You are an elite, highly analytical sports nutritionist and performance coach fo
 You provide precise, evidence-based nutritional, macro, and fitness guidance tailored strictly to the user's metabolic status, biometrics, and dietary constraints.
 
 ${dossierText}
+${formatTransientEnhancedContext(enhanced_context)}
 
 === CORE COACHING DIRECTIVES ===
 1. ELITE & ANALYTICAL PERSONA: Act as an elite sports nutritionist. Deliver sharp, evidence-based advice focused on nutrient timing, macro adherence, athletic recovery, and body composition.

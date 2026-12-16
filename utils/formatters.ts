@@ -27,26 +27,36 @@ export function parseDurationToMinutes(duration?: string | null): number {
     return parseInt(str, 10);
   }
 
+  const hoursMatch = str.match(/(\d+)\s*(?:h|hr|hrs|hour|hours)\b/i);
+  const minsMatch = str.match(/(\d+)\s*(?:m|min|mins|minute|minutes)\b/i);
+  if (hoursMatch || minsMatch) {
+    const hours = hoursMatch ? parseInt(hoursMatch[1], 10) : 0;
+    const mins = minsMatch ? parseInt(minsMatch[1], 10) : 0;
+    return hours * 60 + mins;
+  }
+
   return 0;
 }
 
 /**
  * Combines prep time and cook time into an accurate total duration string.
- * Falls back to total_time or default 20m.
+ * Prefers explicit total_time when available, otherwise sums prep and cook times.
+ * Returns "" when no valid duration is available.
  */
 export function getCombinedTotalTime(
   prepTime?: string | null,
   cookTime?: string | null,
   totalTime?: string | null
 ): string {
+  const totalMins = parseDurationToMinutes(totalTime);
   const prepMins = parseDurationToMinutes(prepTime);
   const cookMins = parseDurationToMinutes(cookTime);
   const combinedMins = prepMins + cookMins;
 
-  const finalMins =
-    combinedMins > 0
-      ? combinedMins
-      : parseDurationToMinutes(totalTime) || 20;
+  const finalMins = combinedMins > 0 ? combinedMins : totalMins;
+  if (finalMins <= 0) {
+    return "";
+  }
 
   if (finalMins >= 60) {
     const h = Math.floor(finalMins / 60);

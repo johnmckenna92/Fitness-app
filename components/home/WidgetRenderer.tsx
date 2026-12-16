@@ -17,10 +17,12 @@ import MeetCoachWidget from "./MeetCoachWidget";
 import NotesFromCoachWidget from "./NotesFromCoachWidget";
 import RecentMealsWidget from "./RecentMealsWidget";
 import StepsRAGWidget from "./StepsRAGWidget";
+import TodayOverviewWidget from "./TodayOverviewWidget";
 import WeeklyReviewWidget from "./WeeklyReviewWidget";
 import WeightProgressWidget from "./WeightProgressWidget";
 
 const WIDGET_REGISTRY: Record<string, React.FC<any>> = {
+  TodayOverviewWidget,
   ActiveShopWidget,
   DaySelectorWidget,
   MacrosWidget,

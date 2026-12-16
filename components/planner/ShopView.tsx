@@ -1,15 +1,15 @@
-import { Check, ListChecks, Plus, RefreshCw, Trash2, X } from "lucide-react-native";
-import React, { useState } from "react";
+import { Check, ChevronDown, ChevronUp, ListChecks, Plus, RefreshCw, Trash2, X } from "lucide-react-native";
+import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   SectionList,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { AppText } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 import { ChecklistSection } from "../../types/database";
@@ -42,11 +42,36 @@ export function ShopView({
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const [stapleInput, setStapleInput] = useState("");
+  const [completedOpen, setCompletedOpen] = useState(false);
 
   const allItems = sections.flatMap((s) => s.data || []);
   const totalCount = allItems.length;
   const checkedCount = allItems.filter((i) => i.checked).length;
-  const ctaTextColor = colors.background;
+
+  const activeSections = useMemo(
+    () =>
+      sections
+        .map((sec, originalIdx) => ({
+          aisle: sec.aisle,
+          originalIdx,
+          data: (sec.data || []).filter((it) => !it.checked),
+        }))
+        .filter((sec) => sec.data.length > 0),
+    [sections]
+  );
+
+  const checkedItems = useMemo(
+    () =>
+      sections.flatMap((sec, originalIdx) =>
+        (sec.data || [])
+          .filter((it) => it.checked)
+          .map((item) => ({ item, originalIdx }))
+      ),
+    [sections]
+  );
+
+  const ctaTextColor = colors.onPrimary;
+  void hasPlannedMeals;
 
   const handleSubmitStaple = () => {
     const trimmed = stapleInput.trim();
@@ -61,50 +86,42 @@ export function ShopView({
       <View style={[styles.topCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.topHeaderRow}>
           <View>
-            <Text style={[styles.eyebrow, { color: colors.primaryText }]}>ACTIVE SHOP</Text>
-            <Text style={[styles.progressText, { color: colors.text }]}>
+            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>ACTIVE SHOP</AppText>
+            <AppText style={[styles.progressText, { color: colors.text }]}>
               {totalCount === 0
                 ? "No items queued yet"
                 : `${checkedCount} of ${totalCount} items ticked`}
-            </Text>
+            </AppText>
           </View>
-          {totalCount > 0 && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <TouchableOpacity
-              onPress={onClearShop}
+              onPress={onSyncFromPlanner}
+              disabled={isSyncing}
               activeOpacity={0.75}
-              style={[styles.clearBtn, { backgroundColor: colors.destructiveBg, borderColor: colors.borderSubtle }]}
+              accessibilityLabel="Refresh shopping list"
+              style={[
+                styles.clearBtn,
+                { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder, opacity: isSyncing ? 0.6 : 1 },
+              ]}
             >
-              <Trash2 size={14} color={colors.destructive} />
-              <Text style={[styles.clearBtnText, { color: colors.destructive }]}>Clear</Text>
+              {isSyncing ? (
+                <ActivityIndicator size="small" color={colors.primaryText} />
+              ) : (
+                <RefreshCw size={14} color={colors.primaryText} />
+              )}
             </TouchableOpacity>
-          )}
+            {totalCount > 0 && (
+              <TouchableOpacity
+                onPress={onClearShop}
+                activeOpacity={0.75}
+                style={[styles.clearBtn, { backgroundColor: colors.destructiveBg, borderColor: colors.borderSubtle }]}
+              >
+                <Trash2 size={14} color={colors.destructive} />
+                <AppText style={[styles.clearBtnText, { color: colors.destructive }]}>Clear</AppText>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
-
-        <TouchableOpacity
-          onPress={onSyncFromPlanner}
-          disabled={isSyncing}
-          activeOpacity={0.85}
-          style={[
-            styles.syncBtn,
-            {
-              backgroundColor: colors.primary,
-              opacity: isSyncing ? 0.7 : 1,
-            },
-          ]}
-        >
-          {isSyncing ? (
-            <ActivityIndicator size="small" color={ctaTextColor} />
-          ) : (
-            <RefreshCw size={15} color={ctaTextColor} />
-          )}
-          <Text style={[styles.syncBtnText, { color: ctaTextColor }]}>
-            {isSyncing
-              ? "Optimising UK Pack Sizes..."
-              : hasPlannedMeals
-              ? "Sync & Optimise from Planner"
-              : "Optimise Staples to UK Packs"}
-          </Text>
-        </TouchableOpacity>
 
         {/* Manual Staples Input */}
         <View style={styles.stapleInputRow}>
@@ -141,9 +158,9 @@ export function ShopView({
                 key={s}
                 style={[styles.stapleChip, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
               >
-                <Text style={[styles.stapleChipText, { color: colors.text }]} numberOfLines={1}>
+                <AppText style={[styles.stapleChipText, { color: colors.text }]} numberOfLines={1}>
                   {s}
-                </Text>
+                </AppText>
                 <TouchableOpacity onPress={() => onRemoveStaple(s)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                   <X size={12} color={colors.textMuted} />
                 </TouchableOpacity>
@@ -159,62 +176,117 @@ export function ShopView({
       ) : sections.length === 0 ? (
         <View style={styles.emptyBox}>
           <ListChecks size={40} color={colors.textMuted} />
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>Your Active Shop is empty</Text>
-          <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-            Schedule meals in your Weekly Planner or add staples above, then tap Sync &amp; Optimise.
-          </Text>
+          <AppText style={[styles.emptyTitle, { color: colors.text }]}>Your Active Shop is empty</AppText>
+          <AppText style={[styles.emptySub, { color: colors.textMuted }]}>
+            Schedule meals in your Weekly Plan or add staples above, then tap Refresh.
+          </AppText>
         </View>
       ) : (
         <SectionList
-          sections={sections}
+          sections={activeSections}
           keyExtractor={(item) => item.id}
           stickySectionHeadersEnabled={false}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 24 }]}
           renderSectionHeader={({ section }) => (
-            <Text style={[styles.aisleHeader, { color: colors.primaryText }]}>
+            <AppText style={[styles.aisleHeader, { color: colors.primaryText }]}>
               {section.aisle.toUpperCase()}
-            </Text>
+            </AppText>
           )}
-          renderItem={({ item, section }) => {
-            const secIdx = sections.indexOf(section);
-            return (
-              <TouchableOpacity
-                activeOpacity={0.75}
-                onPress={() => onToggleItem(secIdx, item.id)}
+          renderItem={({ item, section }) => (
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => onToggleItem((section as any).originalIdx, item.id)}
+              style={[
+                styles.itemRow,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.cardBorder,
+                },
+              ]}
+            >
+              <View
                 style={[
-                  styles.itemRow,
+                  styles.checkbox,
                   {
-                    backgroundColor: item.checked ? colors.surfaceSubtle : colors.card,
-                    borderColor: item.checked ? colors.borderSubtle : colors.cardBorder,
+                    backgroundColor: "transparent",
+                    borderColor: colors.textMuted,
                   },
                 ]}
+              />
+              <AppText
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                style={[styles.itemText, { color: colors.text }]}
               >
-                <View
-                  style={[
-                    styles.checkbox,
-                    {
-                      backgroundColor: item.checked ? colors.primary : "transparent",
-                      borderColor: item.checked ? colors.primary : colors.textMuted,
-                    },
-                  ]}
+                {item.text}
+              </AppText>
+            </TouchableOpacity>
+          )}
+          ListFooterComponent={
+            checkedItems.length > 0 ? (
+              <View style={[styles.completedBox, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle }]}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setCompletedOpen((v) => !v)}
+                  style={styles.completedHeader}
                 >
-                  {item.checked && <Check size={13} color={ctaTextColor} />}
-                </View>
-                <Text
-                  style={[
-                    styles.itemText,
-                    {
-                      color: item.checked ? colors.textMuted : colors.text,
-                      textDecorationLine: item.checked ? "line-through" : "none",
-                    },
-                  ]}
-                >
-                  {item.text}
-                </Text>
-              </TouchableOpacity>
-            );
-          }}
+                  <AppText style={[styles.completedTitle, { color: colors.textSecondary }]}>
+                    Completed ({checkedItems.length})
+                  </AppText>
+                  {completedOpen ? (
+                    <ChevronUp size={16} color={colors.textMuted} />
+                  ) : (
+                    <ChevronDown size={16} color={colors.textMuted} />
+                  )}
+                </TouchableOpacity>
+                {completedOpen && (
+                  <View style={styles.completedList}>
+                    {checkedItems.map(({ item, originalIdx }) => (
+                      <TouchableOpacity
+                        key={item.id}
+                        activeOpacity={0.75}
+                        onPress={() => onToggleItem(originalIdx, item.id)}
+                        style={[
+                          styles.itemRow,
+                          {
+                            backgroundColor: colors.card,
+                            borderColor: colors.borderSubtle,
+                            opacity: 0.72,
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.checkbox,
+                            {
+                              backgroundColor: colors.primary,
+                              borderColor: colors.primary,
+                            },
+                          ]}
+                        >
+                          <Check size={12} color={ctaTextColor} />
+                        </View>
+                        <AppText
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                          style={[
+                            styles.itemText,
+                            {
+                              color: colors.textMuted,
+                              textDecorationLine: "line-through",
+                            },
+                          ]}
+                        >
+                          {item.text}
+                        </AppText>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+              </View>
+            ) : undefined
+          }
         />
       )}
     </View>
@@ -240,9 +312,13 @@ const styles = StyleSheet.create({
   emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 8 },
   emptyTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 16, marginTop: 4 },
   emptySub: { fontFamily: FONT_FAMILY.regular, fontSize: 13, textAlign: "center", lineHeight: 19 },
-  listContent: { paddingHorizontal: 16, gap: 8 },
-  aisleHeader: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.8, marginTop: 10, marginBottom: 4 },
-  itemRow: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 14, borderWidth: 1, padding: 13 },
-  checkbox: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
-  itemText: { fontFamily: FONT_FAMILY.semibold, fontSize: 14, flex: 1, lineHeight: 19 },
+  listContent: { paddingHorizontal: 16, gap: 5 },
+  aisleHeader: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.8, marginTop: 8, marginBottom: 3 },
+  itemRow: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 11, borderWidth: 1, paddingVertical: 9, paddingHorizontal: 12 },
+  checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  itemText: { fontFamily: FONT_FAMILY.semibold, fontSize: 13.5, flex: 1, lineHeight: 18 },
+  completedBox: { marginTop: 14, borderRadius: 14, borderWidth: 1, padding: 12, gap: 8 },
+  completedHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  completedTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, letterSpacing: 0.4 },
+  completedList: { gap: 5, marginTop: 2 },
 });

@@ -1,5 +1,15 @@
 import { createClient } from "jsr:@supabase/supabase-js@^2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { passesServerDietaryFilter } from "../_shared/exclusions.ts";
+import {
+  BaseCategory,
+  CuratedListResolution,
+  capitalizeBaseCategory,
+  getBoostSetForCategory,
+  getRestrictSetForCategory,
+  normalizeBaseCategory,
+  resolveClientCuratedLists,
+} from "../_shared/curatedLists.ts";
 
 function enforceHttps(url: unknown): string | null {
   if (typeof url !== "string") return null;
@@ -18,10 +28,146 @@ function roundQuarter(n: number): number {
   return Math.max(0.5, Math.min(3, Math.round(n * 4) / 4));
 }
 
-function withinTenPercent(value: number, target: number): boolean {
+function withinTolerance(value: number, target: number, tolerance = 0.1): boolean {
   if (target <= 0) return true;
   const ratio = value / target;
-  return ratio >= 0.9 && ratio <= 1.1;
+  return ratio >= 1 - tolerance && ratio <= 1 + tolerance;
+}
+
+function withinTenPercent(value: number, target: number): boolean {
+  return withinTolerance(value, target, 0.1);
+}
+
+interface UserMealSlotRow {
+  id: string;
+  name: string;
+  base_category: BaseCategory;
+  calorie_share_pct: number;
+  sort_order: number;
+}
+
+const DEFAULT_USER_MEAL_SLOTS: UserMealSlotRow[] = [
+  { id: "default_breakfast", name: "Breakfast", base_category: "breakfast", calorie_share_pct: 25, sort_order: 0 },
+  { id: "default_lunch", name: "Lunch", base_category: "lunch", calorie_share_pct: 35, sort_order: 1 },
+  { id: "default_dinner", name: "Dinner", base_category: "dinner", calorie_share_pct: 30, sort_order: 2 },
+  { id: "default_snack", name: "Snack", base_category: "snack", calorie_share_pct: 10, sort_order: 3 },
+];
+
+function recipeMatchesCategory(recipe: any, category: BaseCategory | null): boolean {
+  if (!category) return true;
+  const mealTypes = Array.isArray(recipe?.meal_types)
+    ? recipe.meal_types.map((m: unknown) => String(m).trim().toLowerCase())
+    : [];
+  const tags = Array.isArray(recipe?.tags)
+    ? recipe.tags.map((t: unknown) => String(t).trim().toLowerCase())
+    : [];
+  return mealTypes.some((m: string) => m.includes(category)) || tags.some((t: string) => t.includes(category));
+}
+
+function isRecipeVisibleForUser(
+  recipe: any,
+  targetUserId: string,
+  curatedIds?: Set<string>
+): boolean {
+  if (recipe?.source === "fatsecret_cache") return false;
+  if (recipe?.source === "macrostack_catalog" && recipe?.has_valid_image === true) return true;
+  if (recipe?.is_community === true && recipe?.moderation_status === "approved" && recipe?.has_valid_image === true) {
+    return true;
+  }
+  if (recipe?.user_id === targetUserId) return true;
+  if (curatedIds && curatedIds.has(String(recipe?.id))) return true;
+  return false;
+}
+
+function selectRecipeForSlot(params: {
+  safePool: any[];
+  category: BaseCategory;
+  targetCalories: number;
+  targetProtein: number;
+  curated: CuratedListResolution;
+  usedRecipeIds: Set<string>;
+}): {
+  recipe: any | null;
+  servings: number;
+  curatedMode: "restrict" | "boost" | null;
+  fallbackApplied: boolean;
+  fallbackReason: string | null;
+} {
+  const { safePool, category, targetCalories, targetProtein, curated, usedRecipeIds } = params;
+  const restrictSet = getRestrictSetForCategory(curated, category);
+  const boostSet = getBoostSetForCategory(curated, category);
+
+  const pickBestFromPool = (pool: any[], tolerance: number) => {
+    const scored: { recipe: any; servings: number; score: number }[] = [];
+    for (const r of pool) {
+      if (!recipeMatchesCategory(r, category)) continue;
+      const baseCal = Number(r.calories) || 0;
+      const basePro = Number(r.protein) || 0;
+      if (baseCal <= 0) continue;
+      const mult = roundQuarter(targetCalories / baseCal);
+      const scaledCal = baseCal * mult;
+      const scaledPro = basePro * mult;
+      if (Number.isFinite(tolerance) && !withinTolerance(scaledCal, targetCalories, tolerance)) continue;
+      const calDiff = Math.abs(scaledCal - targetCalories);
+      const proDiff = Math.abs(scaledPro - targetProtein) * 2;
+      const boostBonus = boostSet.has(String(r.id)) ? -120 : 0;
+      const repeatPenalty = usedRecipeIds.has(String(r.id)) ? 250 : 0;
+      scored.push({ recipe: r, servings: mult, score: calDiff + proDiff + boostBonus + repeatPenalty });
+    }
+    scored.sort((a, b) => a.score - b.score);
+    return scored[0] ?? null;
+  };
+
+  let fallbackApplied = false;
+  let fallbackReason: string | null = null;
+  let curatedMode: "restrict" | "boost" | null = boostSet.size > 0 ? "boost" : null;
+
+  if (restrictSet && restrictSet.size > 0) {
+    curatedMode = "restrict";
+    const restrictedSafe = safePool.filter((r) => restrictSet.has(String(r.id)));
+    if (restrictedSafe.length === 0) {
+      fallbackApplied = true;
+      fallbackReason = "restrict_pool_emptied_by_exclusions";
+    } else {
+      const picked =
+        pickBestFromPool(restrictedSafe, 0.25) ??
+        pickBestFromPool(restrictedSafe, 0.45) ??
+        pickBestFromPool(restrictedSafe, Infinity);
+      if (picked) {
+        return {
+          recipe: picked.recipe,
+          servings: picked.servings,
+          curatedMode: "restrict",
+          fallbackApplied: false,
+          fallbackReason: null,
+        };
+      }
+      fallbackApplied = true;
+      fallbackReason = "restrict_pool_emptied_by_category";
+    }
+  }
+
+  const picked =
+    pickBestFromPool(safePool, 0.25) ??
+    pickBestFromPool(safePool, 0.45) ??
+    pickBestFromPool(safePool, Infinity);
+  if (picked) {
+    return {
+      recipe: picked.recipe,
+      servings: picked.servings,
+      curatedMode: boostSet.has(String(picked.recipe.id)) ? "boost" : curatedMode,
+      fallbackApplied,
+      fallbackReason,
+    };
+  }
+
+  return {
+    recipe: null,
+    servings: 1,
+    curatedMode,
+    fallbackApplied,
+    fallbackReason,
+  };
 }
 
 function computeServerDailyTargets(profile: any, isTrainingDay: boolean) {
@@ -40,9 +186,14 @@ function computeServerDailyTargets(profile: any, isTrainingDay: boolean) {
 
 function buildSlotsFromTemplate(
   templateSlots: any[],
-  targets: { calories: number; protein: number; carbs: number; fats: number }
+  targets: { calories: number; protein: number; carbs: number; fats: number },
+  userSlots: UserMealSlotRow[],
+  safePool: any[],
+  curated: CuratedListResolution
 ) {
   const totalPct = templateSlots.reduce((s, x) => s + (Number(x?.target_pct) || 0), 0) || 100;
+  const usedRecipeIds = new Set<string>();
+
   return templateSlots.map((raw, idx) => {
     const pct = (Number(raw?.target_pct) || 100 / Math.max(1, templateSlots.length)) / totalPct;
     const targetCalories = Math.round(targets.calories * pct);
@@ -50,36 +201,198 @@ function buildSlotsFromTemplate(
     const targetCarbs = Math.round(targets.carbs * pct);
     const targetFats = Math.round(targets.fats * pct);
 
-    const baseCalories = Number(raw?.calories) || 0;
+    const baseCategory: BaseCategory =
+      normalizeBaseCategory(raw?.base_category) ||
+      normalizeBaseCategory(raw?.meal_type) ||
+      "lunch";
+    const matchedUserSlot =
+      userSlots.find((u) => u.id === raw?.user_slot_id) ||
+      userSlots.find((u) => u.name.toLowerCase() === String(raw?.label || "").trim().toLowerCase()) ||
+      userSlots.find((u) => u.base_category === baseCategory) ||
+      null;
+
+    let recipeId = raw?.recipe_id ?? null;
+    let title = String(raw?.title || raw?.label || `Meal ${idx + 1}`);
+    let baseCalories = Number(raw?.calories) || 0;
+    let baseProtein = Number(raw?.protein) || 0;
+    let baseCarbs = Number(raw?.carbs) || 0;
+    let baseFats = Number(raw?.fats) || 0;
     const baseServings = Number(raw?.servings) || 1;
-    const scale = baseCalories > 0 ? roundHalf((targetCalories / baseCalories) * baseServings) : baseServings;
-    const mult = baseServings > 0 ? scale / baseServings : 1;
+    let ingredients = Array.isArray(raw?.ingredients) ? raw.ingredients.map(String) : [];
+    let imageUrl = enforceHttps(raw?.image_url);
+    let curatedMode: "restrict" | "boost" | null = null;
+    let curatedFallbackApplied = false;
+    let scale = baseCalories > 0 ? roundHalf((targetCalories / baseCalories) * baseServings) : baseServings;
+
+    if (!recipeId && safePool.length > 0) {
+      const selected = selectRecipeForSlot({
+        safePool,
+        category: baseCategory,
+        targetCalories,
+        targetProtein,
+        curated,
+        usedRecipeIds,
+      });
+      if (selected.recipe) {
+        const r = selected.recipe;
+        recipeId = r.id;
+        title = String(r.title || title);
+        baseCalories = Number(r.calories) || 0;
+        baseProtein = Number(r.protein) || 0;
+        baseCarbs = Number(r.carbs) || 0;
+        baseFats = Number(r.fats) || 0;
+        ingredients = Array.isArray(r.ingredients) ? r.ingredients.map(String) : [];
+        imageUrl = enforceHttps(r.image_url);
+        curatedMode = selected.curatedMode;
+        curatedFallbackApplied = selected.fallbackApplied;
+        scale = selected.servings;
+      }
+    }
+
+    if (recipeId) usedRecipeIds.add(String(recipeId));
+    const mult = !raw?.recipe_id && recipeId ? scale : (baseServings > 0 ? scale / baseServings : 1);
 
     return {
       slot_id: String(raw?.slot_id || `slot_${idx + 1}`),
-      meal_type: raw?.meal_type || "Lunch",
-      label: String(raw?.label || raw?.meal_type || `Meal ${idx + 1}`),
-      recipe_id: raw?.recipe_id ?? null,
-      title: String(raw?.title || raw?.label || `Meal ${idx + 1}`),
+      user_slot_id: matchedUserSlot?.id ?? null,
+      base_category: baseCategory,
+      meal_type: raw?.meal_type || capitalizeBaseCategory(baseCategory),
+      label: String(raw?.label || matchedUserSlot?.name || raw?.meal_type || `Meal ${idx + 1}`),
+      recipe_id: recipeId,
+      title,
       servings: scale,
       calories: baseCalories > 0 ? Math.round(baseCalories * mult) : targetCalories,
-      protein: Number(raw?.protein) > 0 ? Math.round(Number(raw.protein) * mult) : targetProtein,
-      carbs: Number(raw?.carbs) > 0 ? Math.round(Number(raw.carbs) * mult) : targetCarbs,
-      fats: Number(raw?.fats) > 0 ? Math.round(Number(raw.fats) * mult) : targetFats,
-      ingredients: Array.isArray(raw?.ingredients) ? raw.ingredients.map(String) : [],
-      image_url: enforceHttps(raw?.image_url),
+      protein: baseProtein > 0 ? Math.round(baseProtein * mult) : targetProtein,
+      carbs: baseCarbs > 0 ? Math.round(baseCarbs * mult) : targetCarbs,
+      fats: baseFats > 0 ? Math.round(baseFats * mult) : targetFats,
+      ingredients,
+      image_url: imageUrl,
       target_calories: targetCalories,
       target_protein: targetProtein,
       target_carbs: targetCarbs,
       target_fats: targetFats,
       locked: Boolean(raw?.locked),
       allow_swaps: raw?.allow_swaps !== false,
-      original_recipe_id: raw?.recipe_id ?? null,
+      original_recipe_id: recipeId,
       swapped_at: null,
       option_group: null,
       logged: false,
+      curated_mode: curatedMode,
+      curated_fallback_applied: curatedFallbackApplied,
     };
   });
+}
+
+function buildSlotsFromUserSlots(
+  userSlots: UserMealSlotRow[],
+  targets: { calories: number; protein: number; carbs: number; fats: number },
+  safePool: any[],
+  curated: CuratedListResolution
+) {
+  const activeSlots = userSlots.length > 0 ? userSlots : DEFAULT_USER_MEAL_SLOTS;
+  const totalPct = activeSlots.reduce((s, x) => s + (Number(x.calorie_share_pct) || 0), 0) || 100;
+  const usedRecipeIds = new Set<string>();
+  let anyFallback = false;
+  let fallbackReason: string | null = null;
+
+  const slots = activeSlots.map((uSlot, idx) => {
+    const pct = (Number(uSlot.calorie_share_pct) || 100 / Math.max(1, activeSlots.length)) / totalPct;
+    const targetCalories = Math.round(targets.calories * pct);
+    const targetProtein = Math.round(targets.protein * pct);
+    const targetCarbs = Math.round(targets.carbs * pct);
+    const targetFats = Math.round(targets.fats * pct);
+
+    const selected = selectRecipeForSlot({
+      safePool,
+      category: uSlot.base_category,
+      targetCalories,
+      targetProtein,
+      curated,
+      usedRecipeIds,
+    });
+
+    if (selected.fallbackApplied) {
+      anyFallback = true;
+      fallbackReason = selected.fallbackReason;
+    }
+
+    const r = selected.recipe;
+    if (r) usedRecipeIds.add(String(r.id));
+    const mult = selected.servings || 1;
+
+    return {
+      slot_id: `ums_${uSlot.id || idx + 1}`,
+      user_slot_id: uSlot.id.startsWith("default_") ? null : uSlot.id,
+      base_category: uSlot.base_category,
+      meal_type: capitalizeBaseCategory(uSlot.base_category),
+      label: uSlot.name,
+      recipe_id: r?.id ?? null,
+      title: r ? String(r.title || uSlot.name) : uSlot.name,
+      servings: mult,
+      calories: r && Number(r.calories) > 0 ? Math.round(Number(r.calories) * mult) : targetCalories,
+      protein: r && Number(r.protein) > 0 ? Math.round(Number(r.protein) * mult) : targetProtein,
+      carbs: r && Number(r.carbs) > 0 ? Math.round(Number(r.carbs) * mult) : targetCarbs,
+      fats: r && Number(r.fats) > 0 ? Math.round(Number(r.fats) * mult) : targetFats,
+      ingredients: Array.isArray(r?.ingredients) ? r.ingredients.map(String) : [],
+      image_url: enforceHttps(r?.image_url),
+      target_calories: targetCalories,
+      target_protein: targetProtein,
+      target_carbs: targetCarbs,
+      target_fats: targetFats,
+      locked: false,
+      allow_swaps: true,
+      original_recipe_id: r?.id ?? null,
+      swapped_at: null,
+      option_group: null,
+      logged: false,
+      curated_mode: selected.curatedMode,
+      curated_fallback_applied: selected.fallbackApplied,
+    };
+  });
+
+  return { slots, anyFallback, fallbackReason };
+}
+
+async function fetchSafeRecipePool(
+  admin: any,
+  targetUserId: string,
+  targetProfile: any,
+  curated: CuratedListResolution
+) {
+  const { data: baseRecipes } = await admin
+    .from("recipes")
+    .select("id, slug, source, user_id, title, image_url, calories, protein, carbs, fats, servings, meal_types, allergens, tags, ingredients, has_valid_image, is_community, moderation_status")
+    .neq("source", "fatsecret_cache")
+    .limit(250);
+
+  const combinedMap = new Map<string, any>();
+  for (const r of baseRecipes || []) {
+    combinedMap.set(String(r.id), r);
+  }
+
+  if (curated.allCuratedRecipeIds.size > 0) {
+    const missingIds = Array.from(curated.allCuratedRecipeIds)
+      .filter((id) => !combinedMap.has(id))
+      .map((id) => Number(id))
+      .filter((n) => Number.isFinite(n));
+    if (missingIds.length > 0) {
+      const { data: extraRecipes } = await admin
+        .from("recipes")
+        .select("id, slug, source, user_id, title, image_url, calories, protein, carbs, fats, servings, meal_types, allergens, tags, ingredients, has_valid_image, is_community, moderation_status")
+        .in("id", missingIds);
+      for (const r of extraRecipes || []) {
+        combinedMap.set(String(r.id), r);
+      }
+    }
+  }
+
+  const safePool: any[] = [];
+  for (const r of combinedMap.values()) {
+    if (!isRecipeVisibleForUser(r, targetUserId, curated.allCuratedRecipeIds)) continue;
+    if (!passesServerDietaryFilter(r, targetProfile.dietary_preferences, targetProfile.hard_exclusions)) continue;
+    safePool.push(r);
+  }
+  return safePool;
 }
 
 Deno.serve(async (req: Request) => {
@@ -114,7 +427,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: targetProfile } = await admin
       .from("profiles")
-      .select("id, trainer_id, assigned_meal_template_id, target_calories, target_protein, target_carbs, target_fats, hard_exclusions, dietary_preferences")
+      .select("id, trainer_id, client_state, assigned_meal_template_id, target_calories, target_protein, target_carbs, target_fats, hard_exclusions, dietary_preferences")
       .eq("id", targetUserId)
       .maybeSingle();
     if (!targetProfile) return Response.json({ error: "Profile not found" }, { status: 404, headers: corsHeaders });
@@ -136,19 +449,31 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      if (!targetProfile.assigned_meal_template_id) {
+      if (!targetProfile.assigned_meal_template_id && body?.require_template === true) {
         return Response.json({ instance: null, reason: "no_assigned_template" }, { status: 200, headers: corsHeaders });
       }
 
-      const { data: template } = await admin
-        .from("coach_meal_templates")
-        .select("*")
-        .eq("id", targetProfile.assigned_meal_template_id)
-        .maybeSingle();
+      const [{ data: userSlotRows }, curated] = await Promise.all([
+        admin
+          .from("user_meal_slots")
+          .select("id, name, base_category, calorie_share_pct, sort_order")
+          .eq("user_id", targetUserId)
+          .eq("is_active", true)
+          .order("sort_order", { ascending: true })
+          .order("created_at", { ascending: true }),
+        resolveClientCuratedLists(admin, targetProfile),
+      ]);
 
-      if (!template) {
-        return Response.json({ instance: null, reason: "template_not_found" }, { status: 200, headers: corsHeaders });
-      }
+      const activeUserSlots: UserMealSlotRow[] =
+        Array.isArray(userSlotRows) && userSlotRows.length > 0
+          ? userSlotRows.map((s: any) => ({
+              id: String(s.id),
+              name: String(s.name),
+              base_category: normalizeBaseCategory(s.base_category) || "snack",
+              calorie_share_pct: Number(s.calorie_share_pct) || 0,
+              sort_order: Number(s.sort_order) || 0,
+            }))
+          : DEFAULT_USER_MEAL_SLOTS;
 
       const passedTargets = body?.effective_targets;
       const targets =
@@ -161,13 +486,40 @@ Deno.serve(async (req: Request) => {
             }
           : computeServerDailyTargets(targetProfile, isTrainingDay);
 
-      const rawSlots = isTrainingDay
-        ? (Array.isArray(template.training_day_slots) ? template.training_day_slots : [])
-        : (Array.isArray(template.rest_day_slots) && template.rest_day_slots.length > 0
-            ? template.rest_day_slots
-            : Array.isArray(template.training_day_slots) ? template.training_day_slots : []);
+      let templateId: string | null = null;
+      let slots: any[] = [];
+      let anyFallback = false;
+      let fallbackReason: string | null = null;
 
-      const slots = buildSlotsFromTemplate(rawSlots, targets);
+      if (targetProfile.assigned_meal_template_id) {
+        const { data: template } = await admin
+          .from("coach_meal_templates")
+          .select("*")
+          .eq("id", targetProfile.assigned_meal_template_id)
+          .maybeSingle();
+
+        if (!template) {
+          return Response.json({ instance: null, reason: "template_not_found" }, { status: 200, headers: corsHeaders });
+        }
+
+        templateId = template.id;
+        const rawSlots = isTrainingDay
+          ? (Array.isArray(template.training_day_slots) ? template.training_day_slots : [])
+          : (Array.isArray(template.rest_day_slots) && template.rest_day_slots.length > 0
+              ? template.rest_day_slots
+              : Array.isArray(template.training_day_slots) ? template.training_day_slots : []);
+
+        const needsPool = rawSlots.some((s: any) => !s?.recipe_id);
+        const safePool = needsPool ? await fetchSafeRecipePool(admin, targetUserId, targetProfile, curated) : [];
+        slots = buildSlotsFromTemplate(rawSlots, targets, activeUserSlots, safePool, curated);
+        anyFallback = slots.some((s: any) => s.curated_fallback_applied === true);
+      } else {
+        const safePool = await fetchSafeRecipePool(admin, targetUserId, targetProfile, curated);
+        const built = buildSlotsFromUserSlots(activeUserSlots, targets, safePool, curated);
+        slots = built.slots;
+        anyFallback = built.anyFallback;
+        fallbackReason = built.fallbackReason;
+      }
 
       const { data: saved, error: upsertErr } = await admin
         .from("client_daily_meal_instances")
@@ -175,7 +527,7 @@ Deno.serve(async (req: Request) => {
           {
             user_id: targetUserId,
             trainer_id: targetProfile.trainer_id,
-            template_id: template.id,
+            template_id: templateId,
             instance_date: targetDate,
             is_training_day: isTrainingDay,
             target_calories: targets.calories,
@@ -191,7 +543,14 @@ Deno.serve(async (req: Request) => {
         .single();
 
       if (upsertErr) throw upsertErr;
-      return Response.json({ instance: saved }, { status: 200, headers: corsHeaders });
+      return Response.json(
+        {
+          instance: saved,
+          curated_fallback_applied: anyFallback,
+          fallback_reason: fallbackReason,
+        },
+        { status: 200, headers: corsHeaders }
+      );
     }
 
     if (action === "get_swap_candidates") {
@@ -215,65 +574,170 @@ Deno.serve(async (req: Request) => {
         return Response.json({ candidates: [], locked: true }, { status: 200, headers: corsHeaders });
       }
 
-      const { data: recipes } = await admin
-        .from("recipes")
-        .select("id, slug, source, user_id, title, image_url, calories, protein, carbs, fats, servings, meal_types, allergens, tags, ingredients, has_valid_image, is_community, moderation_status")
-        .neq("source", "fatsecret_cache")
-        .limit(200);
+      const curated = await resolveClientCuratedLists(admin, targetProfile);
+      const slotCategory = normalizeBaseCategory(slot.base_category || slot.meal_type);
+      const restrictSet = getRestrictSetForCategory(curated, slotCategory);
+      const boostSet = getBoostSetForCategory(curated, slotCategory);
 
-      const exclusions: string[] = [
-        ...(Array.isArray(targetProfile.hard_exclusions) ? targetProfile.hard_exclusions : []),
-      ].map((e) => String(e).toLowerCase());
+      const safePool = await fetchSafeRecipePool(admin, targetUserId, targetProfile, curated);
 
       const targetCal = Number(slot.target_calories) || Number(slot.calories) || 500;
       const targetPro = Number(slot.target_protein) || Number(slot.protein) || 35;
-      const candidates: any[] = [];
 
-      for (const r of recipes || []) {
-        const isPublic = r.source === "macrostack_catalog" && r.has_valid_image === true;
-        const isCommunity = r.is_community === true && r.moderation_status === "approved" && r.has_valid_image === true;
-        const isOwner = r.user_id === targetUserId;
-        if (!isPublic && !isCommunity && !isOwner) continue;
-        if (String(r.id) === String(slot.recipe_id)) continue;
-        if (searchQuery && !String(r.title || "").toLowerCase().includes(searchQuery)) continue;
+      const buildSwapCandidates = (pool: any[]) => {
+        const list: any[] = [];
+        for (const r of pool) {
+          if (!recipeMatchesCategory(r, slotCategory)) continue;
+          if (String(r.id) === String(slot.recipe_id)) continue;
+          if (searchQuery && !String(r.title || "").toLowerCase().includes(searchQuery)) continue;
 
-        const allergens = Array.isArray(r.allergens) ? r.allergens.map((a: any) => String(a).toLowerCase()) : [];
-        const ings = Array.isArray(r.ingredients) ? r.ingredients.map((i: any) => String(i).toLowerCase()) : [];
-        if (exclusions.some((ex) => allergens.some((a: string) => a.includes(ex)) || ings.some((i: string) => i.includes(ex)))) {
-          continue;
+          const baseCal = Number(r.calories) || 0;
+          const basePro = Number(r.protein) || 0;
+          if (baseCal <= 0) continue;
+
+          const idealMult = roundQuarter(targetCal / baseCal);
+          const tryMults = Array.from(new Set([idealMult, 1, 0.75, 1.25, 1.5, 2]));
+          let matchedMult: number | null = null;
+          for (const m of tryMults) {
+            if (withinTenPercent(baseCal * m, targetCal) && withinTenPercent(basePro * m, targetPro)) {
+              matchedMult = m;
+              break;
+            }
+          }
+          if (matchedMult === null) continue;
+
+          const calDelta = Math.abs(Math.round(baseCal * matchedMult) - targetCal);
+          const isBoosted = boostSet.has(String(r.id));
+          list.push({
+            recipe_id: r.id,
+            title: r.title,
+            image_url: enforceHttps(r.image_url),
+            servings: matchedMult,
+            calories: Math.round(baseCal * matchedMult),
+            protein: Math.round(basePro * matchedMult),
+            carbs: Math.round((Number(r.carbs) || 0) * matchedMult),
+            fats: Math.round((Number(r.fats) || 0) * matchedMult),
+            ingredients: Array.isArray(r.ingredients) ? r.ingredients.map(String) : [],
+            meal_types: Array.isArray(r.meal_types) ? r.meal_types : [],
+            is_coach_curated: curated.allCuratedRecipeIds.has(String(r.id)),
+            curated_mode: restrictSet?.has(String(r.id)) ? "restrict" : isBoosted ? "boost" : null,
+            _sortScore: calDelta - (isBoosted ? 120 : 0),
+          });
         }
+        list.sort((a, b) => a._sortScore - b._sortScore);
+        return list.map(({ _sortScore, ...rest }) => rest);
+      };
 
-        const baseCal = Number(r.calories) || 0;
-        const basePro = Number(r.protein) || 0;
-        if (baseCal <= 0) continue;
+      let candidates: any[] = [];
+      let curatedFallbackApplied = false;
+      let fallbackReason: string | null = null;
 
-        const idealMult = roundQuarter(targetCal / baseCal);
-        const tryMults = Array.from(new Set([idealMult, 1, 0.75, 1.25, 1.5, 2]));
-        let matchedMult: number | null = null;
-        for (const m of tryMults) {
-          if (withinTenPercent(baseCal * m, targetCal) && withinTenPercent(basePro * m, targetPro)) {
-            matchedMult = m;
-            break;
+      if (restrictSet && restrictSet.size > 0) {
+        const restrictedSafe = safePool.filter((r) => restrictSet.has(String(r.id)));
+        if (restrictedSafe.length === 0) {
+          curatedFallbackApplied = true;
+          fallbackReason = "restrict_pool_emptied_by_exclusions";
+          candidates = buildSwapCandidates(safePool);
+        } else {
+          candidates = buildSwapCandidates(restrictedSafe);
+          if (candidates.length === 0) {
+            curatedFallbackApplied = true;
+            fallbackReason = "restrict_pool_emptied_by_macro_tolerance";
+            candidates = buildSwapCandidates(safePool);
           }
         }
-        if (matchedMult === null) continue;
-
-        candidates.push({
-          recipe_id: r.id,
-          title: r.title,
-          image_url: enforceHttps(r.image_url),
-          servings: matchedMult,
-          calories: Math.round(baseCal * matchedMult),
-          protein: Math.round(basePro * matchedMult),
-          carbs: Math.round((Number(r.carbs) || 0) * matchedMult),
-          fats: Math.round((Number(r.fats) || 0) * matchedMult),
-          ingredients: Array.isArray(r.ingredients) ? r.ingredients.map(String) : [],
-          meal_types: Array.isArray(r.meal_types) ? r.meal_types : [],
-        });
+      } else {
+        candidates = buildSwapCandidates(safePool);
       }
 
-      candidates.sort((a, b) => Math.abs(a.calories - targetCal) - Math.abs(b.calories - targetCal));
-      return Response.json({ candidates: candidates.slice(0, 20), locked: false }, { status: 200, headers: corsHeaders });
+      return Response.json(
+        {
+          candidates: candidates.slice(0, 20),
+          locked: false,
+          curated_fallback_applied: curatedFallbackApplied,
+          fallback_reason: fallbackReason,
+        },
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
+    if (action === "get_category_swap_candidates") {
+      const slotCategory = normalizeBaseCategory(body?.base_category) || "lunch";
+      const excludeRecipeId = body?.exclude_recipe_id ? String(body.exclude_recipe_id) : "";
+      const searchQuery = String(body?.query || "").trim().toLowerCase();
+      const targetCal = Math.max(100, Number(body?.target_calories) || 500);
+      const targetPro = Math.max(5, Number(body?.target_protein) || 35);
+
+      const curated = await resolveClientCuratedLists(admin, targetProfile);
+      const restrictSet = getRestrictSetForCategory(curated, slotCategory);
+      const boostSet = getBoostSetForCategory(curated, slotCategory);
+      const safePool = await fetchSafeRecipePool(admin, targetUserId, targetProfile, curated);
+
+      const buildCategoryCandidates = (pool: any[]) => {
+        const list: any[] = [];
+        for (const r of pool) {
+          if (!recipeMatchesCategory(r, slotCategory)) continue;
+          if (excludeRecipeId && String(r.id) === excludeRecipeId) continue;
+          if (searchQuery && !String(r.title || "").toLowerCase().includes(searchQuery)) continue;
+
+          const baseCal = Number(r.calories) || 0;
+          const basePro = Number(r.protein) || 0;
+          if (baseCal <= 0) continue;
+
+          const idealMult = roundQuarter(targetCal / baseCal);
+          const calDelta = Math.abs(Math.round(baseCal * idealMult) - targetCal);
+          const proDelta = Math.abs(Math.round(basePro * idealMult) - targetPro);
+          const isBoosted = boostSet.has(String(r.id));
+          list.push({
+            recipe_id: r.id,
+            title: r.title,
+            image_url: enforceHttps(r.image_url),
+            servings: idealMult,
+            calories: Math.round(baseCal * idealMult),
+            protein: Math.round(basePro * idealMult),
+            carbs: Math.round((Number(r.carbs) || 0) * idealMult),
+            fats: Math.round((Number(r.fats) || 0) * idealMult),
+            ingredients: Array.isArray(r.ingredients) ? r.ingredients.map(String) : [],
+            meal_types: Array.isArray(r.meal_types) ? r.meal_types : [],
+            is_coach_curated: curated.allCuratedRecipeIds.has(String(r.id)),
+            curated_mode: restrictSet?.has(String(r.id)) ? "restrict" : isBoosted ? "boost" : null,
+            _sortScore: calDelta + proDelta * 2 - (isBoosted ? 120 : 0),
+          });
+        }
+        list.sort((a, b) => a._sortScore - b._sortScore);
+        return list.map(({ _sortScore, ...rest }) => rest);
+      };
+
+      let candidates: any[] = [];
+      let curatedFallbackApplied = false;
+      let fallbackReason: string | null = null;
+
+      if (restrictSet && restrictSet.size > 0) {
+        const restrictedSafe = safePool.filter((r) => restrictSet.has(String(r.id)));
+        if (restrictedSafe.length === 0) {
+          curatedFallbackApplied = true;
+          fallbackReason = "restrict_pool_emptied_by_exclusions";
+          candidates = buildCategoryCandidates(safePool);
+        } else {
+          candidates = buildCategoryCandidates(restrictedSafe);
+          if (candidates.length === 0) {
+            curatedFallbackApplied = true;
+            fallbackReason = "restrict_pool_emptied_by_category";
+            candidates = buildCategoryCandidates(safePool);
+          }
+        }
+      } else {
+        candidates = buildCategoryCandidates(safePool);
+      }
+
+      return Response.json(
+        {
+          candidates: candidates.slice(0, 20),
+          curated_fallback_applied: curatedFallbackApplied,
+          fallback_reason: fallbackReason,
+        },
+        { status: 200, headers: corsHeaders }
+      );
     }
 
     if (action === "apply_slot_swap") {
@@ -300,10 +764,29 @@ Deno.serve(async (req: Request) => {
 
       const { data: recipe } = await admin
         .from("recipes")
-        .select("id, title, image_url, calories, protein, carbs, fats, ingredients")
+        .select("id, title, image_url, calories, protein, carbs, fats, ingredients, allergens, tags, source, user_id, has_valid_image, is_community, moderation_status")
         .eq("id", recipeId)
         .maybeSingle();
       if (!recipe) return Response.json({ error: "Recipe not found" }, { status: 404, headers: corsHeaders });
+
+      const curated = await resolveClientCuratedLists(admin, targetProfile);
+      if (!isRecipeVisibleForUser(recipe, targetUserId, curated.allCuratedRecipeIds)) {
+        return Response.json({ error: "Recipe not accessible" }, { status: 403, headers: corsHeaders });
+      }
+
+      if (!passesServerDietaryFilter(recipe, targetProfile.dietary_preferences, targetProfile.hard_exclusions)) {
+        return Response.json({ error: "Recipe violates your dietary preferences or exclusions" }, { status: 422, headers: corsHeaders });
+      }
+
+      const slotCategory = normalizeBaseCategory(slot.base_category || slot.meal_type);
+      const restrictSet = getRestrictSetForCategory(curated, slotCategory);
+      if (restrictSet && restrictSet.size > 0 && !restrictSet.has(String(recipe.id))) {
+        const safePool = await fetchSafeRecipePool(admin, targetUserId, targetProfile, curated);
+        const hasValidRestricted = safePool.some((r) => restrictSet.has(String(r.id)));
+        if (hasValidRestricted) {
+          return Response.json({ error: "Recipe is not in your coach's restricted recipe list" }, { status: 422, headers: corsHeaders });
+        }
+      }
 
       const newCal = Math.round((Number(recipe.calories) || 0) * servings);
       const newPro = Math.round((Number(recipe.protein) || 0) * servings);

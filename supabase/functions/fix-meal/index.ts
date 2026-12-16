@@ -1,5 +1,6 @@
 import { enforceAiGuard } from "../_shared/aiGuard.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { formatTransientEnhancedContext } from "../_shared/enhancedContext.ts";
 
 const MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
 
@@ -10,7 +11,7 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { meal, imageBase64, mimeType } = await req.json().catch(() => ({}));
+    const { meal, imageBase64, mimeType, enhanced_context } = await req.json().catch(() => ({}));
     const trimmed = typeof meal === "string" ? meal.trim() : "";
     const hasImage = typeof imageBase64 === "string" && imageBase64.trim().length > 0;
 
@@ -40,7 +41,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const userMealContext = trimmed || "the meal or supermarket nutrition label shown in the photo";
-    const prompt = `You are an elite UK sports nutritionist. The user wants to eat: ${userMealContext}. ${hasImage ? "Use the attached supermarket meal / nutrition label photo to identify the item and its current macros. " : ""}Re-engineer this meal to maximise protein and optimise macros for body recomposition, using UK supermarket ingredients and UK English spelling. Keep prep time under 20 minutes. Output strictly in Markdown with headers: ## The Problem, ## The Fix, ## Upgraded Macros, ## Quick Instructions.`;
+    const enhancedBlock = formatTransientEnhancedContext(enhanced_context);
+    const prompt = `You are an elite UK sports nutritionist. The user wants to eat: ${userMealContext}. ${hasImage ? "Use the attached supermarket meal / nutrition label photo to identify the item and its current macros. " : ""}Re-engineer this meal to maximise protein and optimise macros for body recomposition, using UK supermarket ingredients and UK English spelling. Keep prep time under 20 minutes.${enhancedBlock} Output strictly in Markdown with headers: ## The Problem, ## The Fix, ## Upgraded Macros, ## Quick Instructions.`;
 
     const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
 

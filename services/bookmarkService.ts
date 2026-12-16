@@ -3,9 +3,23 @@ import { supabase } from "../lib/supabase";
 import { Recipe } from "../types/database";
 
 export const BOOKMARKS_STORAGE_PREFIX = "@bookmarked_recipes_";
+const inFlightToggles = new Set<string>();
 
 function getBookmarksKey(userId: string): string {
   return `${BOOKMARKS_STORAGE_PREFIX}${userId}`;
+}
+
+function dedupeRecipesById(items: Recipe[]): Recipe[] {
+  const seen = new Set<string>();
+  const unique: Recipe[] = [];
+  for (const r of items) {
+    if (!r || r.id === undefined || r.id === null) continue;
+    const idStr = String(r.id);
+    if (seen.has(idStr)) continue;
+    seen.add(idStr);
+    unique.push(r);
+  }
+  return unique;
 }
 
 export async function loadBookmarkedRecipes(userId?: string): Promise<Recipe[]> {
@@ -17,7 +31,10 @@ export async function loadBookmarkedRecipes(userId?: string): Promise<Recipe[]> 
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        localBookmarks = parsed as Recipe[];
+        localBookmarks = dedupeRecipesById(parsed as Recipe[]);
+        if (localBookmarks.length !== parsed.length) {
+          await AsyncStorage.setItem(getBookmarksKey(userId), JSON.stringify(localBookmarks));
+        }
       }
     }
   } catch (err) {
@@ -38,7 +55,9 @@ export async function loadBookmarkedRecipes(userId?: string): Promise<Recipe[]> 
         return localBookmarks;
       }
       if (localBookmarks.length > 0) {
-        const filtered = localBookmarks.filter((r) => cloudIds.has(String(r.id)));
+        const filtered = dedupeRecipesById(
+          localBookmarks.filter((r) => cloudIds.has(String(r.id)))
+        );
         if (filtered.length !== localBookmarks.length) {
           await AsyncStorage.setItem(getBookmarksKey(userId), JSON.stringify(filtered));
           return filtered;
@@ -56,39 +75,55 @@ export async function toggleBookmark(
   userId: string,
   recipe: Recipe
 ): Promise<{ bookmarked: boolean; recipes: Recipe[] }> {
-  const existing = await loadBookmarkedRecipes(userId);
   const recipeIdStr = String(recipe.id);
-  const exists = existing.some((r) => String(r.id) === recipeIdStr);
-
-  const nextRecipes = exists
-    ? existing.filter((r) => String(r.id) !== recipeIdStr)
-    : [recipe, ...existing];
-
-  try {
-    await AsyncStorage.setItem(getBookmarksKey(userId), JSON.stringify(nextRecipes));
-  } catch (err) {
-    console.warn("[bookmarkService] Local save error:", err);
+  const lockKey = `${userId}:${recipeIdStr}`;
+  if (inFlightToggles.has(lockKey)) {
+    const current = await loadBookmarkedRecipes(userId);
+    return {
+      bookmarked: current.some((r) => String(r.id) === recipeIdStr),
+      recipes: current,
+    };
   }
 
+  inFlightToggles.add(lockKey);
   try {
-    if (exists) {
-      await (supabase as any)
-        .from("recipe_bookmarks")
-        .delete()
-        .eq("user_id", userId)
-        .eq("recipe_id", recipeIdStr);
-    } else {
-      await (supabase as any).from("recipe_bookmarks").upsert(
-        {
-          user_id: userId,
-          recipe_id: recipeIdStr,
-        },
-        { onConflict: "user_id,recipe_id" }
-      );
+    const existing = await loadBookmarkedRecipes(userId);
+    const exists = existing.some((r) => String(r.id) === recipeIdStr);
+
+    const nextRecipes = dedupeRecipesById(
+      exists
+        ? existing.filter((r) => String(r.id) !== recipeIdStr)
+        : [recipe, ...existing]
+    );
+
+    try {
+      await AsyncStorage.setItem(getBookmarksKey(userId), JSON.stringify(nextRecipes));
+    } catch (err) {
+      console.warn("[bookmarkService] Local save error:", err);
     }
-  } catch (err) {
-    console.warn("[bookmarkService] Cloud toggle skipped:", err);
-  }
 
-  return { bookmarked: !exists, recipes: nextRecipes };
+    try {
+      if (exists) {
+        await (supabase as any)
+          .from("recipe_bookmarks")
+          .delete()
+          .eq("user_id", userId)
+          .eq("recipe_id", recipeIdStr);
+      } else {
+        await (supabase as any).from("recipe_bookmarks").upsert(
+          {
+            user_id: userId,
+            recipe_id: recipeIdStr,
+          },
+          { onConflict: "user_id,recipe_id" }
+        );
+      }
+    } catch (err) {
+      console.warn("[bookmarkService] Cloud toggle skipped:", err);
+    }
+
+    return { bookmarked: !exists, recipes: nextRecipes };
+  } finally {
+    inFlightToggles.delete(lockKey);
+  }
 }

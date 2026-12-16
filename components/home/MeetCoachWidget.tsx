@@ -5,18 +5,23 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
-import { getSecureAvatarUrl } from "../../lib/storage";
+import { buildAvatarCacheKey, getSecureAvatarUrl } from "../../lib/storage";
 
 export default function MeetCoachWidget() {
   const router = useRouter();
-  const { profile } = useAuth();
-  const { colors, isDark } = useTheme();
-  const [avatarUri, setAvatarUri] = useState<string | null>(null);
-
+  const { profile, resolvedTrainerAvatarUrl } = useAuth();
+  const { colors } = useTheme();
   const rawTrainer = profile?.trainer;
   const trainer = Array.isArray(rawTrainer) ? rawTrainer[0] : rawTrainer;
+  const [avatarUri, setAvatarUri] = useState<string | null>(
+    resolvedTrainerAvatarUrl || trainer?.avatar_url || null
+  );
 
   useEffect(() => {
+    if (resolvedTrainerAvatarUrl) {
+      setAvatarUri(resolvedTrainerAvatarUrl);
+      return;
+    }
     let isMounted = true;
     async function resolveAvatar() {
       if (trainer?.avatar_url) {
@@ -34,7 +39,7 @@ export default function MeetCoachWidget() {
     return () => {
       isMounted = false;
     };
-  }, [trainer?.avatar_url]);
+  }, [trainer?.avatar_url, resolvedTrainerAvatarUrl]);
 
   // Only render if a coach is linked
   if (!profile?.trainer_id && !trainer) {
@@ -53,10 +58,14 @@ export default function MeetCoachWidget() {
         <View style={styles.avatarWrapper}>
           {avatarUri ? (
             <Image
-              source={{ uri: avatarUri }}
+              source={{
+                uri: avatarUri,
+                cacheKey: buildAvatarCacheKey(trainer?.id, trainer?.avatar_url),
+              }}
               style={styles.avatar}
               contentFit="cover"
-              transition={200}
+              cachePolicy="memory-disk"
+              transition={0}
             />
           ) : (
             <View

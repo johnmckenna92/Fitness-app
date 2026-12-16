@@ -1,24 +1,26 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   ScrollView,
   StyleSheet,
   Switch,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import Toast from "react-native-toast-message";
+import { showAppAlert } from "../../../components/CustomAlert";
+import { AppText } from "../../../components/ui/AppText";
 import { useAuth } from "../../../ctx/AuthContext";
 import { useTheme } from "../../../ctx/ThemeContext";
 import { useEntitlements } from "../../../hooks/useEntitlements";
 import { validateImageSafety } from "../../../lib/gemini";
-import { getSecureAvatarUrl, uploadAvatar } from "../../../lib/storage";
+import { uploadAvatar } from "../../../lib/storage";
 import { supabase } from "../../../lib/supabase";
 import { prepareImageForUpload } from "../../../utils/mediaUpload";
+import { setProfileDirtyState } from "../../../utils/profileDirtyState";
 import { ActivityLevelSelector } from "../../../components/ActivityLevelSelector";
 import { BottomSheetModal } from "../../../components/BottomSheetModal";
 import { PersonalDetailsCard } from "../../../components/profile/PersonalDetailsCard";
@@ -27,7 +29,8 @@ import { setIsIntentionalBackground } from "../../_layout";
 
 export default function PersonalDetailsScreen() {
   const router = useRouter();
-  const { profile, session, refreshProfile, suppressLockForPicker } = useAuth();
+  const navigation = useNavigation();
+  const { profile, session, refreshProfile, suppressLockForPicker, resolvedAvatarUrl, setResolvedAvatarUrl } = useAuth();
   const { colors, isDark } = useTheme();
   const { hasFeature, isActiveTrainerLinked, hasProAccess } = useEntitlements();
   const subscriptionTier: "Pro" | "Free" = hasProAccess ? "Pro" : "Free";
@@ -39,7 +42,6 @@ export default function PersonalDetailsScreen() {
   const [weight, setWeight] = useState("");
   const [activityLevel, setActivityLevel] = useState("sedentary");
   const [dynamicActivityEnabled, setDynamicActivityEnabled] = useState(false);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
   const [avatarPickerVisible, setAvatarPickerVisible] = useState(false);
@@ -47,26 +49,64 @@ export default function PersonalDetailsScreen() {
   const [isSaving, setIsSaving] = useState(false);
 
   const canUseDynamicActivity = hasFeature("dynamic_activity_level");
+  const avatarUrl = resolvedAvatarUrl || profile?.avatar_url || null;
+
+  const resetFormToProfile = useCallback(() => {
+    if (!profile) return;
+    setFullName(profile.full_name || "");
+    setAge(profile.age != null ? profile.age.toString() : "");
+    setSex(profile.sex || "");
+    setHeight(profile.height != null ? profile.height.toString() : "");
+    setWeight(profile.weight != null ? profile.weight.toString() : "");
+    setActivityLevel(profile.activity_level || "sedentary");
+    setDynamicActivityEnabled(Boolean(profile.dynamic_activity_enabled));
+  }, [profile]);
 
   useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect */
-    if (profile) {
-      if (profile.full_name) setFullName(profile.full_name);
-      if (profile.age != null) setAge(profile.age.toString());
-      if (profile.sex) setSex(profile.sex);
-      if (profile.height != null) setHeight(profile.height.toString());
-      if (profile.weight != null) setWeight(profile.weight.toString());
-      if (profile.activity_level) setActivityLevel(profile.activity_level);
-      if (typeof profile.dynamic_activity_enabled === "boolean") {
-        setDynamicActivityEnabled(profile.dynamic_activity_enabled);
-      }
-      if (profile.avatar_url) {
-        getSecureAvatarUrl(profile.avatar_url).then((url) => {
-          setAvatarUrl(url || profile.avatar_url || null);
-        });
-      }
-    }
-  }, [profile]);
+    resetFormToProfile();
+  }, [resetFormToProfile]);
+
+  const hasUnsavedChanges = useMemo(() => {
+    if (!profile) return false;
+    return (
+      fullName !== (profile.full_name || "") ||
+      age !== (profile.age != null ? profile.age.toString() : "") ||
+      sex !== (profile.sex || "") ||
+      height !== (profile.height != null ? profile.height.toString() : "") ||
+      weight !== (profile.weight != null ? profile.weight.toString() : "") ||
+      activityLevel !== (profile.activity_level || "sedentary") ||
+      dynamicActivityEnabled !== Boolean(profile.dynamic_activity_enabled)
+    );
+  }, [profile, fullName, age, sex, height, weight, activityLevel, dynamicActivityEnabled]);
+
+  useEffect(() => {
+    setProfileDirtyState(hasUnsavedChanges, resetFormToProfile);
+    return () => setProfileDirtyState(false);
+  }, [hasUnsavedChanges, resetFormToProfile]);
+
+  useEffect(() => {
+    const unsub = (navigation as any)?.addListener?.("beforeRemove", (e: any) => {
+      if (!hasUnsavedChanges || isSaving) return;
+      e.preventDefault();
+      showAppAlert(
+        "Discard unsaved changes?",
+        "You have unsaved personal details. Are you sure you want to discard them?",
+        [
+          { text: "Keep Editing", style: "cancel" },
+          {
+            text: "Discard",
+            style: "destructive",
+            onPress: () => {
+              resetFormToProfile();
+              setProfileDirtyState(false);
+              navigation.dispatch(e.data.action);
+            },
+          },
+        ]
+      );
+    });
+    return unsub;
+  }, [navigation, hasUnsavedChanges, isSaving, resetFormToProfile]);
 
   const handleToggleDynamicActivity = (val: boolean) => {
     if (val && !canUseDynamicActivity) {
@@ -127,7 +167,7 @@ export default function PersonalDetailsScreen() {
 
         const publicUrl = await uploadAvatar(userId, prepared.base64, prepared.mimeType);
         if (publicUrl) {
-          setAvatarUrl(publicUrl);
+          setResolvedAvatarUrl(publicUrl);
           await supabase.from("profiles").update({ avatar_url: publicUrl }).eq("id", userId);
           await refreshProfile();
           triggerSaveTick();
@@ -168,6 +208,7 @@ export default function PersonalDetailsScreen() {
 
       if (error) throw error;
 
+      setProfileDirtyState(false);
       await refreshProfile();
       router.back();
       triggerSaveTick();
@@ -184,6 +225,8 @@ export default function PersonalDetailsScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <PersonalDetailsCard
+          userId={profile?.id}
+          rawAvatarPath={profile?.avatar_url}
           avatarUrl={avatarUrl}
           subscriptionTier={subscriptionTier}
           isUpdatingAvatar={isUpdatingAvatar}
@@ -214,9 +257,9 @@ export default function PersonalDetailsScreen() {
             <View style={{ flex: 1, marginRight: 12 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                 <Ionicons name="pulse-outline" size={16} color={colors.primary} />
-                <Text style={[styles.dynamicTitle, { color: colors.text }]}>
+                <AppText style={[styles.dynamicTitle, { color: colors.text }]}>
                   Dynamic Activity Level
-                </Text>
+                </AppText>
                 {!canUseDynamicActivity && (
                   <View
                     style={[
@@ -224,15 +267,15 @@ export default function PersonalDetailsScreen() {
                       { backgroundColor: colors.primaryLight + "25" },
                     ]}
                   >
-                    <Text style={[styles.athleteBadgeText, { color: colors.primaryText }]}>
+                    <AppText style={[styles.athleteBadgeText, { color: colors.primaryText }]}>
                       {isActiveTrainerLinked ? "ADD-ON" : "PRO"}
-                    </Text>
+                    </AppText>
                   </View>
                 )}
               </View>
-              <Text style={[styles.dynamicSub, { color: colors.textSecondary }]}>
+              <AppText style={[styles.dynamicSub, { color: colors.textSecondary }]}>
                 Scales your daily calorie and carb targets from your rolling 7-day activity without overwriting your baseline.
-              </Text>
+              </AppText>
             </View>
             <Switch
               value={canUseDynamicActivity && dynamicActivityEnabled}
@@ -255,11 +298,11 @@ export default function PersonalDetailsScreen() {
           activeOpacity={0.8}
         >
           {isSaving ? (
-            <ActivityIndicator size="small" color="#0a0a0a" />
+            <ActivityIndicator size="small" color={colors.onPrimary} />
           ) : (
             <View style={styles.btnRow}>
-              <Ionicons name="checkmark-circle-outline" size={20} color="#0a0a0a" style={{ marginRight: 8 }} />
-              <Text style={styles.saveBtnText}>Save and Close</Text>
+              <Ionicons name="checkmark-circle-outline" size={20} color={colors.onPrimary} style={{ marginRight: 8 }} />
+              <AppText style={[styles.saveBtnText, { color: colors.onPrimary }]}>Save and Close</AppText>
             </View>
           )}
         </TouchableOpacity>
@@ -280,17 +323,17 @@ export default function PersonalDetailsScreen() {
 
       <BottomSheetModal visible={avatarPickerVisible} onClose={() => setAvatarPickerVisible(false)}>
         <View style={[styles.pickerSheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <Text style={[styles.pickerTitle, { color: colors.text }]}>Change Profile Picture</Text>
+          <AppText style={[styles.pickerTitle, { color: colors.text }]}>Change Profile Picture</AppText>
           <TouchableOpacity style={styles.pickerOpt} onPress={() => handleUpdateAvatar("camera")}>
             <Ionicons name="camera-outline" size={22} color={colors.primary} />
-            <Text style={[styles.pickerOptText, { color: colors.text }]}>Take a Photo</Text>
+            <AppText style={[styles.pickerOptText, { color: colors.text }]}>Take a Photo</AppText>
           </TouchableOpacity>
           <TouchableOpacity style={styles.pickerOpt} onPress={() => handleUpdateAvatar("library")}>
             <Ionicons name="image-outline" size={22} color={colors.primary} />
-            <Text style={[styles.pickerOptText, { color: colors.text }]}>Choose from Library</Text>
+            <AppText style={[styles.pickerOptText, { color: colors.text }]}>Choose from Library</AppText>
           </TouchableOpacity>
           <TouchableOpacity style={[styles.cancelBtn, { backgroundColor: colors.surfaceSubtle }]} onPress={() => setAvatarPickerVisible(false)}>
-            <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Cancel</Text>
+            <AppText style={[styles.cancelText, { color: colors.textSecondary }]}>Cancel</AppText>
           </TouchableOpacity>
         </View>
       </BottomSheetModal>

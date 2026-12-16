@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../ctx/ThemeContext";
@@ -48,13 +48,11 @@ export function RecipeFiltersModal({ visible, filters, onClose, onApply, onReset
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const [local, setLocal] = useState<FilterState>(filters);
-  const [prevVisible, setPrevVisible] = useState(visible);
-  if (visible !== prevVisible) {
-    setPrevVisible(visible);
+  useEffect(() => {
     if (visible) {
       setLocal(filters);
     }
-  }
+  }, [visible, filters]);
 
   const matchingCount = useMemo(() => (getMatchingCount ? getMatchingCount(local) : null), [getMatchingCount, local]);
 

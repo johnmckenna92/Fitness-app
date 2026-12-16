@@ -9,8 +9,9 @@ import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
 import { summarizeDailyLogs } from "../../services/dailyLogsService";
+import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
 import { useAppStore } from "../../store/useAppStore";
-import { DailyLog, MealType } from "../../types/database";
+import { DailyLog, MealType, UserMealSlot } from "../../types/database";
 import { EditFoodLogSheet } from "./EditFoodLogSheet";
 import { triggerSaveTick } from "../ui/SaveTickOverlay";
 
@@ -28,6 +29,8 @@ export default function MealBreakdownWidget({
   const selectedDate = useAppStore((s) => s.selectedDate);
   const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
   const loadDailyLogsForDate = useAppStore((s) => s.loadDailyLogsForDate);
+  const userMealSlots = useAppStore((s) => s.userMealSlots);
+  const loadUserMealSlots = useAppStore((s) => s.loadUserMealSlots);
   const removeDailyLogOptimistic = useAppStore((s) => s.removeDailyLogOptimistic);
   const updateDailyLogOptimistic = useAppStore((s) => s.updateDailyLogOptimistic);
   const { effectiveTargets } = useDailyBlueprint(selectedDate);
@@ -36,12 +39,7 @@ export default function MealBreakdownWidget({
   const [expandedItemIds, setExpandedItemIds] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [expandedMeals, setExpandedMeals] = useState<Record<MealType, boolean>>({
-    Breakfast: defaultExpanded,
-    Lunch: defaultExpanded,
-    Dinner: defaultExpanded,
-    Snack: defaultExpanded,
-  });
+  const [expandedMeals, setExpandedMeals] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     return () => {
@@ -51,36 +49,69 @@ export default function MealBreakdownWidget({
 
   useFocusEffect(
     useCallback(() => {
-      setExpandedMeals({
-        Breakfast: false,
-        Lunch: false,
-        Dinner: false,
-        Snack: false,
-      });
+      setExpandedMeals({});
       setExpandedItemIds({});
       setConfirmDeleteId(null);
-      if (profile?.id) void loadDailyLogsForDate(profile.id, selectedDate);
+      if (profile?.id) {
+        void loadDailyLogsForDate(profile.id, selectedDate);
+        void loadUserMealSlots(profile.id);
+      }
       return () => {
-        setExpandedMeals({
-          Breakfast: false,
-          Lunch: false,
-          Dinner: false,
-          Snack: false,
-        });
+        setExpandedMeals({});
         setExpandedItemIds({});
         setConfirmDeleteId(null);
       };
-    }, [profile, selectedDate, loadDailyLogsForDate])
+    }, [profile, selectedDate, loadDailyLogsForDate, loadUserMealSlots])
   );
 
   const logs = useMemo(() => dailyLogsByDate[selectedDate] ?? [], [dailyLogsByDate, selectedDate]);
   const { byMealType } = useMemo(() => summarizeDailyLogs(logs), [logs]);
 
+  const activeSlots = useMemo<UserMealSlot[]>(() => {
+    if (userMealSlots.length > 0) return userMealSlots;
+    return DEFAULT_USER_MEAL_SLOTS.map((s) => ({ ...s, user_id: profile?.id || "" }));
+  }, [userMealSlots, profile?.id]);
+
+  const slotGroups = useMemo(() => {
+    const primarySlotByCategory = new Map<string, string>();
+    for (const s of activeSlots) {
+      const cat = capitalizeBaseCategory(s.base_category);
+      if (!primarySlotByCategory.has(cat)) primarySlotByCategory.set(cat, s.id);
+    }
+
+    return activeSlots.map((slot) => {
+      const cat = capitalizeBaseCategory(slot.base_category);
+      const isPrimaryForCat = primarySlotByCategory.get(cat) === slot.id;
+      const slotLogs = logs.filter((item) => {
+        if (item.slot_id) return item.slot_id === slot.id;
+        return isPrimaryForCat && item.meal_type === cat;
+      });
+      const totals = slotLogs.reduce(
+        (acc, it) => ({
+          calories: acc.calories + (Number(it.calories) || 0),
+          protein: acc.protein + (Number(it.protein) || 0),
+          carbs: acc.carbs + (Number(it.carbs) || 0),
+          fats: acc.fats + (Number(it.fats) || 0),
+        }),
+        { calories: 0, protein: 0, carbs: 0, fats: 0 }
+      );
+      return {
+        key: slot.id,
+        label: slot.name,
+        mealType: cat,
+        sharePct: Number(slot.calorie_share_pct) || 0,
+        logs: slotLogs,
+        totals,
+      };
+    });
+  }, [activeSlots, logs]);
+  void byMealType;
+
   const perMealTargetCalories = Math.round(effectiveTargets.calories / (profile?.meals_per_day || 4));
   void perMealTargetCalories;
 
-  const toggleMeal = (mealType: MealType) => {
-    setExpandedMeals((prev) => ({ ...prev, [mealType]: !prev[mealType] }));
+  const toggleMeal = (slotKey: string) => {
+    setExpandedMeals((prev) => ({ ...prev, [slotKey]: !(prev[slotKey] ?? defaultExpanded) }));
   };
 
   const toggleItem = (logId: string) => {
@@ -152,22 +183,45 @@ export default function MealBreakdownWidget({
       </View>
 
       <View style={styles.groupsContainer}>
-        {byMealType.map((group) => {
-          const isExpanded = expandedMeals[group.mealType];
+        {slotGroups.map((group) => {
+          const isExpanded = expandedMeals[group.key] ?? defaultExpanded;
           const mealCalories = Math.round(group.totals.calories);
 
           return (
-            <View key={group.mealType} style={[styles.mealAccordion, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
-              <TouchableOpacity onPress={() => toggleMeal(group.mealType)} activeOpacity={0.75} style={styles.accordionHeader}>
+            <View key={group.key} style={[styles.mealAccordion, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <TouchableOpacity onPress={() => toggleMeal(group.key)} activeOpacity={0.75} style={styles.accordionHeader}>
                 <View style={styles.accordionLeft}>
-                  <Text style={[styles.mealTitle, { color: colors.text }]}>{group.mealType}</Text>
+                  <Text style={[styles.mealTitle, { color: colors.text }]}>{group.label}</Text>
                   <Text style={[styles.mealSub, { color: colors.textSecondary }]}>
                     {group.logs.length === 0
                       ? "No items"
                       : `${mealCalories} kcal · ${Math.round(group.totals.protein)}g protein`}
                   </Text>
                 </View>
-                <View style={styles.accordionRight}>
+                <View style={[styles.accordionRight, { flexDirection: "row", alignItems: "center", gap: 10 }]}>
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      router.push({
+                        pathname: "/(tabs)/log-food",
+                        params: { slotId: group.key, mealType: group.mealType },
+                      } as any);
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 14,
+                      backgroundColor: colors.primarySoft,
+                      borderWidth: 1,
+                      borderColor: colors.primaryBorder,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                    accessibilityLabel={`Quick add to ${group.label}`}
+                  >
+                    <Plus size={14} color={colors.primaryText} />
+                  </TouchableOpacity>
                   {isExpanded ? <ChevronUp size={18} color={colors.textMuted} /> : <ChevronDown size={18} color={colors.textMuted} />}
                 </View>
               </TouchableOpacity>
@@ -181,7 +235,7 @@ export default function MealBreakdownWidget({
                   {group.logs.length === 0 ? (
                     <TouchableOpacity onPress={() => router.push("/(tabs)/log-food" as any)} activeOpacity={0.75} style={styles.emptyAddRow}>
                       <Plus size={14} color={colors.primaryText} />
-                      <Text style={[styles.emptyAddText, { color: colors.primaryText }]}>Add {group.mealType}</Text>
+                      <Text style={[styles.emptyAddText, { color: colors.primaryText }]}>Add {group.label}</Text>
                     </TouchableOpacity>
                   ) : (
                     group.logs.map((item) => {

@@ -8,9 +8,13 @@ import { getIsIntentionalBackground } from '../utils/intentionalBackground';
 import { getEffectiveTier } from '../utils/entitlements';
 import { useAppStore } from '../store/useAppStore';
 import { resetRecipeServiceMemory } from '../services/recipeService';
+import { clearLocalHealthStore } from '../services/localHealthStore';
+import { Image } from 'expo-image';
+import { buildAvatarCacheKey, getSecureAvatarUrl } from '../lib/storage';
 
 const PRESERVED_DEVICE_KEYS = new Set([
   '@app_theme_mode',
+  '@app_text_scale',
   '@app_prefs_biometrics_enabled',
   '@app_prefs_biometrics_prompted',
   '@user_units_system',
@@ -20,9 +24,11 @@ const PRESERVED_DEVICE_PREFIXES = ['@app_notif_prefs_'];
 
 const USER_SCOPED_KEY_PREFIXES = [
   '@shopping_list_',
+  '@shopping_list_cleared_sig_',
   '@protocol_weekly_ingredients',
   '@user_recipe_preferences_v1',
   '@taste_engine_calibrated',
+  '@taste_calibration_state_',
   '@weekly_recipes_added_',
   '@ai_coach_sessions_v2',
   '@macrostack_rolling_activity_v1',
@@ -41,6 +47,9 @@ export interface TrainerProfile {
   full_name: string | null;
   avatar_url: string | null;
   trainer_bio?: string | null;
+  credentials?: string[] | null;
+  certification_links?: Array<{ label?: string; url?: string }> | null;
+  protocol_notes?: string | null;
   role?: string | null;
 }
 
@@ -163,6 +172,9 @@ export interface AuthContextProps {
   refreshProfile: () => Promise<void>;
   checkProStatus: (userId?: string) => Promise<boolean>;
   signOut: () => Promise<void>;
+  resolvedAvatarUrl: string | null;
+  resolvedTrainerAvatarUrl: string | null;
+  setResolvedAvatarUrl: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
 const AuthContext = createContext<AuthContextProps | undefined>(undefined);
@@ -170,9 +182,11 @@ const AuthContext = createContext<AuthContextProps | undefined>(undefined);
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [resolvedAvatarUrl, setResolvedAvatarUrl] = useState<string | null>(null);
+  const [resolvedTrainerAvatarUrl, setResolvedTrainerAvatarUrl] = useState<string | null>(null);
   const [isPro, setIsPro] = useState<boolean>(false);
   const [isProLoading, setIsProLoading] = useState<boolean>(true);
-  const [isLocked, setIsLocked] = useState(true);
+  const [isLocked, setIsLocked] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isPickerSuppressed, setIsPickerSuppressed] = useState(false);
   const [isTrainingDay, setIsTrainingDay] = useState<boolean>(true);
@@ -198,7 +212,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     const { data, error } = await withTimeout(
       supabase
         .from('profiles')
-        .select('*, trainer:profiles!trainer_id(*)')
+        .select('*, trainer:profiles!trainer_id(id, full_name, avatar_url, trainer_bio, credentials, certification_links, protocol_notes, role)')
         .eq('id', userId)
         .single(),
       10000,
@@ -209,6 +223,30 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       const unwrappedTrainer = Array.isArray((data as any)?.trainer)
         ? (data as any).trainer[0]
         : (data as any)?.trainer;
+      const rawUserAvatar = (data as any)?.avatar_url as string | null | undefined;
+      const rawTrainerAvatar = (unwrappedTrainer as any)?.avatar_url as string | null | undefined;
+
+      const [nextUserAvatar, nextTrainerAvatar] = await Promise.all([
+        rawUserAvatar ? getSecureAvatarUrl(rawUserAvatar).catch(() => rawUserAvatar) : Promise.resolve(null),
+        rawTrainerAvatar ? getSecureAvatarUrl(rawTrainerAvatar).catch(() => rawTrainerAvatar) : Promise.resolve(null),
+      ]);
+
+      setResolvedAvatarUrl(nextUserAvatar || rawUserAvatar || null);
+      setResolvedTrainerAvatarUrl(nextTrainerAvatar || rawTrainerAvatar || null);
+
+      if (nextUserAvatar) {
+        void Image.prefetch(
+          { uri: nextUserAvatar, cacheKey: buildAvatarCacheKey(userId, rawUserAvatar) } as any,
+          'memory-disk'
+        ).catch(() => {});
+      }
+      if (nextTrainerAvatar && unwrappedTrainer?.id) {
+        void Image.prefetch(
+          { uri: nextTrainerAvatar, cacheKey: buildAvatarCacheKey(unwrappedTrainer.id, rawTrainerAvatar) } as any,
+          'memory-disk'
+        ).catch(() => {});
+      }
+
       return { ...data, trainer: unwrappedTrainer } as unknown as Profile;
     }
 
@@ -311,13 +349,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       console.warn('[AuthContext] Failed to purge user AsyncStorage keys on signOut:', err);
     }
 
-    // 3. Reset Zustand store (dailyLogsByDate, selectedDate, trainerAddOns, homeLayout, stepsRAG)
+    // 3. Clear local SQLite health store & reset Zustand store
+    await clearLocalHealthStore(prevUserId ?? undefined);
     useAppStore.getState().resetStore();
 
     // 4. Sign out of Supabase and reset AuthContext state
     await supabase.auth.signOut();
     setSession(null);
     setProfile(null);
+    setResolvedAvatarUrl(null);
+    setResolvedTrainerAvatarUrl(null);
     setIsPro(false);
     setIsProLoading(false);
     setIsLocked(false);
@@ -344,11 +385,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
 
         if (session && elapsedMs >= 15_000 && !isPickerSuppressed && !getIsIntentionalBackground()) {
           try {
-            const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
-            if (enrolledLevel === LocalAuthentication.SecurityLevel.NONE) {
+            const biometricsPref = await AsyncStorage.getItem('@app_prefs_biometrics_enabled');
+            if (biometricsPref !== 'true') {
               setIsLocked(false);
             } else {
-              setIsLocked(true);
+              const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
+              setIsLocked(enrolledLevel !== LocalAuthentication.SecurityLevel.NONE);
             }
           } catch {
             setIsLocked(false);
@@ -388,12 +430,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
             setIsPro(computeProStatus(hydratedProfile));
           } else {
             setProfile(null);
+            setResolvedAvatarUrl(null);
+            setResolvedTrainerAvatarUrl(null);
             setIsPro(false);
           }
         } catch (e) {
           console.error('Error hydrating profile on session change:', e);
           if (isMounted && currentHydrationId === hydrationIdRef.current) {
             setProfile(null);
+            setResolvedAvatarUrl(null);
+            setResolvedTrainerAvatarUrl(null);
             setIsPro(false);
           }
         } finally {
@@ -404,6 +450,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       } else {
         if (isMounted && currentHydrationId === hydrationIdRef.current) {
           setProfile(null);
+          setResolvedAvatarUrl(null);
+          setResolvedTrainerAvatarUrl(null);
           setIsPro(false);
           setIsProLoading(false);
           setIsLocked(false);
@@ -416,8 +464,21 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       .then(async ({ data: { session: initialSession } }) => {
         if (!isMounted) return;
         await handleSessionChange(initialSession);
-        if (!initialSession && isMounted) {
+        if (!isMounted) return;
+        if (!initialSession) {
           setIsLocked(false);
+        } else {
+          try {
+            const biometricsPref = await AsyncStorage.getItem('@app_prefs_biometrics_enabled');
+            if (biometricsPref === 'true') {
+              const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
+              setIsLocked(enrolledLevel !== LocalAuthentication.SecurityLevel.NONE);
+            } else {
+              setIsLocked(false);
+            }
+          } catch {
+            setIsLocked(false);
+          }
         }
       })
       .catch((err) => {
@@ -476,6 +537,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         refreshProfile,
         checkProStatus,
         signOut,
+        resolvedAvatarUrl,
+        resolvedTrainerAvatarUrl,
+        setResolvedAvatarUrl,
       }}
     >
       {children}

@@ -2,6 +2,7 @@ import { createClient } from "jsr:@supabase/supabase-js@^2";
 import { enforceAiGuard } from "../_shared/aiGuard.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 import { buildUserDossier } from "../_shared/userDossier.ts";
+import { formatTransientEnhancedContext } from "../_shared/enhancedContext.ts";
 
 Deno.serve(async (req: Request) => {
   const corsHeaders = getCorsHeaders(req);
@@ -28,7 +29,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { message, history, profile: clientProfile } = body;
+    const { message, history, profile: clientProfile, enhanced_context } = body;
 
     console.log("Parsed request body successfully. Message length:", message?.length);
 
@@ -79,9 +80,10 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    const enhancedBlock = isTrivialGreeting ? "" : formatTransientEnhancedContext(enhanced_context);
     const systemPrompt = isTrivialGreeting
       ? `${strictGuardrail}\n\nYou are an elite UK fitness and nutrition coach for MacroStack. Reply warmly and concisely in 1-2 short sentences using UK English, and invite the user to share their nutrition, macro, or training question.`
-      : `${strictGuardrail}\n\nYou are an elite UK fitness and nutrition coach for MacroStack.\n${dossierText}\n\nAlways enforce strict UK English spelling (e.g. 'flavour', 'fibre', 'programme', 'optimise', 'courgette', 'aubergine') and UK metric units (kg, cm, grams, ml). Keep responses concise, structured, and strictly focused on these targets.`;
+      : `${strictGuardrail}\n\nYou are an elite UK fitness and nutrition coach for MacroStack.\n${dossierText}${enhancedBlock}\n\nAlways enforce strict UK English spelling (e.g. 'flavour', 'fibre', 'programme', 'optimise', 'courgette', 'aubergine') and UK metric units (kg, cm, grams, ml). Keep responses concise, structured, and strictly focused on these targets.`;
 
     const recentHistory = isTrivialGreeting
       ? []

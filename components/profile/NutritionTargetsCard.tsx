@@ -54,11 +54,6 @@ interface NutritionTargetsCardProps {
   isProUser: boolean;
   userTier?: "CORE" | "PRO" | "ATHLETE";
   isTrainerLinked?: boolean;
-  dietaryPreferences: string[];
-  onToggleDietaryPreference: (pref: string) => void;
-  hardExclusions: string[];
-  onAddHardExclusion: (term: string) => void;
-  onRemoveHardExclusion: (term: string) => void;
 }
 
 export function NutritionTargetsCard({
@@ -78,21 +73,8 @@ export function NutritionTargetsCard({
   onSelectVariance,
   isProUser,
   isTrainerLinked = false,
-  dietaryPreferences,
-  onToggleDietaryPreference,
-  hardExclusions,
-  onAddHardExclusion,
-  onRemoveHardExclusion,
 }: NutritionTargetsCardProps) {
   const { colors, isDark } = useTheme();
-  const [exclusionInput, setExclusionInput] = useState("");
-
-  const handleSubmitExclusion = () => {
-    const raw = exclusionInput.trim();
-    if (!raw) return;
-    onAddHardExclusion(raw);
-    setExclusionInput("");
-  };
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -248,10 +230,8 @@ export function NutritionTargetsCard({
             styles.macroInput,
             {
               flex: 1,
-              backgroundColor: isDark ? "#18181b" : "#f4f4f5",
-              borderColor: isTrainerLinked
-                ? (isDark ? "rgba(148, 163, 184, 0.15)" : "rgba(148, 163, 184, 0.25)")
-                : colors.borderSubtle,
+              backgroundColor: isTrainerLinked ? colors.surfaceSubtle : colors.inputBg,
+              borderColor: isTrainerLinked ? colors.borderSubtle : colors.inputBorder,
               color: colors.text,
               opacity: isTrainerLinked ? 0.65 : 1,
             },
@@ -430,149 +410,6 @@ export function NutritionTargetsCard({
               </TouchableOpacity>
             );
           })}
-        </View>
-      )}
-
-      <View style={styles.divider} />
-
-      {/* Dietary Requirements & Allergens (Always User-Editable) */}
-      <View style={styles.varianceHeader}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Ionicons name="shield-checkmark-outline" size={15} color={colors.primary} />
-          <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>
-            DIETARY REQUIREMENTS & ALLERGENS
-          </Text>
-        </View>
-      </View>
-      <Text style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 12 }]}>
-        Recipes matching these dietary rules or allergens are automatically excluded from Discover and Swipe.
-      </Text>
-
-      <View style={styles.dietaryChipsWrap}>
-        {DIETARY_PREFERENCE_OPTIONS.map((option) => {
-          const isSelected = dietaryPreferences.some(
-            (p) => p.toLowerCase() === option.toLowerCase()
-          );
-          return (
-            <TouchableOpacity
-              key={option}
-              style={[
-                styles.dietaryChip,
-                {
-                  backgroundColor: isSelected
-                    ? isDark
-                      ? colors.primarySoft
-                      : colors.primary
-                    : colors.surfaceSubtle,
-                  borderColor: isSelected ? colors.primary : colors.borderSubtle,
-                },
-              ]}
-              onPress={() => onToggleDietaryPreference(option)}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isSelected }}
-            >
-              <Text
-                style={[
-                  styles.dietaryChipText,
-                  {
-                    color: isSelected
-                      ? isDark
-                        ? colors.primaryText
-                        : colors.surface
-                      : colors.textSecondary,
-                  },
-                ]}
-              >
-                {option}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <View style={styles.divider} />
-
-      {/* Custom Ingredient Exclusions (Always User-Editable) */}
-      <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 4 }]}>
-        CUSTOM INGREDIENT EXCLUSIONS
-      </Text>
-      <Text style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 10 }]}>
-        Add specific ingredients you dislike or want to avoid (comma-separated or one by one).
-      </Text>
-
-      <View style={styles.exclusionInputRow}>
-        <TextInput
-          style={[
-            styles.exclusionInput,
-            {
-              backgroundColor: colors.inputBg,
-              borderColor: colors.borderSubtle,
-              color: colors.text,
-            },
-          ]}
-          value={exclusionInput}
-          onChangeText={setExclusionInput}
-          placeholder="e.g. mushrooms, coriander, tuna"
-          placeholderTextColor={colors.textMuted}
-          maxLength={40}
-          returnKeyType="done"
-          onSubmitEditing={handleSubmitExclusion}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-        <TouchableOpacity
-          style={[
-            styles.exclusionAddBtn,
-            {
-              backgroundColor: exclusionInput.trim() ? colors.primary : colors.surfaceSubtle,
-              borderColor: exclusionInput.trim() ? colors.primary : colors.borderSubtle,
-            },
-          ]}
-          onPress={handleSubmitExclusion}
-          disabled={!exclusionInput.trim()}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="Add ingredient exclusion"
-        >
-          <Text
-            style={[
-              styles.exclusionAddText,
-              {
-                color: exclusionInput.trim()
-                  ? isDark
-                    ? colors.background
-                    : colors.surface
-                  : colors.textMuted,
-              },
-            ]}
-          >
-            Add
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {hardExclusions.length > 0 && (
-        <View style={styles.exclusionChipsWrap}>
-          {hardExclusions.map((term) => (
-            <TouchableOpacity
-              key={term}
-              style={[
-                styles.exclusionChip,
-                {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.borderSubtle,
-                },
-              ]}
-              onPress={() => onRemoveHardExclusion(term)}
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove ${term}`}
-            >
-              <Text style={[styles.exclusionChipText, { color: colors.text }]}>{term}</Text>
-              <Ionicons name="close-circle" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
-          ))}
         </View>
       )}
     </View>

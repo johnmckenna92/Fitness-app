@@ -21,6 +21,7 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-g
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { UnifiedRecipe } from "../types/recipe";
 import { formatDuration, getMacrosPerServing, sanitizeRecipeTags } from "../utils/formatters";
+import { AppText } from "./ui/AppText";
 import { useTheme } from "../ctx/ThemeContext";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -43,7 +44,6 @@ export function RecipeSwipeDeck({
   onDeckEmpty,
 }: RecipeSwipeDeckProps) {
   const { colors } = useTheme();
-  useTheme();
   const insets = useSafeAreaInsets();
   const [currentIndex, setCurrentIndex] = useState(0);
   const hasFiredEmptyRef = useRef(false);
@@ -213,9 +213,12 @@ export function RecipeSwipeDeck({
                       styles.cardContainer,
                       styles.topCard,
                       topCardAnimatedStyle,
-                      { zIndex: 10 },
+                      {
+                        zIndex: 10,
+                        backgroundColor: colors.card,
+                        borderColor: colors.cardBorder,
+                      },
                     ]}
-                    className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
                   >
                     <Animated.View style={[styles.badge, styles.likeBadge, { borderColor: colors.primary }, likeOpacityStyle]}>
                       <Text style={[styles.likeBadgeText, { color: colors.primary }]}>LIKE</Text>
@@ -238,9 +241,10 @@ export function RecipeSwipeDeck({
                   {
                     transform: [{ scale }, { translateY: translateYOffset }],
                     zIndex: -idx,
+                    backgroundColor: colors.card,
+                    borderColor: colors.cardBorder,
                   },
                 ]}
-                className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
               >
                 <CardContent recipe={recipe} isBackground={true} />
               </Animated.View>
@@ -251,25 +255,30 @@ export function RecipeSwipeDeck({
 
       <View style={styles.controlsRow}>
         <TouchableOpacity
-          style={[styles.actionBtn, styles.dislikeBtn]}
-          className="bg-red-50 dark:bg-zinc-900 border border-red-200 dark:border-red-900/50"
+          style={[
+            styles.actionBtn,
+            styles.dislikeBtn,
+            { backgroundColor: colors.card, borderColor: colors.destructive },
+          ]}
           onPress={() => handleManualAction("dislike")}
         >
-          <Ionicons name="close" size={26} color="#f43f5e" />
+          <Ionicons name="close" size={26} color={colors.destructive} />
         </TouchableOpacity>
         {onAddToProtocol && (
           <TouchableOpacity
             style={[styles.addToListBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
-            className="bg-emerald-50 dark:bg-zinc-900 border border-emerald-300 dark:border-emerald-500/40"
             onPress={() => onAddToProtocol(recipes[currentIndex])}
             activeOpacity={0.8}
           >
-            <Text style={[styles.addToListText, { color: colors.primaryText }]} className="text-emerald-700 dark:text-emerald-400 font-bold">Add to List</Text>
+            <AppText style={[styles.addToListText, { color: colors.primaryText }]}>Add to List</AppText>
           </TouchableOpacity>
         )}
         <TouchableOpacity
-          style={[styles.actionBtn, styles.likeBtn, { borderColor: colors.primaryBorder }]}
-          className="bg-emerald-50 dark:bg-zinc-900 border border-emerald-200 dark:border-emerald-900/50"
+          style={[
+            styles.actionBtn,
+            styles.likeBtn,
+            { backgroundColor: colors.card, borderColor: colors.primaryBorder },
+          ]}
           onPress={() => handleManualAction("like")}
         >
           <Ionicons name="heart" size={26} color={colors.primary} />
@@ -323,10 +332,19 @@ function CardContent({
   const title = recipe.title || recipe.name || "Untitled Meal";
   const { calories, protein, carbs, fats } = getMacrosPerServing(recipe);
 
+  if (isBackground) {
+    return (
+      <View style={[styles.cardInner, { backgroundColor: colors.card }]}>
+        <View style={[styles.imageWrapper, { backgroundColor: colors.surfaceSubtle }]} />
+        <View style={[styles.infoBody, { backgroundColor: colors.card }]} />
+      </View>
+    );
+  }
+
   return (
-    <View style={styles.cardInner} className="bg-white dark:bg-zinc-900">
+    <View style={[styles.cardInner, { backgroundColor: colors.card }]}>
       {/* Hardware-Accelerated expo-image bound to recipe.images[0] */}
-      <View style={styles.imageWrapper}>
+      <View style={[styles.imageWrapper, { backgroundColor: colors.surfaceSubtle }]}>
         {coverImage && !hasImageError ? (
           <Image
             source={{ uri: coverImage }}
@@ -334,63 +352,63 @@ function CardContent({
             contentFit="cover"
             cachePolicy="memory-disk"
             transition={180}
-            priority={isBackground ? "low" : "high"}
+            priority="high"
             onError={() => {
               if (coverImage) setFailedUri(coverImage);
             }}
           />
         ) : (
-          <View style={styles.fallbackImage} className="bg-zinc-100 dark:bg-zinc-950">
-            <Ionicons name="fast-food-outline" size={54} color="#64748b" />
+          <View style={[styles.fallbackImage, { backgroundColor: colors.surfaceSubtle }]}>
+            <Ionicons name="fast-food-outline" size={54} color={colors.textMuted} />
           </View>
         )}
 
         <View style={styles.imageOverlay}>
           <View style={styles.timeBadge}>
             <Ionicons name="time-outline" size={13} color="#f8fafc" />
-            <Text style={styles.timeText}>{timeFormatted}</Text>
+            <AppText style={styles.timeText}>{timeFormatted}</AppText>
           </View>
           <View style={[styles.timeBadge, { borderColor: colors.primaryBorder }]}>
             <Ionicons name="flame" size={13} color={colors.primary} />
-            <Text style={[styles.timeText, { color: colors.primary, fontWeight: "800" }]}>
+            <AppText style={[styles.timeText, { color: colors.primary, fontWeight: "800" }]}>
               {protein}g PRO
-            </Text>
+            </AppText>
           </View>
         </View>
       </View>
 
-      <View style={styles.infoBody}>
-        <Text style={styles.recipeTitle} className="text-zinc-900 dark:text-white" numberOfLines={2}>
+      <View style={[styles.infoBody, { backgroundColor: colors.card }]}>
+        <AppText style={[styles.recipeTitle, { color: colors.text }]} numberOfLines={2}>
           {title}
-        </Text>
+        </AppText>
 
-        <View style={styles.macrosGrid} className="bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800">
+        <View style={[styles.macrosGrid, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
           <View style={styles.macroCol}>
-            <Text style={styles.macroNum} className="text-zinc-900 dark:text-zinc-100">{calories}</Text>
-            <Text style={styles.macroName} className="text-zinc-500 dark:text-zinc-400">KCAL/SERV</Text>
+            <AppText style={[styles.macroNum, { color: colors.text }]}>{calories}</AppText>
+            <AppText style={[styles.macroName, { color: colors.textMuted }]}>KCAL/SERV</AppText>
           </View>
-          <View style={styles.macroDivider} className="bg-zinc-300 dark:bg-zinc-800" />
+          <View style={[styles.macroDivider, { backgroundColor: colors.borderSubtle }]} />
           <View style={styles.macroCol}>
-            <Text style={[styles.macroNum, { color: colors.primaryText }]}>{protein}g</Text>
-            <Text style={[styles.macroName, { color: colors.primaryText }]}>PROTEIN</Text>
+            <AppText style={[styles.macroNum, { color: colors.primaryText }]}>{protein}g</AppText>
+            <AppText style={[styles.macroName, { color: colors.primaryText }]}>PROTEIN</AppText>
           </View>
-          <View style={styles.macroDivider} className="bg-zinc-300 dark:bg-zinc-800" />
+          <View style={[styles.macroDivider, { backgroundColor: colors.borderSubtle }]} />
           <View style={styles.macroCol}>
-            <Text style={styles.macroNum} className="text-zinc-900 dark:text-zinc-100">{carbs}g</Text>
-            <Text style={styles.macroName} className="text-zinc-500 dark:text-zinc-400">CARBS</Text>
+            <AppText style={[styles.macroNum, { color: colors.text }]}>{carbs}g</AppText>
+            <AppText style={[styles.macroName, { color: colors.textMuted }]}>CARBS</AppText>
           </View>
-          <View style={styles.macroDivider} className="bg-zinc-300 dark:bg-zinc-800" />
+          <View style={[styles.macroDivider, { backgroundColor: colors.borderSubtle }]} />
           <View style={styles.macroCol}>
-            <Text style={styles.macroNum} className="text-zinc-900 dark:text-zinc-100">{fats}g</Text>
-            <Text style={styles.macroName} className="text-zinc-500 dark:text-zinc-400">FATS</Text>
+            <AppText style={[styles.macroNum, { color: colors.text }]}>{fats}g</AppText>
+            <AppText style={[styles.macroName, { color: colors.textMuted }]}>FATS</AppText>
           </View>
         </View>
 
         {rawTags.length > 0 && (
           <View style={styles.tagsContainer}>
             {rawTags.map((tag, idx) => (
-              <View key={idx} style={styles.tagPill} className="bg-emerald-50 dark:bg-zinc-800 border border-emerald-200 dark:border-zinc-700">
-                <Text style={styles.tagText} className="text-emerald-700 dark:text-emerald-400">#{tag}</Text>
+              <View key={idx} style={[styles.tagPill, { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryBorder }]}>
+                <AppText style={[styles.tagText, { color: colors.primaryText }]}>#{tag}</AppText>
               </View>
             ))}
           </View>

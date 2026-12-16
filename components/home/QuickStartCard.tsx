@@ -186,7 +186,7 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
       key: "dietary",
       label: "Set dietary filters & exclusions",
       done: stepsDone[0],
-      onPress: () => router.push("/(tabs)/profile/nutritional-targets" as any),
+      onPress: () => router.push("/(tabs)/profile/dietary-allergens" as any),
     },
     {
       key: "log-food",

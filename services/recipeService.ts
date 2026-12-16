@@ -496,6 +496,68 @@ function extractExclusionTokens(hardExclusions?: string[] | null): string[] {
   );
 }
 
+const CLIENT_EXCLUSION_SYNONYMS: Record<string, string[]> = {
+  oat: ["oat", "oats", "oatmeal", "porridge", "granola", "muesli", "flapjack"],
+  oats: ["oat", "oats", "oatmeal", "porridge", "granola", "muesli", "flapjack"],
+  porridge: ["porridge", "oat", "oats", "oatmeal"],
+  almond: ["almond", "almonds", "marzipan", "frangipane", "almond milk", "almond butter"],
+  almonds: ["almond", "almonds", "marzipan", "frangipane", "almond milk", "almond butter"],
+  peanut: ["peanut", "peanuts", "peanut butter", "satay", "groundnut"],
+  peanuts: ["peanut", "peanuts", "peanut butter", "satay", "groundnut"],
+  nut: ["nut", "nuts", "almond", "walnut", "cashew", "pecan", "pistachio", "hazelnut", "macadamia", "peanut", "marzipan", "praline"],
+  nuts: ["nut", "nuts", "almond", "walnut", "cashew", "pecan", "pistachio", "hazelnut", "macadamia", "peanut", "marzipan", "praline"],
+  dairy: ["milk", "cheese", "butter", "yogurt", "yoghurt", "cream", "whey", "casein", "lactose", "halloumi", "feta", "mozzarella", "cheddar", "parmesan", "ghee", "skyr"],
+  milk: ["milk", "cream", "butter", "cheese", "yogurt", "yoghurt", "whey", "casein"],
+  egg: ["egg", "eggs", "mayonnaise", "mayo", "aioli", "meringue", "omelette", "frittata"],
+  eggs: ["egg", "eggs", "mayonnaise", "mayo", "aioli", "meringue", "omelette", "frittata"],
+  soy: ["soy", "soya", "tofu", "tempeh", "edamame", "miso", "tamari", "teriyaki"],
+  soya: ["soy", "soya", "tofu", "tempeh", "edamame", "miso", "tamari", "teriyaki"],
+  gluten: ["wheat", "flour", "bread", "pasta", "barley", "rye", "couscous", "noodles", "wrap", "tortilla", "pitta", "pita", "seitan", "orzo", "spelt"],
+  wheat: ["wheat", "flour", "bread", "pasta", "couscous", "noodles", "seitan", "semolina", "spelt"],
+  shellfish: ["shellfish", "shrimp", "prawn", "prawns", "crab", "lobster", "clam", "mussel", "oyster", "scallop", "squid", "calamari"],
+  prawn: ["prawn", "prawns", "shrimp", "shellfish"],
+  prawns: ["prawn", "prawns", "shrimp", "shellfish"],
+  sesame: ["sesame", "tahini"],
+};
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripTermFreeLabel(text: string, term: string): string {
+  const escaped = escapeRegExp(term);
+  return text
+    .replace(new RegExp(`\\b${escaped}\\s*-\\s*free\\b`, "gi"), " ")
+    .replace(new RegExp(`\\b${escaped}\\s+free\\b`, "gi"), " ");
+}
+
+function expandExclusionVariants(rawTerm: string): string[] {
+  const base = rawTerm.toLowerCase().trim();
+  if (!base) return [];
+  const variants = new Set<string>([base]);
+  const addStem = (w: string) => {
+    if (w.length < 3) return;
+    variants.add(w);
+    if (w.endsWith("ies") && w.length > 4) {
+      variants.add(w.slice(0, -3) + "y");
+    } else if (w.endsWith("es") && w.length > 4) {
+      variants.add(w.slice(0, -2));
+    } else if (w.endsWith("s") && w.length > 3) {
+      variants.add(w.slice(0, -1));
+    } else {
+      variants.add(`${w}s`);
+    }
+  };
+  addStem(base);
+  for (const v of Array.from(variants)) {
+    const syns = CLIENT_EXCLUSION_SYNONYMS[v];
+    if (syns) {
+      for (const s of syns) addStem(s);
+    }
+  }
+  return Array.from(variants).filter(Boolean);
+}
+
 export function passesHardDietaryFilter(
   recipe: Recipe | UnifiedRecipe,
   dietaryPreferences?: string | string[] | null,
@@ -511,13 +573,18 @@ export function passesHardDietaryFilter(
   const recipeTitle = String(recipe.title || recipe.name || "").toLowerCase();
 
   const matchesTerm = (term: string): boolean => {
-    if (recipeAllergens.some((a) => a.includes(term) || term.includes(a))) return true;
-    if (recipeIngs.some((ing) => ing.includes(term))) return true;
-    // Avoid false positives on positive "*-free" badges in titles (e.g. "Dairy-Free Bowl")
-    if (recipeTitle.includes(term) && !recipeTitle.includes(`${term}-free`) && !recipeTitle.includes(`${term} free`)) {
-      return true;
-    }
+    const t = term.toLowerCase().trim();
+    if (!t) return false;
+    if (recipeAllergens.some((a) => a.includes(t) || t.includes(a))) return true;
+    if (recipeIngs.some((ing) => ing.includes(t))) return true;
+    // Strip only <matched_term>-free / <matched_term> free before checking title
+    const cleanedTitle = stripTermFreeLabel(recipeTitle, t);
+    if (cleanedTitle.includes(t)) return true;
     return false;
+  };
+
+  const matchesTermOrVariants = (rawTerm: string): boolean => {
+    return expandExclusionVariants(rawTerm).some(matchesTerm);
   };
 
   for (const token of prefTokens) {
@@ -535,12 +602,12 @@ export function passesHardDietaryFilter(
       }
     }
     if (!matchedKnownKey) {
-      if (matchesTerm(token)) return false;
+      if (matchesTermOrVariants(token)) return false;
     }
   }
 
   for (const excl of exclTokens) {
-    if (matchesTerm(excl)) return false;
+    if (matchesTermOrVariants(excl)) return false;
   }
 
   return true;
@@ -687,27 +754,52 @@ export function sortAndFilterRecipesByPreferences<T extends Recipe | UnifiedReci
     }
   }
 
-  const scored = eligible.map((recipe) => ({
-    recipe,
-    score: calculateRecipeWeight(recipe, options),
-  }));
+  const scored = eligible.map((recipe) => {
+    const weightScore = calculateRecipeWeight(recipe, options);
+    const hasSimilarity =
+      typeof recipe.similarity === "number" && Number.isFinite(recipe.similarity) && recipe.similarity > 0;
+    // Normalise heuristic weight (-60..+90) to 0..100 and blend with vector similarity when available
+    const weightPct = Math.max(0, Math.min(100, Math.round(((weightScore + 60) / 150) * 100)));
+    const simPct = hasSimilarity
+      ? Math.max(0, Math.min(100, Math.round((recipe.similarity as number) * 100)))
+      : weightPct;
+    const matchScore = hasSimilarity
+      ? Math.max(1, Math.min(99, Math.round(simPct * 0.6 + weightPct * 0.4)))
+      : Math.max(1, Math.min(99, weightPct));
+
+    return {
+      recipe: {
+        ...recipe,
+        matchScore,
+        similarity: hasSimilarity ? matchScore / 100 : recipe.similarity,
+      } as T,
+      score: matchScore,
+      weightScore,
+    };
+  });
 
   if (options.sortBy === "fewest_ingredients") {
     scored.sort((a, b) => {
       const aCount = a.recipe.ingredients?.length ?? 999;
       const bCount = b.recipe.ingredients?.length ?? 999;
       if (aCount !== bCount) return aCount - bCount;
-      return b.score - a.score;
+      if (b.score !== a.score) return b.score - a.score;
+      return String(a.recipe.id).localeCompare(String(b.recipe.id));
     });
   } else if (options.sortBy === "highest_protein") {
     scored.sort((a, b) => {
       const aProt = Number(a.recipe.protein) || 0;
       const bProt = Number(b.recipe.protein) || 0;
       if (bProt !== aProt) return bProt - aProt;
-      return b.score - a.score;
+      if (b.score !== a.score) return b.score - a.score;
+      return String(a.recipe.id).localeCompare(String(b.recipe.id));
     });
   } else {
-    scored.sort((a, b) => b.score - a.score);
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.weightScore !== a.weightScore) return b.weightScore - a.weightScore;
+      return String(a.recipe.id).localeCompare(String(b.recipe.id));
+    });
   }
 
   return scored.map((item) => item.recipe);

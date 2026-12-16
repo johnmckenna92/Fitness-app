@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { Footprints } from "lucide-react-native";
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
@@ -96,7 +97,9 @@ export default function StepsRAGWidget({ stepTarget = 10000 }: StepsRAGWidgetPro
   }
 
   return (
-    <View
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => router.push("/movement-activity" as any)}
       style={[
         styles.card,
         { backgroundColor: colors.card, borderColor: colors.cardBorder },
@@ -120,7 +123,10 @@ export default function StepsRAGWidget({ stepTarget = 10000 }: StepsRAGWidgetPro
         </View>
 
         <TouchableOpacity
-          onPress={() => handleRefresh(isPermissionRequired)}
+          onPress={(e) => {
+            e.stopPropagation();
+            handleRefresh(isPermissionRequired);
+          }}
           disabled={isSyncingHealth}
           style={[styles.syncBtn, { backgroundColor: colors.surfaceSubtle }]}
           accessibilityRole="button"
@@ -176,7 +182,7 @@ export default function StepsRAGWidget({ stepTarget = 10000 }: StepsRAGWidgetPro
           <Text style={[styles.pctText, { color: colors.textMuted }]}>{progressPct}%</Text>
         )}
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 

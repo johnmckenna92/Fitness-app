@@ -13,10 +13,30 @@ interface CoachBioModalProps {
   avatarUri: string | null;
 }
 
+export function validateHttpsCertUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBioModalProps) {
   const { colors, isDark } = useTheme();
   const trainerName = (trainer as any)?.display_name || trainer?.full_name || "Coach";
   const firstLetter = (trainerName || "C").charAt(0).toUpperCase();
+  const credentials = Array.isArray((trainer as any)?.credentials)
+    ? ((trainer as any).credentials as string[]).filter((c) => typeof c === "string" && c.trim().length > 0)
+    : [];
+  const certLinks = Array.isArray((trainer as any)?.certification_links)
+    ? ((trainer as any).certification_links as { label?: string; url?: string }[])
+        .map((item) => ({ label: item?.label?.trim() || "View Verification", url: validateHttpsCertUrl(item?.url) }))
+        .filter((item): item is { label: string; url: string } => Boolean(item.url))
+    : [];
 
   return (
     <BottomSheetModal visible={visible} onClose={onClose} backdropColor="rgba(0, 0, 0, 0.7)">
@@ -52,9 +72,24 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
 
             <View style={[styles.sec, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
               <Text style={[styles.secTitle, { color: colors.text }]}>Verified Credentials</Text>
-              <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Certified Personal Trainer (NASM / ACE)</Text>
-              <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Precision Nutrition Level 1 (Pn1) Coach</Text>
-              <Text style={[styles.bullet, { color: colors.textSecondary }]}>• Hypertrophy & Macro Adherence Specialist</Text>
+              {credentials.length === 0 && certLinks.length === 0 ? (
+                <Text style={[styles.bullet, { color: colors.textMuted }]}>
+                  No certifications listed by your coach yet.
+                </Text>
+              ) : (
+                <>
+                  {credentials.map((cred, idx) => (
+                    <Text key={idx} style={[styles.bullet, { color: colors.textSecondary }]}>
+                      • {cred}
+                    </Text>
+                  ))}
+                  {certLinks.map((link, idx) => (
+                    <Text key={`link-${idx}`} style={[styles.bullet, { color: colors.primaryText }]}>
+                      • {link.label}
+                    </Text>
+                  ))}
+                </>
+              )}
             </View>
 
             <View style={[styles.sec, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>

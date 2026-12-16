@@ -655,3 +655,197 @@ export async function fetchHealthConnectStepsBackfill(
 
   return result;
 }
+
+export const HEALTH_CONNECT_READ_PERMISSIONS = [
+  { accessType: "read", recordType: "Steps" },
+  { accessType: "read", recordType: "ExerciseSession" },
+  { accessType: "read", recordType: "ActiveCaloriesBurned" },
+  { accessType: "read", recordType: "TotalCaloriesBurned" },
+  { accessType: "read", recordType: "HeartRate" },
+  { accessType: "read", recordType: "RestingHeartRate" },
+  { accessType: "read", recordType: "SleepSession" },
+  { accessType: "read", recordType: "Weight" },
+] as const;
+
+export async function requestAllHealthConnectPermissions(): Promise<boolean> {
+  if (Platform.OS !== "android") return false;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const healthConnect = require("react-native-health-connect");
+    const { initialize, requestPermission } = healthConnect || {};
+    if (!initialize || !requestPermission) return false;
+    const ok = await initialize();
+    if (!ok) return false;
+    setIsIntentionalBackground(true);
+    const granted = await requestPermission([...HEALTH_CONNECT_READ_PERMISSIONS]);
+    return Array.isArray(granted) && granted.some((p: any) => p?.recordType === "Steps");
+  } catch (err) {
+    console.warn("[wearableSync] requestAllHealthConnectPermissions warning:", err);
+    return false;
+  }
+}
+
+export async function syncFullHealthConnectToLocalStore(
+  userId: string,
+  options: { interactive?: boolean; days?: number } = {}
+): Promise<{ status: WearableSyncStatus; daysSynced: number }> {
+  if (!userId || Platform.OS !== "android") {
+    return { status: "sdk_unavailable", daysSynced: 0 };
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const healthConnect = require("react-native-health-connect");
+    const { initialize, getGrantedPermissions, aggregateRecord, readRecords } = healthConnect || {};
+    if (!initialize || !getGrantedPermissions) {
+      return { status: "error", daysSynced: 0 };
+    }
+
+    const ok = await initialize();
+    if (!ok) return { status: "error", daysSynced: 0 };
+
+    if (options.interactive) {
+      await requestAllHealthConnectPermissions();
+    }
+
+    const grantedList: any[] = await getGrantedPermissions().catch(() => []);
+    const hasRecord = (type: string) =>
+      Array.isArray(grantedList) &&
+      grantedList.some((p: any) => p?.recordType === type && (p?.accessType === "read" || p?.accessType === 1));
+
+    if (!hasRecord("Steps")) {
+      return { status: "permission_required", daysSynced: 0 };
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const localStore = require("../services/localHealthStore");
+    const days = Math.min(Math.max(1, options.days ?? 14), 30);
+    const now = new Date();
+    const stepsByDate = await fetchHealthConnectStepsBackfill(days);
+
+    const startRange = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1), 0, 0, 0, 0);
+    const endRange = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const fullFilter = { operator: "between" as const, startTime: startRange.toISOString(), endTime: endRange.toISOString() };
+
+    const exerciseRecords = hasRecord("ExerciseSession") && readRecords
+      ? await readAllHealthConnectRecords(readRecords, "ExerciseSession", fullFilter).catch(() => [])
+      : [];
+    const rhrRecords = hasRecord("RestingHeartRate") && readRecords
+      ? await readAllHealthConnectRecords(readRecords, "RestingHeartRate", fullFilter).catch(() => [])
+      : [];
+    const sleepRecords = hasRecord("SleepSession") && readRecords
+      ? await readAllHealthConnectRecords(readRecords, "SleepSession", fullFilter).catch(() => [])
+      : [];
+    const hrRecords = hasRecord("HeartRate") && readRecords
+      ? await readAllHealthConnectRecords(readRecords, "HeartRate", fullFilter).catch(() => [])
+      : [];
+
+    const rhrByDate = new Map<string, number>();
+    for (const r of rhrRecords) {
+      const d = typeof r?.time === "string" ? r.time.slice(0, 10) : "";
+      const bpm = typeof r?.beatsPerMinute === "number" ? Math.round(r.beatsPerMinute) : 0;
+      if (d && bpm > 0) rhrByDate.set(d, bpm);
+    }
+
+    const sleepByDate = new Map<string, number>();
+    for (const s of sleepRecords) {
+      const startMs = Date.parse(s?.startTime || "");
+      const endMs = Date.parse(s?.endTime || "");
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+        const d = String(s.endTime).slice(0, 10);
+        sleepByDate.set(d, (sleepByDate.get(d) ?? 0) + Math.round((endMs - startMs) / 60_000));
+      }
+    }
+
+    const hrByDate = new Map<string, number[]>();
+    for (const rec of hrRecords) {
+      const samples = Array.isArray(rec?.samples) ? rec.samples : [];
+      for (const sm of samples) {
+        const d = typeof sm?.time === "string" ? sm.time.slice(0, 10) : "";
+        const bpm = typeof sm?.beatsPerMinute === "number" ? sm.beatsPerMinute : 0;
+        if (d && bpm > 25) {
+          const arr = hrByDate.get(d) ?? [];
+          arr.push(bpm);
+          hrByDate.set(d, arr);
+        }
+      }
+    }
+
+    for (let offset = 0; offset < days; offset++) {
+      const dObj = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
+      const dateStr = toLocalDateKey(dObj);
+      const dayFilter = {
+        operator: "between" as const,
+        startTime: new Date(dObj.getFullYear(), dObj.getMonth(), dObj.getDate(), 0, 0, 0, 0).toISOString(),
+        endTime: new Date(dObj.getFullYear(), dObj.getMonth(), dObj.getDate(), 23, 59, 59, 999).toISOString(),
+      };
+
+      let activeKcal = 0;
+      if (hasRecord("ActiveCaloriesBurned") && typeof aggregateRecord === "function") {
+        try {
+          const agg = await aggregateRecord({ recordType: "ActiveCaloriesBurned", timeRangeFilter: dayFilter });
+          activeKcal = Math.max(0, Math.round(agg?.ACTIVE_CALORIES_TOTAL?.inKilocalories || 0));
+        } catch {
+          // ignore
+        }
+      }
+
+      let totalKcal: number | null = null;
+      if (hasRecord("TotalCaloriesBurned") && typeof aggregateRecord === "function") {
+        try {
+          const agg = await aggregateRecord({ recordType: "TotalCaloriesBurned", timeRangeFilter: dayFilter });
+          const val = agg?.ENERGY_TOTAL?.inKilocalories;
+          if (typeof val === "number" && val > 0) totalKcal = Math.round(val);
+        } catch {
+          // ignore
+        }
+      }
+
+      const dayHrs = hrByDate.get(dateStr) ?? [];
+      await localStore.upsertDailyHealthMetrics(userId, {
+        date: dateStr,
+        steps: stepsByDate[dateStr] ?? 0,
+        active_kcal: activeKcal,
+        total_kcal: totalKcal,
+        avg_hr_bpm: dayHrs.length > 0 ? Math.round(dayHrs.reduce((a, b) => a + b, 0) / dayHrs.length) : null,
+        max_hr_bpm: dayHrs.length > 0 ? Math.round(Math.max(...dayHrs)) : null,
+        resting_hr_bpm: rhrByDate.get(dateStr) ?? null,
+        sleep_minutes: sleepByDate.get(dateStr) ?? null,
+        weight_kg: null,
+        data_origins_json: "[]",
+      });
+    }
+
+    if (exerciseRecords.length > 0) {
+      const mapped = exerciseRecords.map((ex: any, idx: number) => {
+        const startMs = Date.parse(ex?.startTime || "");
+        const endMs = Date.parse(ex?.endTime || "");
+        const dur = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+          ? Math.max(1, Math.round((endMs - startMs) / 60_000))
+          : 30;
+        const typeLabel = String(ex?.exerciseType ?? "Workout").replace(/_/g, " ");
+        return {
+          id: ex?.metadata?.id ? `hc_${ex.metadata.id}` : `hc_${ex?.startTime || idx}`,
+          source: "health_connect" as const,
+          exercise_type: typeLabel,
+          title: ex?.title || typeLabel,
+          start_time: ex?.startTime || new Date().toISOString(),
+          end_time: ex?.endTime || new Date().toISOString(),
+          duration_minutes: dur,
+          active_kcal: null,
+          avg_hr_bpm: null,
+          max_hr_bpm: null,
+          notes: ex?.notes || null,
+        };
+      });
+      await localStore.upsertHealthConnectWorkouts(userId, mapped);
+    }
+
+    return { status: "synced", daysSynced: days };
+  } catch (err) {
+    console.warn("[wearableSync] syncFullHealthConnectToLocalStore warning:", err);
+    return { status: "error", daysSynced: 0 };
+  }
+}
+
+

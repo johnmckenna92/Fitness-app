@@ -9,8 +9,10 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
+import { AppText } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
+import { buildAvatarCacheKey } from "../../lib/storage";
 import {
   cmToFeetInches,
   feetInchesToCm,
@@ -23,6 +25,8 @@ import {
 } from "../../utils/conversions";
 
 interface PersonalDetailsCardProps {
+  userId?: string | null;
+  rawAvatarPath?: string | null;
   avatarUrl: string | null;
   subscriptionTier: "Athlete" | "Pro" | "Free";
   isUpdatingAvatar: boolean;
@@ -43,6 +47,8 @@ interface PersonalDetailsCardProps {
 }
 
 export function PersonalDetailsCard({
+  userId,
+  rawAvatarPath,
   avatarUrl,
   subscriptionTier,
   isUpdatingAvatar,
@@ -188,7 +194,16 @@ export function PersonalDetailsCard({
       <View style={styles.identityRow}>
         <View style={styles.avatarWrapper}>
           {avatarUrl ? (
-            <Image source={{ uri: avatarUrl }} style={styles.avatarImage} contentFit="cover" cachePolicy="memory-disk" transition={200} />
+            <Image
+              source={{
+                uri: avatarUrl,
+                cacheKey: buildAvatarCacheKey(userId, rawAvatarPath || avatarUrl),
+              }}
+              style={styles.avatarImage}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              transition={0}
+            />
           ) : (
             <View style={[styles.avatarPlaceholder, { backgroundColor: isDark ? "#262626" : "#e2e8f0" }]}>
               <Ionicons name="person" size={32} color={colors.textSecondary} />

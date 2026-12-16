@@ -38,11 +38,13 @@ function ProgressBar() {
 
 export default function OnboardingLayout() {
   const { colors } = useTheme();
+  const pathname = usePathname();
+  const isTasteProfile = pathname.includes('taste-profile');
 
   return (
     <OnboardingProvider>
       <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
-        <ProgressBar />
+        {!isTasteProfile && <ProgressBar />}
         <View style={[styles.stackContainer, { backgroundColor: colors.background }]}>
           <Stack
             screenOptions={{

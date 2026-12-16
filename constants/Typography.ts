@@ -56,3 +56,12 @@ export const TYPOGRAPHY: Record<string, TextStyle> = {
     fontVariant: ["tabular-nums"],
   },
 };
+
+export function scaleTextStyle(style: TextStyle, multiplier: number): TextStyle {
+  if (multiplier === 1) return style;
+  return {
+    ...style,
+    ...(typeof style.fontSize === "number" ? { fontSize: Math.round(style.fontSize * multiplier) } : {}),
+    ...(typeof style.lineHeight === "number" ? { lineHeight: Math.round(style.lineHeight * multiplier) } : {}),
+  };
+}

@@ -21,6 +21,9 @@ export default function ProfileLayout() {
           fontSize: 18,
         },
         headerShadowVisible: false,
+        presentation: "card",
+        animation: "slide_from_right",
+        freezeOnBlur: true,
         contentStyle: {
           backgroundColor: colors.background,
         },
@@ -42,18 +45,58 @@ export default function ProfileLayout() {
         }}
       />
       <Stack.Screen
-        name="nutritional-targets"
+        name="macros-targets"
         options={{
           headerShown: true,
-          title: "Nutritional Targets",
+          title: "Macros & Goals",
           headerBackTitle: "Profile",
         }}
       />
       <Stack.Screen
-        name="app-settings"
+        name="meal-slots"
         options={{
           headerShown: true,
-          title: "App Settings & Permissions",
+          title: "Meal Slots & Training Schedule",
+          headerBackTitle: "Profile",
+        }}
+      />
+      <Stack.Screen
+        name="dietary-allergens"
+        options={{
+          headerShown: true,
+          title: "Dietary & Allergens",
+          headerBackTitle: "Profile",
+        }}
+      />
+      <Stack.Screen
+        name="my-coach"
+        options={{
+          headerShown: true,
+          title: "My Coach",
+          headerBackTitle: "Profile",
+        }}
+      />
+      <Stack.Screen
+        name="link-coach"
+        options={{
+          headerShown: true,
+          title: "Link a Coach",
+          headerBackTitle: "Profile",
+        }}
+      />
+      <Stack.Screen
+        name="display-accessibility"
+        options={{
+          headerShown: true,
+          title: "Display & Accessibility",
+          headerBackTitle: "Profile",
+        }}
+      />
+      <Stack.Screen
+        name="notifications-reminders"
+        options={{
+          headerShown: true,
+          title: "Notifications & Reminders",
           headerBackTitle: "Profile",
         }}
       />

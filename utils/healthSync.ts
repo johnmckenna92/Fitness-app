@@ -253,3 +253,90 @@ export async function syncHealthRAGToCloud(
 }
 
 
+export async function syncDailyActivitySummariesIfConsented(
+  userId: string,
+  profile: {
+    trainer_id?: string | null;
+    client_state?: string | null;
+    share_activity_with_coach?: boolean | null;
+    trainer_data_sharing_consented_at?: string | null;
+  } | null
+): Promise<boolean> {
+  if (
+    !userId ||
+    !profile?.trainer_id ||
+    profile.client_state === "deactivated" ||
+    !profile.share_activity_with_coach ||
+    !profile.trainer_data_sharing_consented_at
+  ) {
+    return false;
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const localStore = require("../services/localHealthStore");
+    const [dailyRows, workouts] = await Promise.all([
+      localStore.getDailyMetricsRange(userId, 7),
+      localStore.getWorkoutsRange(userId, 7),
+    ]);
+
+    if (!Array.isArray(dailyRows) || dailyRows.length === 0) return false;
+
+    const workoutsByDate = new Map<string, any[]>();
+    for (const w of workouts) {
+      const d = String(w.start_time || "").slice(0, 10);
+      if (!d) continue;
+      const list = workoutsByDate.get(d) ?? [];
+      list.push(w);
+      workoutsByDate.set(d, list);
+    }
+
+    const payload = dailyRows.map((row: any) => {
+      const dayWorkouts = workoutsByDate.get(row.date) ?? [];
+      return {
+        user_id: userId,
+        summary_date: row.date,
+        steps_total: Math.max(0, Math.round(row.steps || 0)),
+        active_calories_kcal: Math.max(0, Math.round(row.active_kcal || 0)),
+        total_calories_kcal: row.total_kcal ?? null,
+        workout_count: dayWorkouts.length,
+        workout_minutes: dayWorkouts.reduce((s: number, w: any) => s + (w.duration_minutes || 0), 0),
+        workout_types: Array.from(new Set(dayWorkouts.map((w: any) => String(w.exercise_type || "Workout")))),
+        avg_heart_rate_bpm: row.avg_hr_bpm ?? null,
+        max_heart_rate_bpm: row.max_hr_bpm ?? null,
+        resting_hr_bpm: row.resting_hr_bpm ?? null,
+        sleep_duration_minutes: row.sleep_minutes ?? null,
+        source_summary: dayWorkouts.some((w: any) => w.source === "manual") ? "mixed" : "health_connect",
+        synced_at: new Date().toISOString(),
+      };
+    });
+
+    const { error } = await (supabase as any)
+      .from("daily_activity_summaries")
+      .upsert(payload, { onConflict: "user_id,summary_date" });
+
+    if (error) {
+      console.warn("[HealthSync] daily_activity_summaries upsert warning:", error.message);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.warn("[HealthSync] syncDailyActivitySummariesIfConsented warning:", err);
+    return false;
+  }
+}
+
+export async function deleteSharedDailyActivitySummaries(userId: string): Promise<boolean> {
+  if (!userId) return false;
+  const { error } = await (supabase as any)
+    .from("daily_activity_summaries")
+    .delete()
+    .eq("user_id", userId);
+  if (error) {
+    console.warn("[HealthSync] deleteSharedDailyActivitySummaries warning:", error.message);
+    return false;
+  }
+  return true;
+}
+
+

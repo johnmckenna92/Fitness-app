@@ -78,7 +78,8 @@ export async function validateImageSafety(
 export async function fixMyMeal(
   input: string,
   imageBase64?: string | null,
-  mimeType: string = "image/jpeg"
+  mimeType: string = "image/jpeg",
+  enhancedContext?: unknown
 ): Promise<string> {
   const trimmed = input?.trim();
   if (!trimmed && !imageBase64) {
@@ -90,6 +91,7 @@ export async function fixMyMeal(
       body: {
         meal: trimmed || "Analyse this meal or nutrition label photo and provide a high-protein swap.",
         ...(imageBase64 ? { imageBase64, mimeType } : {}),
+        ...(enhancedContext ? { enhanced_context: enhancedContext } : {}),
       },
     });
 

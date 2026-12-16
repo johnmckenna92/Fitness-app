@@ -1,10 +1,17 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
-import { useColorScheme as useDeviceColorScheme } from 'react-native';
+import { Appearance, useColorScheme as useDeviceColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useColorScheme as useNativeWindColorScheme } from 'nativewind';
 
-export type ThemeMode = 'light' | 'dark' | 'system';
-export type ResolvedTheme = 'light' | 'dark';
+export type ThemeMode = 'light' | 'dark' | 'high_contrast' | 'system';
+export type ResolvedTheme = 'light' | 'dark' | 'high_contrast';
+export type TextScaleMode = 'standard' | 'large' | 'extra_large';
+
+export const TEXT_SCALE_MULTIPLIER: Record<TextScaleMode, number> = {
+  standard: 1.0,
+  large: 1.15,
+  extra_large: 1.3,
+};
 
 export interface ThemeColors {
   background: string;
@@ -108,7 +115,7 @@ export const darkColors: ThemeColors = {
   primarySoft: 'rgba(16, 185, 129, 0.12)',
   primaryMuted: 'rgba(16, 185, 129, 0.18)',
   primaryBorder: 'rgba(16, 185, 129, 0.35)',
-  onPrimary: '#ffffff',
+  onPrimary: '#0a0a0a',
   accent: '#10b981',
   tint: '#10b981',
   success: '#34d399',
@@ -122,32 +129,78 @@ export const darkColors: ThemeColors = {
   inputBorder: '#27272a',
 };
 
+export const highContrastColors: ThemeColors = {
+  background: '#000000',
+  surface: '#0a0a0a',
+  surfaceSubtle: '#141414',
+  card: '#0a0a0a',
+  cardBorder: '#d4d4d4',
+  border: '#ffffff',
+  borderSubtle: '#737373',
+  borderAccent: '#34d399',
+  text: '#ffffff',
+  textSecondary: '#e5e5e5',
+  textMuted: '#d4d4d4',
+  primary: '#34d399',
+  primaryLight: '#6ee7b7',
+  primaryDark: '#10b981',
+  primaryText: '#34d399',
+  primarySoft: 'rgba(52, 211, 153, 0.16)',
+  primaryMuted: 'rgba(52, 211, 153, 0.24)',
+  primaryBorder: '#34d399',
+  onPrimary: '#000000',
+  accent: '#34d399',
+  tint: '#34d399',
+  success: '#34d399',
+  warning: '#fde047',
+  error: '#fda4af',
+  destructive: '#fda4af',
+  destructiveBg: 'rgba(253, 164, 175, 0.16)',
+  tabBar: '#000000',
+  tabBarBorder: '#ffffff',
+  inputBg: '#0a0a0a',
+  inputBorder: '#ffffff',
+};
+
 interface ThemeContextType {
   theme: ThemeMode;
   effectiveTheme: ResolvedTheme;
   isDark: boolean;
+  isHighContrast: boolean;
   isThemeLoaded: boolean;
   colors: ThemeColors;
   setTheme: (mode: ThemeMode) => Promise<void>;
+  textScale: TextScaleMode;
+  textScaleMultiplier: number;
+  setTextScale: (scale: TextScaleMode) => Promise<void>;
+  scaledFont: (baseSize: number) => number;
 }
 
 const THEME_STORAGE_KEY = '@app_theme_mode';
+const TEXT_SCALE_STORAGE_KEY = '@app_text_scale';
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const [theme, setThemeState] = useState<ThemeMode>('system');
+  const [textScale, setTextScaleState] = useState<TextScaleMode>('standard');
   const [isLoaded, setIsLoaded] = useState(false);
   const deviceColorScheme = useDeviceColorScheme();
   const { setColorScheme } = useNativeWindColorScheme();
 
-  // Load saved theme on launch
+  // Load saved theme & text scale on launch
   useEffect(() => {
     const loadTheme = async () => {
       try {
-        const saved = await AsyncStorage.getItem(THEME_STORAGE_KEY);
-        if (saved === 'light' || saved === 'dark' || saved === 'system') {
+        const [saved, savedScale] = await Promise.all([
+          AsyncStorage.getItem(THEME_STORAGE_KEY),
+          AsyncStorage.getItem(TEXT_SCALE_STORAGE_KEY),
+        ]);
+        if (saved === 'light' || saved === 'dark' || saved === 'high_contrast' || saved === 'system') {
           setThemeState(saved);
+        }
+        if (savedScale === 'standard' || savedScale === 'large' || savedScale === 'extra_large') {
+          setTextScaleState(savedScale);
         }
       } catch (e) {
         console.warn('Failed to load theme preference:', e);
@@ -167,6 +220,15 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
+  const setTextScale = async (newScale: TextScaleMode) => {
+    setTextScaleState(newScale);
+    try {
+      await AsyncStorage.setItem(TEXT_SCALE_STORAGE_KEY, newScale);
+    } catch (e) {
+      console.warn('Failed to persist text scale preference:', e);
+    }
+  };
+
   const effectiveTheme: ResolvedTheme = useMemo(() => {
     if (theme === 'system') {
       return deviceColorScheme === 'light' ? 'light' : 'dark';
@@ -174,12 +236,29 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
     return theme;
   }, [theme, deviceColorScheme]);
 
-  const colors = effectiveTheme === 'dark' ? darkColors : lightColors;
-  const isDark = effectiveTheme === 'dark';
+  const isHighContrast = effectiveTheme === 'high_contrast';
+  const colors = isHighContrast
+    ? highContrastColors
+    : effectiveTheme === 'dark'
+    ? darkColors
+    : lightColors;
+  const isDark = effectiveTheme === 'dark' || isHighContrast;
+  const textScaleMultiplier = TEXT_SCALE_MULTIPLIER[textScale];
+  const scaledFont = (baseSize: number) => Math.round(baseSize * textScaleMultiplier);
 
   useEffect(() => {
-    setColorScheme(theme === 'system' ? 'system' : effectiveTheme);
-  }, [theme, effectiveTheme, setColorScheme]);
+    const targetScheme: 'light' | 'dark' | 'system' =
+      theme === 'system' ? 'system' : isDark ? 'dark' : 'light';
+    try {
+      setColorScheme(targetScheme);
+    } catch {
+      try {
+        Appearance.setColorScheme(targetScheme === 'system' ? 'unspecified' : targetScheme);
+      } catch {
+        // Ignore if platform Appearance override is unsupported
+      }
+    }
+  }, [theme, isDark, setColorScheme]);
 
   return (
     <ThemeContext.Provider
@@ -187,9 +266,14 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         theme,
         effectiveTheme,
         isDark,
+        isHighContrast,
         isThemeLoaded: isLoaded,
         colors,
         setTheme,
+        textScale,
+        textScaleMultiplier,
+        setTextScale,
+        scaledFont,
       }}
     >
       {children}

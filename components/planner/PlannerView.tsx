@@ -1,22 +1,25 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { Calendar, History, Minus, Plus, RefreshCw, ShoppingBag, Trash2 } from "lucide-react-native";
+import { ArrowLeftRight, Calendar, History, Minus, Plus, RefreshCw, Trash2, Zap } from "lucide-react-native";
 import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   ScrollView,
   StyleSheet,
-  Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Toast from "react-native-toast-message";
+import { AppText } from "../ui/AppText";
+import { showAppAlert } from "../CustomAlert";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
-import {
-  PLANNER_MEAL_SLOTS,
-  getWeekDays,
-} from "../../services/mealPlannerService";
+import { fetchCategorySwapCandidates, SwapCandidate } from "../../services/mealEngineService";
+import { getWeekDays } from "../../services/mealPlannerService";
+import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
+import { useAppStore } from "../../store/useAppStore";
 import { PlannedMealItem, WeeklyMealPlan } from "../../types/database";
 import { BottomSheetModal } from "../BottomSheetModal";
 
@@ -25,10 +28,14 @@ interface PlannerViewProps {
   savedPlans: WeeklyMealPlan[];
   isLoading: boolean;
   isSyncingToShop: boolean;
+  isAutoFilling?: boolean;
+  hasMealPlannerAccess?: boolean;
   onUpdateServings: (mealId: string, nextServings: number) => void;
   onRemoveMeal: (mealId: string) => void;
   onReuseWeek: (sourcePlan: WeeklyMealPlan) => Promise<void> | void;
   onSyncAndOptimiseToShop: () => Promise<void> | void;
+  onAutoFillDay: (dayIndex: number, dateStr: string) => Promise<void> | void;
+  onSwapMeal: (mealId: string, candidate: SwapCandidate) => Promise<void> | void;
 }
 
 export function PlannerView({
@@ -36,16 +43,37 @@ export function PlannerView({
   savedPlans,
   isLoading,
   isSyncingToShop,
+  isAutoFilling = false,
+  hasMealPlannerAccess = false,
   onUpdateServings,
   onRemoveMeal,
   onReuseWeek,
   onSyncAndOptimiseToShop,
+  onAutoFillDay,
+  onSwapMeal,
 }: PlannerViewProps) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
+  const userMealSlots = useAppStore((s) => s.userMealSlots);
+  const activeSlots = useMemo(
+    () =>
+      userMealSlots.length > 0
+        ? userMealSlots
+        : DEFAULT_USER_MEAL_SLOTS.map((s) => ({ ...s, user_id: "" })),
+    [userMealSlots]
+  );
+  void isSyncingToShop;
+  void onSyncAndOptimiseToShop;
   const todayMonIndex = (new Date().getDay() + 6) % 7;
   const [selectedDay, setSelectedDay] = useState<number>(todayMonIndex);
   const [savedModalOpen, setSavedModalOpen] = useState(false);
+
+  const [swapTargetMeal, setSwapTargetMeal] = useState<PlannedMealItem | null>(null);
+  const [swapBaseCategory, setSwapBaseCategory] = useState<string>("lunch");
+  const [swapCandidates, setSwapCandidates] = useState<SwapCandidate[]>([]);
+  const [swapLoading, setSwapLoading] = useState(false);
+  const [swapSearch, setSwapSearch] = useState("");
+  const [swappingId, setSwappingId] = useState<string | null>(null);
 
   const weekDays = useMemo(() => getWeekDays(plan.week_start_date), [plan.week_start_date]);
 
@@ -53,6 +81,73 @@ export function PlannerView({
     () => plan.meals.filter((m) => m.dayIndex === selectedDay),
     [plan.meals, selectedDay]
   );
+
+  const handleOpenSwap = async (item: PlannedMealItem, baseCategory: string) => {
+    setSwapTargetMeal(item);
+    setSwapBaseCategory(baseCategory);
+    setSwapSearch("");
+    setSwapLoading(true);
+    try {
+      const mult = Math.max(0.5, Number(item.servings) || 1);
+      const list = await fetchCategorySwapCandidates({
+        baseCategory,
+        targetCalories: Math.round((item.calories || 500) * mult),
+        targetProtein: Math.round((item.protein || 35) * mult),
+        excludeRecipeId: item.recipeId,
+      });
+      setSwapCandidates(list);
+    } catch (err: any) {
+      Toast.show({ type: "error", text1: "Swap Unavailable", text2: err?.message || "Could not load alternatives." });
+      setSwapCandidates([]);
+    } finally {
+      setSwapLoading(false);
+    }
+  };
+
+  const handleSearchSwap = async (q: string) => {
+    setSwapSearch(q);
+    if (!swapTargetMeal) return;
+    setSwapLoading(true);
+    try {
+      const mult = Math.max(0.5, Number(swapTargetMeal.servings) || 1);
+      const list = await fetchCategorySwapCandidates({
+        baseCategory: swapBaseCategory,
+        targetCalories: Math.round((swapTargetMeal.calories || 500) * mult),
+        targetProtein: Math.round((swapTargetMeal.protein || 35) * mult),
+        excludeRecipeId: swapTargetMeal.recipeId,
+        query: q,
+      });
+      setSwapCandidates(list);
+    } catch {
+      // Keep existing list on transient error
+    } finally {
+      setSwapLoading(false);
+    }
+  };
+
+  const handleConfirmAutoFill = () => {
+    const selectedDayObj = weekDays[selectedDay];
+    if (!selectedDayObj) return;
+    if (!hasMealPlannerAccess) {
+      router.push("/subscription" as any);
+      return;
+    }
+    if (dayMeals.length > 0) {
+      showAppAlert(
+        `Replace ${selectedDayObj.shortLabel} Meals?`,
+        `Auto-Fill Day will replace the ${dayMeals.length} planned meal${dayMeals.length === 1 ? "" : "s"} on ${selectedDayObj.shortLabel} with category-matched meals.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Auto-Fill Day",
+            onPress: () => void onAutoFillDay(selectedDay, selectedDayObj.dateStr),
+          },
+        ]
+      );
+      return;
+    }
+    void onAutoFillDay(selectedDay, selectedDayObj.dateStr);
+  };
 
   const dayTotals = useMemo(
     () =>
@@ -71,7 +166,7 @@ export function PlannerView({
     [dayMeals]
   );
 
-  const ctaTextColor = colors.background;
+  const ctaTextColor = colors.onPrimary;
 
   return (
     <View style={styles.root}>
@@ -83,8 +178,8 @@ export function PlannerView({
         <View style={[styles.weekHeaderCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.weekHeaderTop}>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.eyebrow, { color: colors.primaryText }]}>THIS WEEK&apos;S PLAN</Text>
-              <Text style={[styles.weekTitle, { color: colors.text }]}>{plan.title}</Text>
+              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>THIS WEEK&apos;S PLAN</AppText>
+              <AppText style={[styles.weekTitle, { color: colors.text }]}>{plan.title}</AppText>
             </View>
             <TouchableOpacity
               onPress={() => setSavedModalOpen(true)}
@@ -92,9 +187,9 @@ export function PlannerView({
               style={[styles.savedBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
             >
               <History size={14} color={colors.primaryText} />
-              <Text style={[styles.savedBtnText, { color: colors.text }]}>
+              <AppText style={[styles.savedBtnText, { color: colors.text }]}>
                 Saved Plans ({savedPlans.length})
-              </Text>
+              </AppText>
             </TouchableOpacity>
           </View>
 
@@ -116,12 +211,12 @@ export function PlannerView({
                     },
                   ]}
                 >
-                  <Text style={[styles.dayShort, { color: active ? ctaTextColor : colors.textMuted }]}>
+                  <AppText style={[styles.dayShort, { color: active ? ctaTextColor : colors.textMuted }]}>
                     {d.shortLabel}
-                  </Text>
-                  <Text style={[styles.dayNum, { color: active ? ctaTextColor : colors.text }]}>
+                  </AppText>
+                  <AppText style={[styles.dayNum, { color: active ? ctaTextColor : colors.text }]}>
                     {d.dayNum}
-                  </Text>
+                  </AppText>
                   {count > 0 && (
                     <View
                       style={[
@@ -135,82 +230,78 @@ export function PlannerView({
             })}
           </View>
 
-          {/* Day Macro Summary */}
+          {/* Day Macro Summary + Auto-Fill Day */}
           <View style={[styles.macroSummaryRow, { borderTopColor: colors.borderSubtle }]}>
-            <Text style={[styles.macroSummaryText, { color: colors.textSecondary }]}>
-              {weekDays[selectedDay]?.shortLabel} Planned:{" "}
-              <Text style={{ color: colors.text, fontFamily: FONT_FAMILY.bold }}>
-                {dayTotals.calories} kcal
-              </Text>{" "}
-              · {dayTotals.protein}g P · {dayTotals.carbs}g C · {dayTotals.fats}g F
-            </Text>
-            <Text style={[styles.macroSummaryCount, { color: colors.primaryText }]}>
-              {plan.meals.length} {plan.meals.length === 1 ? "meal" : "meals"} this week
-            </Text>
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.macroSummaryText, { color: colors.textSecondary }]}>
+                {weekDays[selectedDay]?.shortLabel} Planned:{" "}
+                <AppText style={{ color: colors.text, fontFamily: FONT_FAMILY.bold }}>
+                  {dayTotals.calories} kcal
+                </AppText>{" "}
+                · {dayTotals.protein}g P · {dayTotals.carbs}g C · {dayTotals.fats}g F
+              </AppText>
+              <AppText style={[styles.macroSummaryCount, { color: colors.primaryText, marginTop: 2 }]}>
+                {plan.meals.length} {plan.meals.length === 1 ? "meal" : "meals"} this week
+              </AppText>
+            </View>
+            <TouchableOpacity
+              onPress={handleConfirmAutoFill}
+              disabled={isAutoFilling}
+              activeOpacity={0.85}
+              style={[
+                styles.autoFillBtn,
+                { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+                isAutoFilling && { opacity: 0.6 },
+              ]}
+            >
+              {isAutoFilling ? (
+                <ActivityIndicator size="small" color={colors.primaryText} />
+              ) : (
+                <>
+                  <Zap size={13} color={colors.primaryText} />
+                  <AppText style={[styles.autoFillBtnText, { color: colors.primaryText }]}>
+                    Auto-Fill Day
+                  </AppText>
+                </>
+              )}
+            </TouchableOpacity>
           </View>
         </View>
-        {/* Sync & Optimise CTA */}
-        <TouchableOpacity
-          onPress={onSyncAndOptimiseToShop}
-          disabled={isSyncingToShop || plan.meals.length === 0}
-          activeOpacity={0.85}
-          style={[
-            styles.syncShopBtn,
-            {
-              backgroundColor: plan.meals.length > 0 ? colors.primary : colors.surfaceSubtle,
-              borderColor: plan.meals.length > 0 ? colors.primary : colors.borderSubtle,
-              borderWidth: 1,
-              opacity: isSyncingToShop ? 0.7 : 1,
-            },
-          ]}
-        >
-          {isSyncingToShop ? (
-            <ActivityIndicator size="small" color={ctaTextColor} />
-          ) : (
-            <ShoppingBag size={16} color={plan.meals.length > 0 ? ctaTextColor : colors.textMuted} />
-          )}
-          <Text
-            style={[
-              styles.syncShopBtnText,
-              { color: plan.meals.length > 0 ? ctaTextColor : colors.textMuted },
-            ]}
-          >
-            {isSyncingToShop
-              ? "Optimising Active Shop..."
-              : "Sync & Optimise from Planner"}
-          </Text>
-        </TouchableOpacity>
-
-        {/* Meal Slots for Selected Day */}
+        {/* Meal Slots for Selected Day (driven by userMealSlots) */}
         {isLoading ? (
           <View style={styles.loadingBox}>
             <ActivityIndicator size="small" color={colors.primary} />
           </View>
         ) : (
           <View style={styles.slotsList}>
-            {PLANNER_MEAL_SLOTS.map((slot) => {
-              const slotMeals = dayMeals.filter((m) => m.mealType === slot);
+            {activeSlots.map((slot, slotIdx) => {
+              const cat = capitalizeBaseCategory(slot.base_category);
+              const isPrimaryForCat =
+                activeSlots.findIndex((s) => capitalizeBaseCategory(s.base_category) === cat) === slotIdx;
+              const slotMeals = dayMeals.filter((m: any) =>
+                m.slotId ? m.slotId === slot.id : m.mealType === slot.name || (isPrimaryForCat && m.mealType === cat)
+              );
               return (
                 <View
-                  key={slot}
+                  key={slot.id}
                   style={[styles.slotCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
                 >
                   <View style={styles.slotHeader}>
-                    <Text style={[styles.slotTitle, { color: colors.text }]}>{slot}</Text>
+                    <AppText style={[styles.slotTitle, { color: colors.text }]}>{slot.name}</AppText>
                     <TouchableOpacity
                       onPress={() => router.push("/(tabs)/recipes" as any)}
                       activeOpacity={0.75}
                       style={[styles.addMealBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
                     >
                       <Plus size={13} color={colors.primaryText} />
-                      <Text style={[styles.addMealBtnText, { color: colors.primaryText }]}>Add Recipe</Text>
+                      <AppText style={[styles.addMealBtnText, { color: colors.primaryText }]}>Add Recipe</AppText>
                     </TouchableOpacity>
                   </View>
 
                   {slotMeals.length === 0 ? (
-                    <Text style={[styles.emptySlotText, { color: colors.textMuted }]}>
-                      No meals planned for {slot.toLowerCase()}.
-                    </Text>
+                    <AppText style={[styles.emptySlotText, { color: colors.textMuted }]}>
+                      No meals planned for {slot.name.toLowerCase()}.
+                    </AppText>
                   ) : (
                     <View style={styles.mealsWrap}>
                       {slotMeals.map((item: PlannedMealItem) => {
@@ -228,15 +319,23 @@ export function PlannerView({
                               activeOpacity={0.75}
                               onPress={() => router.push(`/recipe/${item.recipeId}` as any)}
                             >
-                              <Text style={[styles.mealTitle, { color: colors.text }]} numberOfLines={1}>
+                              <AppText style={[styles.mealTitle, { color: colors.text }]} numberOfLines={1}>
                                 {item.title}
-                              </Text>
-                              <Text style={[styles.mealMacros, { color: colors.textSecondary }]}>
+                              </AppText>
+                              <AppText style={[styles.mealMacros, { color: colors.textSecondary }]}>
                                 {Math.round(item.calories * mult)} kcal · {Math.round(item.protein * mult)}g P
-                              </Text>
+                              </AppText>
                             </TouchableOpacity>
 
                             <View style={styles.servingsControls}>
+                              <TouchableOpacity
+                                onPress={() => void handleOpenSwap(item, slot.base_category)}
+                                style={[styles.swapPillBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
+                                hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                              >
+                                <ArrowLeftRight size={11} color={colors.primaryText} />
+                                <AppText style={[styles.swapPillText, { color: colors.primaryText }]}>Swap</AppText>
+                              </TouchableOpacity>
                               <TouchableOpacity
                                 onPress={() => onUpdateServings(item.id, mult - 0.5)}
                                 disabled={mult <= 0.5}
@@ -244,7 +343,7 @@ export function PlannerView({
                               >
                                 <Minus size={12} color={colors.text} />
                               </TouchableOpacity>
-                              <Text style={[styles.servingsLabel, { color: colors.text }]}>{mult}x</Text>
+                              <AppText style={[styles.servingsLabel, { color: colors.text }]}>{mult}x</AppText>
                               <TouchableOpacity
                                 onPress={() => onUpdateServings(item.id, mult + 0.5)}
                                 style={[styles.stepperBtn, { borderColor: colors.borderSubtle }]}
@@ -280,7 +379,7 @@ export function PlannerView({
           <View style={[styles.savedHeader, { borderBottomColor: colors.borderSubtle }]}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <Calendar size={18} color={colors.primaryText} />
-              <Text style={[styles.savedTitle, { color: colors.text }]}>Saved Weekly Plans</Text>
+              <AppText style={[styles.savedTitle, { color: colors.text }]}>Saved Weekly Plans</AppText>
             </View>
             <TouchableOpacity onPress={() => setSavedModalOpen(false)}>
               <Ionicons name="close" size={22} color={colors.textSecondary} />
@@ -289,9 +388,9 @@ export function PlannerView({
 
           {savedPlans.length === 0 ? (
             <View style={styles.emptySavedBox}>
-              <Text style={[styles.emptySavedText, { color: colors.textMuted }]}>
+              <AppText style={[styles.emptySavedText, { color: colors.textMuted }]}>
                 Past weekly plans will appear here so you can reuse them with one tap.
-              </Text>
+              </AppText>
             </View>
           ) : (
             savedPlans.map((sp) => (
@@ -300,10 +399,10 @@ export function PlannerView({
                 style={[styles.savedPlanCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.savedPlanTitle, { color: colors.text }]}>{sp.title}</Text>
-                  <Text style={[styles.savedPlanMeta, { color: colors.textSecondary }]}>
+                  <AppText style={[styles.savedPlanTitle, { color: colors.text }]}>{sp.title}</AppText>
+                  <AppText style={[styles.savedPlanMeta, { color: colors.textSecondary }]}>
                     {sp.meals.length} planned {sp.meals.length === 1 ? "meal" : "meals"}
-                  </Text>
+                  </AppText>
                 </View>
                 <TouchableOpacity
                   onPress={async () => {
@@ -314,12 +413,90 @@ export function PlannerView({
                   style={[styles.reuseBtn, { backgroundColor: colors.primary }]}
                 >
                   <RefreshCw size={13} color={ctaTextColor} />
-                  <Text style={[styles.reuseBtnText, { color: ctaTextColor }]}>Reuse Week</Text>
+                  <AppText style={[styles.reuseBtnText, { color: ctaTextColor }]}>Reuse Week</AppText>
                 </TouchableOpacity>
               </View>
             ))
           )}
         </ScrollView>
+      </BottomSheetModal>
+
+      {/* Strict Category Swap Bottom Sheet */}
+      <BottomSheetModal visible={Boolean(swapTargetMeal)} onClose={() => setSwapTargetMeal(null)}>
+        <View style={[styles.savedSheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder, padding: 20, paddingBottom: insets.bottom + 16, gap: 12, maxHeight: "82%" }]}>
+          <View style={[styles.savedHeader, { borderBottomColor: colors.borderSubtle }]}>
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.savedTitle, { color: colors.text }]}>
+                Swap {capitalizeBaseCategory(swapBaseCategory as any)} Meal
+              </AppText>
+              <AppText style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }} numberOfLines={1}>
+                Replacing {swapTargetMeal?.title}
+              </AppText>
+            </View>
+            <TouchableOpacity onPress={() => setSwapTargetMeal(null)}>
+              <Ionicons name="close" size={22} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          <TextInput
+            value={swapSearch}
+            onChangeText={(t) => void handleSearchSwap(t)}
+            placeholder={`Search ${swapBaseCategory} alternatives...`}
+            placeholderTextColor={colors.textMuted}
+            style={[styles.swapSearchInput, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+            maxLength={80}
+          />
+
+          {swapLoading ? (
+            <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 24 }} />
+          ) : swapCandidates.length === 0 ? (
+            <View style={styles.emptySavedBox}>
+              <AppText style={[styles.emptySavedText, { color: colors.textMuted }]}>
+                No matching {swapBaseCategory} alternatives found for your dietary profile.
+              </AppText>
+            </View>
+          ) : (
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+              {swapCandidates.map((cand) => {
+                const isBusy = swappingId === String(cand.recipe_id);
+                return (
+                  <TouchableOpacity
+                    key={String(cand.recipe_id)}
+                    disabled={Boolean(swappingId)}
+                    onPress={async () => {
+                      if (!swapTargetMeal) return;
+                      setSwappingId(String(cand.recipe_id));
+                      try {
+                        await onSwapMeal(swapTargetMeal.id, cand);
+                        setSwapTargetMeal(null);
+                      } finally {
+                        setSwappingId(null);
+                      }
+                    }}
+                    activeOpacity={0.8}
+                    style={[styles.savedPlanCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <AppText style={[styles.savedPlanTitle, { color: colors.text }]} numberOfLines={1}>
+                        {cand.title}
+                      </AppText>
+                      <AppText style={[styles.savedPlanMeta, { color: colors.textSecondary }]}>
+                        {cand.calories} kcal · {cand.protein}g P · {cand.servings}x
+                      </AppText>
+                    </View>
+                    {isBusy ? (
+                      <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                      <View style={[styles.reuseBtn, { backgroundColor: colors.primary }]}>
+                        <AppText style={[styles.reuseBtnText, { color: ctaTextColor }]}>Select</AppText>
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          )}
+        </View>
       </BottomSheetModal>
     </View>
   );
@@ -357,6 +534,11 @@ const styles = StyleSheet.create({
   mealTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
   mealMacros: { fontFamily: FONT_FAMILY.medium, fontSize: 11 },
   servingsControls: { flexDirection: "row", alignItems: "center", gap: 6 },
+  autoFillBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 11, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
+  autoFillBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12 },
+  swapPillBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
+  swapPillText: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
+  swapSearchInput: { height: 42, borderRadius: 11, borderWidth: 1, paddingHorizontal: 12, fontFamily: FONT_FAMILY.medium, fontSize: 13 },
   stepperBtn: { width: 26, height: 26, borderRadius: 8, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   servingsLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, minWidth: 26, textAlign: "center" },
   removeBtn: { paddingLeft: 4 },

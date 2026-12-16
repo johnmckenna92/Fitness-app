@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
   ActivityIndicator,
@@ -7,14 +8,17 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import Toast from "react-native-toast-message";
 import { FormattedMarkdown } from "../../../components/FormattedMarkdown";
+import { resetQuickStartState } from "../../../components/home/QuickStartCard";
+import { AppText } from "../../../components/ui/AppText";
+import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../../constants/Typography";
+import { useAuth } from "../../../ctx/AuthContext";
 import { useTheme } from "../../../ctx/ThemeContext";
 import { askHelpAssistant } from "../../../lib/gemini";
 
@@ -71,18 +75,20 @@ const FAQ_ITEMS: FaqItem[] = [
     id: "biometric-privacy",
     question: "How does Biometric Privacy protect my data?",
     answer:
-      "When Biometric Unlock is enabled in Account & Security, MacroStack requires Face ID, Fingerprint, or your Device PIN on resume and hides your screen preview in the Android app switcher.",
+      "When Biometric Unlock is enabled in Account & Security, MacroStack requires Face ID, Fingerprint, or your Device PIN when unlocking after inactivity.",
   },
   {
     id: "trainer-link",
     question: "How do Trainer-Linked accounts and Data Controls work?",
     answer:
-      "When linked to a coach via an invite code, your coach manages your nutritional targets and dashboard layout. You can unlink anytime or schedule account deletion (with a 3-day grace period) in Account & Security.",
+      "When linked to a coach via an invite code in Coaching, your coach manages your nutritional targets and dashboard layout. You can unlink anytime in My Coach or schedule account deletion (with a 3-day grace period) in Account & Security.",
   },
 ];
 
 export default function HelpSupportScreen() {
-  const { colors, isDark } = useTheme();
+  const router = useRouter();
+  const { session } = useAuth();
+  const { colors } = useTheme();
   const [expandedId, setExpandedId] = useState<string | null>("log-food");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<string | null>(null);
@@ -130,10 +136,10 @@ export default function HelpSupportScreen() {
               <Ionicons name="help-circle-outline" size={20} color={colors.primaryText} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { color: colors.text }]}>Ask MacroStack Support</Text>
-              <Text style={[styles.cardSub, { color: colors.textSecondary }]}>
-                App-usage guidance & quick troubleshooting (non-medical)
-              </Text>
+              <AppText style={[styles.cardTitle, { color: colors.text }]}>Ask MacroStack Support</AppText>
+              <AppText style={[styles.cardSub, { color: colors.textSecondary }]}>
+                App-usage guidance &amp; quick troubleshooting (non-medical)
+              </AppText>
             </View>
           </View>
 
@@ -162,11 +168,11 @@ export default function HelpSupportScreen() {
             activeOpacity={0.85}
           >
             {isAsking ? (
-              <ActivityIndicator size="small" color="#ffffff" />
+              <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
               <>
-                <Ionicons name="send" size={15} color="#ffffff" />
-                <Text style={styles.askBtnText}>Get Help</Text>
+                <Ionicons name="send" size={15} color={colors.onPrimary} />
+                <AppText style={[styles.askBtnText, { color: colors.onPrimary }]}>Get Help</AppText>
               </>
             )}
           </TouchableOpacity>
@@ -178,9 +184,9 @@ export default function HelpSupportScreen() {
           )}
         </View>
 
-        <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+        <AppText style={[styles.sectionLabel, { color: colors.textMuted }]}>
           FREQUENTLY ASKED QUESTIONS
-        </Text>
+        </AppText>
 
         <View style={[styles.faqCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           {FAQ_ITEMS.map((item, idx) => {
@@ -196,7 +202,7 @@ export default function HelpSupportScreen() {
                   activeOpacity={0.75}
                   onPress={() => setExpandedId(isOpen ? null : item.id)}
                 >
-                  <Text style={[styles.faqQuestion, { color: colors.text }]}>{item.question}</Text>
+                  <AppText style={[styles.faqQuestion, { color: colors.text }]}>{item.question}</AppText>
                   <Ionicons
                     name={isOpen ? "chevron-up" : "chevron-down"}
                     size={18}
@@ -204,13 +210,46 @@ export default function HelpSupportScreen() {
                   />
                 </TouchableOpacity>
                 {isOpen && (
-                  <Text style={[styles.faqAnswer, { color: colors.textSecondary }]}>
+                  <AppText style={[styles.faqAnswer, { color: colors.textSecondary }]}>
                     {item.answer}
-                  </Text>
+                  </AppText>
                 )}
               </View>
             );
           })}
+        </View>
+
+        {session?.user?.id && (
+          <TouchableOpacity
+            style={[
+              styles.resetQuickStartBtn,
+              { backgroundColor: colors.card, borderColor: colors.cardBorder },
+            ]}
+            onPress={async () => {
+              await resetQuickStartState(session.user.id);
+              triggerSaveTick();
+              router.replace("/(tabs)" as any);
+            }}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="refresh-outline" size={18} color={colors.primary} />
+            <AppText style={[styles.resetQuickStartText, { color: colors.text }]}>
+              Reset Quick Start
+            </AppText>
+          </TouchableOpacity>
+        )}
+
+        {/* Legal & Data Attribution (UK CoFID OGL v3.0) */}
+        <View style={[styles.legalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <AppText style={[styles.sectionLabel, { color: colors.primaryText, marginLeft: 0 }]}>
+            LEGAL &amp; DATA ATTRIBUTION
+          </AppText>
+          <AppText style={[styles.legalText, { color: colors.textSecondary }]}>
+            UK food composition data sourced from the Composition of Foods Integrated Dataset (CoFID).
+          </AppText>
+          <AppText style={[styles.legalText, { color: colors.text, fontFamily: FONT_FAMILY.semibold }]}>
+            Contains public sector information licensed under the Open Government Licence v3.0
+          </AppText>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -257,4 +296,17 @@ const styles = StyleSheet.create({
   },
   faqQuestion: { flex: 1, fontFamily: FONT_FAMILY.bold, fontSize: 14, lineHeight: 20 },
   faqAnswer: { fontFamily: FONT_FAMILY.regular, fontSize: 13, lineHeight: 19, paddingHorizontal: 18, paddingBottom: 16 },
+  resetQuickStartBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minHeight: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+  },
+  resetQuickStartText: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
+  legalCard: { borderRadius: 20, borderWidth: 1, padding: 18, gap: 6 },
+  legalText: { fontFamily: FONT_FAMILY.regular, fontSize: 12.5, lineHeight: 18 },
 });

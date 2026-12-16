@@ -58,15 +58,16 @@ export async function fetchDailyLogs(
 
   const { data, error } = await (supabase as any)
     .from("daily_logs")
-    .select("id, user_id, meal_type, food_name, barcode, calories, protein, carbs, fats, serving_size, serving_unit, logged_at")
+    .select("id, user_id, meal_type, slot_id, slot_label, food_name, barcode, calories, protein, carbs, fats, serving_size, serving_unit, logged_at")
     .eq("user_id", userId)
     .gte("logged_at", startIso)
     .lt("logged_at", nextDayStartIso)
     .order("logged_at", { ascending: true });
 
   if (error) {
-    // Graceful fallback if serving_unit column has not been migrated yet
-    if (error.message?.toLowerCase().includes("serving_unit")) {
+    // Graceful fallback if serving_unit or slot_id columns have not been migrated yet
+    const msg = error.message?.toLowerCase() || "";
+    if (msg.includes("serving_unit") || msg.includes("slot_id") || msg.includes("slot_label")) {
       const fallback = await supabase
         .from("daily_logs")
         .select("id, user_id, meal_type, food_name, barcode, calories, protein, carbs, fats, serving_size, logged_at")
@@ -151,6 +152,8 @@ export async function insertDailyLog(
   userId: string,
   entry: {
     meal_type: MealType;
+    slot_id?: string | null;
+    slot_label?: string | null;
     food_name: string;
     calories: number;
     protein: number;
@@ -173,14 +176,16 @@ export async function insertDailyLog(
     logged_at: entry.logged_at ?? new Date().toISOString(),
   };
 
-  const { error } = await supabase.from("daily_logs").insert(
-    entry.serving_unit
-      ? ({ ...basePayload, serving_unit: entry.serving_unit } as any)
-      : basePayload
-  );
+  const extendedPayload: Record<string, any> = { ...basePayload };
+  if (entry.serving_unit) extendedPayload.serving_unit = entry.serving_unit;
+  if (entry.slot_id && !entry.slot_id.startsWith("default-")) extendedPayload.slot_id = entry.slot_id;
+  if (entry.slot_label) extendedPayload.slot_label = entry.slot_label;
+
+  const { error } = await (supabase as any).from("daily_logs").insert(extendedPayload);
 
   if (error) {
-    if (entry.serving_unit && error.message?.toLowerCase().includes("serving_unit")) {
+    const msg = error.message?.toLowerCase() || "";
+    if (msg.includes("serving_unit") || msg.includes("slot_id") || msg.includes("slot_label")) {
       const fallback = await supabase.from("daily_logs").insert(basePayload);
       if (fallback.error) throw fallback.error;
       return;

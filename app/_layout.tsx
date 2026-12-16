@@ -37,7 +37,6 @@ import { supabase } from '../lib/supabase';
 
 import { getIsIntentionalBackground, setIsIntentionalBackground } from '../utils/intentionalBackground';
 import { getEffectiveTier } from '../utils/entitlements';
-import { syncScreenCaptureSecurity } from '../utils/screenSecurity';
 import {
   configureNotificationHandler,
   getNotificationsModule,
@@ -248,6 +247,12 @@ function RootLayoutNav() {
     isAuthenticating.current = true;
     setIsAuthenticatingUi(true);
     try {
+      const biometricsPref = await AsyncStorage.getItem('@app_prefs_biometrics_enabled');
+      if (biometricsPref !== 'true') {
+        await unlock();
+        return;
+      }
+
       const enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
       if (enrolledLevel === LocalAuthentication.SecurityLevel.NONE) {
         await unlock();
@@ -358,9 +363,7 @@ function RootLayoutNav() {
     }
   }, []);
 
-  // Sync Android FLAG_SECURE / screen capture privacy on mount & foreground resume
   useEffect(() => {
-    void syncScreenCaptureSecurity();
     void configureNotificationHandler();
   }, []);
 
@@ -504,28 +507,20 @@ function RootLayoutNav() {
     segments,
   ]);
 
-  // AppState listener: 15s background grace period + picker suppression before triggering biometrics
+  // AppState listener: reset intentional background flag on foreground return
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
       if (nextAppState.match(/inactive|background/)) {
         if (backgroundedAtRef.current === null) {
           backgroundedAtRef.current = Date.now();
         }
-        void syncScreenCaptureSecurity();
       } else if (
         appState.current?.match(/inactive|background/) &&
         nextAppState === 'active'
       ) {
-        void syncScreenCaptureSecurity();
-        const elapsedMs =
-          backgroundedAtRef.current !== null ? Date.now() - backgroundedAtRef.current : 0;
         backgroundedAtRef.current = null;
-
         if (getIsIntentionalBackground() || isPickerSuppressed) {
           setIsIntentionalBackground(false);
-        } else if (session && elapsedMs >= 15_000) {
-          if (isAuthenticating.current) return;
-          authenticateBiometrics();
         }
       }
       appState.current = nextAppState;
@@ -534,7 +529,7 @@ function RootLayoutNav() {
     return () => {
       subscription.remove();
     };
-  }, [session, authenticateBiometrics, isPickerSuppressed]);
+  }, [isPickerSuppressed]);
 
   useEffect(() => {
     if (isLoading || !rootNavigationState?.key) return;
@@ -819,7 +814,7 @@ function RootLayoutNav() {
             Enable Biometrics for Faster Unlock?
           </Text>
           <Text style={[biometricPromptStyles.subtitle, { color: colors.textSecondary }]}>
-            Your account is protected by your device passcode by default. Enable biometrics for instant access.
+            Enable biometric unlock for quick, private access when reopening the app. You can change this anytime in Account & Security.
           </Text>
           <TouchableOpacity
             style={[biometricPromptStyles.primaryBtn, { backgroundColor: colors.primary }]}
@@ -834,7 +829,7 @@ function RootLayoutNav() {
             activeOpacity={0.75}
           >
             <Text style={[biometricPromptStyles.secondaryBtnText, { color: colors.textSecondary }]}>
-              Use Device PIN Only
+              Not Now
             </Text>
           </TouchableOpacity>
         </View>

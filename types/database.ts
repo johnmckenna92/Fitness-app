@@ -30,10 +30,26 @@ export type TrainingDayMode = "manual" | "adaptive";
 
 export type MealType = "Breakfast" | "Lunch" | "Dinner" | "Snack";
 
+export type BaseMealCategory = "breakfast" | "lunch" | "dinner" | "snack";
+
+export interface UserMealSlot {
+  id: string;
+  user_id: string;
+  name: string;
+  base_category: BaseMealCategory;
+  calorie_share_pct: number;
+  sort_order: number;
+  is_active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface DailyLog {
   id: string;
   user_id: string;
   meal_type: MealType;
+  slot_id?: string | null;
+  slot_label?: string | null;
   food_name: string;
   barcode: string | null;
   calories: number;

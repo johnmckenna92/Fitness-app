@@ -2,20 +2,19 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import { Bell, Scale } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   AppState,
   AppStateStatus,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WidgetRenderer from "../../components/home/WidgetRenderer";
 import { QuickStartCard } from "../../components/home/QuickStartCard";
+import { AppText } from "../../components/ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
@@ -47,32 +46,9 @@ export default function CommandCenterScreen() {
     prefetchAdjacentDays,
   } = useAppStore();
   const [refreshing, setRefreshing] = useState(false);
-  const [needsCalibration, setNeedsCalibration] = useState(false);
   const [localWeighInDays, setLocalWeighInDays] = useState<number[] | null>(null);
   const [hasLoggedWeightToday, setHasLoggedWeightToday] = useState<boolean>(true);
   const [quickStartRefresh, setQuickStartRefresh] = useState(0);
-
-  useEffect(() => {
-    if (!profile?.id) {
-      return;
-    }
-    let active = true;
-    AsyncStorage.getItem(`@taste_engine_calibrated_${profile.id}`).then((val) => {
-      if (active) {
-        setNeedsCalibration(val !== "completed" && val !== "dismissed" && val !== "true");
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [profile?.id]);
-
-  const dismissCalibration = async () => {
-    setNeedsCalibration(false);
-    if (profile?.id) {
-      await AsyncStorage.setItem(`@taste_engine_calibrated_${profile.id}`, "dismissed");
-    }
-  };
 
   // Notification badge state
   const [unreadCount, setUnreadCount] = useState(0);
@@ -195,24 +171,27 @@ export default function CommandCenterScreen() {
     >
       {/* Top Header */}
       <View style={styles.header}>
-        <View>
-          <Text style={[styles.headerSubtitle, { color: colors.primaryText }]}>
+        <View style={{ flex: 1, marginRight: 12 }}>
+          <AppText style={[styles.headerSubtitle, { color: colors.primaryText }]}>
             COMMAND CENTRE
-          </Text>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>
+          </AppText>
+          <AppText style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
             Welcome, {clientName}
-          </Text>
+          </AppText>
         </View>
 
         <View style={styles.headerActions}>
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={() => router.push("/notifications" as any)}
+            accessibilityLabel="Notifications"
+            accessibilityRole="button"
             style={[
               styles.headerIconBtn,
               {
                 backgroundColor: colors.surfaceSubtle,
                 borderColor: colors.borderSubtle,
+                marginRight: 8,
               },
             ]}
           >
@@ -224,9 +203,9 @@ export default function CommandCenterScreen() {
                   { backgroundColor: colors.destructive },
                 ]}
               >
-                <Text style={[styles.bellBadgeText, { color: colors.surface }]}>
+                <AppText style={[styles.bellBadgeText, { color: colors.surface }]}>
                   {unreadCount > 9 ? "9+" : unreadCount}
-                </Text>
+                </AppText>
               </View>
             )}
           </TouchableOpacity>
@@ -234,23 +213,18 @@ export default function CommandCenterScreen() {
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={() => router.push("/coach/chat" as any)}
+            accessibilityLabel="Coach Chat"
+            accessibilityRole="button"
             style={[
               styles.headerIconBtn,
               {
                 backgroundColor: colors.primarySoft,
                 borderColor: colors.primary,
+                marginRight: 0,
               },
             ]}
           >
             <Ionicons name="chatbubbles-outline" size={20} color={colors.primaryText} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => router.push("/(tabs)/profile" as any)}
-            className="w-10 h-10 rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 items-center justify-center"
-          >
-            <Ionicons name="person-outline" size={18} color={colors.text} />
           </TouchableOpacity>
         </View>
       </View>
@@ -291,15 +265,15 @@ export default function CommandCenterScreen() {
                 <Scale size={20} color={colors.primaryText} />
               </View>
               <View style={styles.weighInTextGroup}>
-                <Text style={[styles.weighInEyebrow, { color: colors.primaryText }]}>
+                <AppText style={[styles.weighInEyebrow, { color: colors.primaryText }]}>
                   SCHEDULED CHECK-IN
-                </Text>
-                <Text style={[styles.weighInTitle, { color: colors.text }]}>
+                </AppText>
+                <AppText style={[styles.weighInTitle, { color: colors.text }]}>
                   Weigh-In Due Today
-                </Text>
-                <Text style={[styles.weighInSub, { color: colors.textSecondary }]}>
+                </AppText>
+                <AppText style={[styles.weighInSub, { color: colors.textSecondary }]}>
                   Log your morning weight to keep your protocol on track.
-                </Text>
+                </AppText>
               </View>
             </View>
             <TouchableOpacity
@@ -307,51 +281,14 @@ export default function CommandCenterScreen() {
               onPress={() => router.push("/weight" as any)}
               style={[styles.weighInBtn, { backgroundColor: colors.primary }]}
             >
-              <Text
+              <AppText
                 style={[
                   styles.weighInBtnText,
-                  { color: isDark ? colors.background : "#ffffff" },
+                  { color: colors.onPrimary },
                 ]}
               >
                 Log Weight
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        {/* Taste Engine Calibration Prompt (Non-blocking) */}
-        {needsCalibration && (
-          <View
-            style={[
-              styles.calibrationBanner,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.cardBorder,
-              },
-            ]}
-          >
-            <View style={styles.calibrationTopRow}>
-              <View style={[styles.calibrationBadge, { backgroundColor: colors.primaryLight + "25" }]}>
-                <Ionicons name="flash" size={12} color={colors.primaryDark} style={{ marginRight: 4 }} />
-                <Text style={[styles.calibrationBadgeText, { color: colors.primaryDark }]}>TASTE CALIBRATION</Text>
-              </View>
-              <TouchableOpacity onPress={dismissCalibration} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Ionicons name="close" size={18} color={colors.textMuted} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={[styles.calibrationTitle, { color: colors.text }]}>Train Your Smart Discovery Engine</Text>
-            <Text style={[styles.calibrationSubtitle, { color: colors.textSecondary }]}>
-              Swipe 10 quick meals so MacroStack tailors recipe suggestions and grocery lists to your exact palate.
-            </Text>
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              style={[styles.calibrationBtn, { backgroundColor: colors.primary }]}
-              onPress={() => router.push("/(onboarding)/taste-profile" as any)}
-            >
-              <Ionicons name="flame" size={16} color={colors.background} style={{ marginRight: 6 }} />
-              <Text style={styles.calibrationBtnText}>Calibrate Taste Profile</Text>
+              </AppText>
             </TouchableOpacity>
           </View>
         )}

@@ -6,15 +6,18 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { RecipeSwipeDeck } from "../../components/RecipeSwipeDeck";
+import { AppText } from "../../components/ui/AppText";
+import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import {
   fetchSwipeDeck,
   getUserPreferences,
   invalidateRecipeCache,
   recordRecipeSwipe,
 } from "../../services/recipeService";
+import { markCalibrationCompleted } from "../../services/tasteCalibrationService";
 import { UnifiedRecipe } from "../../types/database";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,10 +26,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export const TASTE_ENGINE_STORAGE_KEY = "@taste_engine_calibrated";
 
-const TARGET_SWIPES = 10;
-
 export default function TasteProfileScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const isWeeklyMode = params.mode === "weekly";
+  const targetSwipes = isWeeklyMode ? 5 : 10;
+
   const { session, profile, refreshProfile } = useAuth();
   const [recipes, setRecipes] = useState<UnifiedRecipe[]>([]);
   const [swipedCount, setSwipedCount] = useState(0);
@@ -41,7 +46,7 @@ export default function TasteProfileScreen() {
       try {
         setIsLoading(true);
         const [deck, prefs] = await Promise.all([
-          fetchSwipeDeck(TARGET_SWIPES, undefined, {
+          fetchSwipeDeck(targetSwipes, undefined, {
             dietaryPreferences: profile?.dietary_preferences ?? null,
             hardExclusions: profile?.hard_exclusions ?? null,
             strictDietaryFilter: true,
@@ -62,7 +67,7 @@ export default function TasteProfileScreen() {
             if (swipedIds.has(idStr)) return false;
             return true;
           });
-          setRecipes(filtered.slice(0, TARGET_SWIPES));
+          setRecipes(filtered.slice(0, targetSwipes));
         }
       } catch (err) {
         console.error("[taste-profile] Failed to load calibration deck:", err);
@@ -74,13 +79,13 @@ export default function TasteProfileScreen() {
     return () => {
       isMounted = false;
     };
-  }, [profile?.dietary_preferences, profile?.hard_exclusions, session?.user?.id]);
+  }, [profile?.dietary_preferences, profile?.hard_exclusions, session?.user?.id, targetSwipes]);
 
   const handleSwipe = async (recipe: UnifiedRecipe, action: "like" | "dislike") => {
     await recordRecipeSwipe(recipe, action);
     const nextCount = swipedCount + 1;
     setSwipedCount(nextCount);
-    if (nextCount >= TARGET_SWIPES || nextCount >= recipes.length) {
+    if (nextCount >= targetSwipes || nextCount >= recipes.length) {
       completeTasteCalibration();
     }
   };
@@ -91,16 +96,20 @@ export default function TasteProfileScreen() {
       if (session?.user?.id) {
         await Promise.all([
           AsyncStorage.setItem(`${TASTE_ENGINE_STORAGE_KEY}_${session.user.id}`, "completed"),
+          markCalibrationCompleted(session.user.id),
           invalidateRecipeCache(session.user.id),
         ]);
       }
+      triggerSaveTick();
     } catch (e) {
       console.warn("Error saving calibration flag:", e);
     }
     if (session?.user?.id) { void (async () => { await refreshProfile(); })(); }
-    setTimeout(() => {
-      router.replace("/(tabs)");
-    }, 700);
+    if (!isWeeklyMode) {
+      setTimeout(() => {
+        router.replace("/(tabs)");
+      }, 700);
+    }
   };
 
   const handleSkip = async () => {
@@ -129,8 +138,20 @@ export default function TasteProfileScreen() {
         <View style={[styles.checkmarkCircle, { borderColor: colors.primary, backgroundColor: colors.primaryMuted }]}>
           <Ionicons name="checkmark-sharp" size={40} color={colors.primary} />
         </View>
-        <Text style={[styles.finishingTitle, { color: colors.text }]}>Taste Profile Calibrated</Text>
-        <Text style={[styles.finishingSub, { color: colors.textSecondary }]}>Synthesising macro engine and catalog preferences...</Text>
+        <AppText style={[styles.finishingTitle, { color: colors.text }]}>
+          {isWeeklyMode ? "5/5 Taste Check-In Complete" : "Taste Profile Calibrated"}
+        </AppText>
+        <AppText style={[styles.finishingSub, { color: colors.textSecondary }]}>
+          Your recipe recommendations have been updated for your palate.
+        </AppText>
+        {isWeeklyMode && (
+          <TouchableOpacity
+            style={[styles.continueBtn, { backgroundColor: colors.primary, marginTop: 20 }]}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/recipes"))}
+          >
+            <AppText style={[styles.continueBtnText, { color: colors.onPrimary }]}>Back to Recipes</AppText>
+          </TouchableOpacity>
+        )}
       </View>
     );
   }
@@ -149,27 +170,38 @@ export default function TasteProfileScreen() {
             style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
           >
             <Ionicons name="arrow-back" size={20} color={colors.text} />
-            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>Back</Text>
+            <AppText style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>Back</AppText>
           </TouchableOpacity>
-          <Text style={[styles.badge, { color: colors.primary }]}>TASTE CALIBRATION</Text>
-          <TouchableOpacity onPress={handleSkip} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary }}>Skip</Text>
-          </TouchableOpacity>
+          <AppText style={[styles.badge, { color: colors.primary }]}>
+            {isWeeklyMode ? "WEEKLY CHECK-IN" : "TASTE CALIBRATION"}
+          </AppText>
+          {!isWeeklyMode ? (
+            <TouchableOpacity onPress={handleSkip} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+              <AppText style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary }}>Skip</AppText>
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 44 }} />
+          )}
         </View>
-        <Text style={[styles.title, { color: colors.text }]}>Train Your Engine</Text>
-        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Swipe right if this fits your palate, left to discard. {remaining} swipe
-          {remaining === 1 ? "" : "s"} remaining.
-        </Text>
+        <AppText style={[styles.title, { color: colors.text }]}>
+          {isWeeklyMode ? "Weekly Taste Check-In" : "Train Your Engine"}
+        </AppText>
+        <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>
+          {totalCards > 0
+            ? `Swipe right if this fits your palate, left to pass. ${remaining} swipe${remaining === 1 ? "" : "s"} remaining.`
+            : "Your palate preferences are up to date for your dietary profile."}
+        </AppText>
 
-        <View style={styles.counterRow}>
-          <View style={[styles.progressBarBg, { backgroundColor: colors.surfaceSubtle }]}>
-            <View style={[styles.progressBarFill, { backgroundColor: colors.primary, width: `${progressRatio * 100}%` }]} />
+        {totalCards > 0 && (
+          <View style={styles.counterRow}>
+            <View style={[styles.progressBarBg, { backgroundColor: colors.surfaceSubtle }]}>
+              <View style={[styles.progressBarFill, { backgroundColor: colors.primary, width: `${progressRatio * 100}%` }]} />
+            </View>
+            <AppText style={[styles.counterText, { color: colors.primary }]}>
+              {swipedCount}/{totalCards}
+            </AppText>
           </View>
-          <Text style={[styles.counterText, { color: colors.primary }]}>
-            {swipedCount}/{totalCards}
-          </Text>
-        </View>
+        )}
       </View>
 
       <View style={styles.deckContainer}>
@@ -182,10 +214,25 @@ export default function TasteProfileScreen() {
           />
         ) : (
           <View style={styles.fallbackEmpty}>
-            <Text style={[styles.fallbackText, { color: colors.text }]}>All meals calibrated!</Text>
-            <TouchableOpacity style={[styles.continueBtn, { backgroundColor: colors.primary }]} onPress={() => router.replace("/(tabs)")}>
-              <Text style={[styles.continueBtnText, { color: colors.background }]}>Continue to Dashboard</Text>
-              <Ionicons name="arrow-forward" size={16} color={colors.background} />
+            <AppText style={[styles.fallbackText, { color: colors.text }]}>
+              {totalCards === 0
+                ? "You have rated all available dishes for your dietary profile."
+                : "All meals calibrated!"}
+            </AppText>
+            <TouchableOpacity
+              style={[styles.continueBtn, { backgroundColor: colors.primary }]}
+              onPress={() =>
+                isWeeklyMode
+                  ? router.canGoBack()
+                    ? router.back()
+                    : router.replace("/(tabs)/recipes")
+                  : router.replace("/(tabs)")
+              }
+            >
+              <AppText style={[styles.continueBtnText, { color: colors.onPrimary }]}>
+                {isWeeklyMode ? "Back to Recipes" : "Continue to Dashboard"}
+              </AppText>
+              <Ionicons name="arrow-forward" size={16} color={colors.onPrimary} />
             </TouchableOpacity>
           </View>
         )}

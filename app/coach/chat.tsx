@@ -5,21 +5,26 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Stack, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { supabase } from "../../lib/supabase";
 import { showAppAlert } from "../../components/CustomAlert";
+import { ConsentDisclosureModal } from "../../components/health/ConsentDisclosureModal";
 import { FormattedMarkdown } from "../../components/FormattedMarkdown";
+import { getLocalDateString, summarizeDailyLogs } from "../../services/dailyLogsService";
+import { buildLocalHealthRagSnapshot } from "../../services/localHealthRagService";
+import { useAppStore } from "../../store/useAppStore";
 import { EdgeFunctionError, parseEdgeFunctionError } from "../../utils/edgeFunctionError";
 
 export interface ChatMessage {
@@ -32,9 +37,15 @@ export interface ChatMessage {
 export default function CoachChatScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { profile } = useAuth();
+  const { profile, refreshProfile } = useAuth();
   const { colors, isDark } = useTheme();
   const { hasProAccess, isTrainerLinked, tier } = useEntitlements();
+  const { effectiveTargets } = useDailyBlueprint();
+  const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
+  const todayLogs = dailyLogsByDate[getLocalDateString()] ?? [];
+  const { totals: todayConsumed } = summarizeDailyLogs(todayLogs);
+  const remainingKcal = Math.max(0, Math.round(effectiveTargets.calories - todayConsumed.calories));
+  const remainingProtein = Math.max(0, Math.round(effectiveTargets.protein - todayConsumed.protein));
 
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -42,29 +53,24 @@ export default function CoachChatScreen() {
   const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
 
   const flatListRef = useRef<FlatList<ChatMessage>>(null);
 
-  // 1. Paywall Gate Determination
+  // 1. Free Preview vs Live Pro/Coach-Linked Determination (mirrors Fix My Meal)
   const isFreeTier =
     tier === "free" ||
     (!hasProAccess && (profile?.subscription_status === "free" || !profile?.subscription_status));
   const isLinkedToCoach = Boolean(profile?.trainer_id) || isTrainerLinked;
-  const isGated = Boolean(profile && isFreeTier && !isLinkedToCoach);
+  const isFreePreview = Boolean(profile && isFreeTier && !isLinkedToCoach);
+  const enhancedEnabled = Boolean((profile as any)?.enhanced_coach_context_enabled);
 
-  // Enforce Paywall Gate redirect
+  // 2. Session & History Initialization (Pro / Coach-linked only)
   useEffect(() => {
-    if (!profile) return;
-
-    if (isGated) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
-      router.replace("/subscription" as any);
+    if (!profile?.id || isFreePreview) {
+      setIsLoadingHistory(false);
+      return;
     }
-  }, [profile, isGated, router]);
-
-  // 2. Session & History Initialization
-  useEffect(() => {
-    if (!profile?.id || isGated) return;
 
     let isMounted = true;
 
@@ -151,7 +157,7 @@ export default function CoachChatScreen() {
     return () => {
       isMounted = false;
     };
-  }, [profile, isGated]);
+  }, [profile, isFreePreview]);
 
   const scrollToBottom = useCallback((animated = true) => {
     requestAnimationFrame(() => {
@@ -178,10 +184,15 @@ export default function CoachChatScreen() {
     scrollToBottom(true);
 
     try {
+      const enhancedContext = enhancedEnabled
+        ? await buildLocalHealthRagSnapshot(profile.id, profile.step_goal ?? 10000)
+        : undefined;
+
       const { data, error } = await supabase.functions.invoke("ai-coach-chat", {
         body: {
           session_id: sessionId,
           message: trimmed,
+          ...(enhancedContext ? { enhanced_context: enhancedContext } : {}),
         },
       });
 
@@ -247,13 +258,38 @@ export default function CoachChatScreen() {
     };
   }, [scrollToBottom]);
 
-  if (!profile || isGated) {
+  if (!profile) {
     return (
       <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.background }}>
         <ActivityIndicator size="large" color={colors.primary} />
       </View>
     );
   }
+
+  const handleToggleEnhancedContext = async (nextVal: boolean) => {
+    if (!profile?.id) return;
+    await supabase
+      .from("profiles")
+      .update({
+        enhanced_coach_context_enabled: nextVal,
+        enhanced_coach_context_consented_at: nextVal ? new Date().toISOString() : null,
+      } as any)
+      .eq("id", profile.id);
+    await refreshProfile();
+  };
+
+  const previewMessages: ChatMessage[] = [
+    {
+      id: "preview-user",
+      role: "user",
+      content: `I have ${remainingKcal} kcal and ${remainingProtein}g protein left for Supper after today's lower-body session. What can I grab from Tesco or cook in 10 minutes?`,
+    },
+    {
+      id: "preview-assistant",
+      role: "assistant",
+      content: `### Evening Supper Strategy (${remainingKcal} kcal · ${remainingProtein}g Protein Left)\n\nOn a training day with **45m Strength** logged, prioritising a fast-digesting, high-protein supper supports overnight recovery without overshooting your fat ceiling.\n\n**1. MacroStack Recipe (10 min prep)**\n- **Lemon & Herb Chicken Pittas**: 180g grilled chicken breast, 1 wholemeal pitta (60g), 40g 0% Greek yoghurt tzatziki, cucumber & rocket — **445 kcal · 49g P · 42g C · 7g F**\n\n**2. UK Supermarket Grab-and-Go (Tesco)**\n- **Tesco Finest Chargrilled Chicken Breast Slices (160g pack)** + **250g pouch Microwave Wholegrain Rice (half pack, 125g)** + **150g Skyr Natural Yoghurt** — **460 kcal · 52g P · 41g C · 6g F**`,
+    },
+  ];
 
   const renderItem = ({ item }: { item: ChatMessage }) => {
     const isUser = item.role === "user";
@@ -364,7 +400,48 @@ export default function CoachChatScreen() {
           </Text>
         </View>
 
-        <View style={styles.backButton} />
+        <TouchableOpacity
+          onPress={() => {
+            if (isFreePreview) return;
+            if (enhancedEnabled) void handleToggleEnhancedContext(false);
+            else setConsentOpen(true);
+          }}
+          activeOpacity={0.8}
+          style={{
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: 999,
+            backgroundColor: enhancedEnabled && !isFreePreview ? colors.primarySoft : colors.surfaceSubtle,
+            borderWidth: 1,
+            borderColor: enhancedEnabled && !isFreePreview ? colors.primary : colors.borderSubtle,
+          }}
+        >
+          <Text style={{ fontSize: 10, fontWeight: "800", color: enhancedEnabled && !isFreePreview ? colors.primaryText : colors.textMuted }}>
+            {isFreePreview ? "PREVIEW" : enhancedEnabled ? "CONTEXT ON" : "CONTEXT OFF"}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Live Context Ribbon */}
+      <View style={{ backgroundColor: colors.surfaceSubtle, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle, paddingHorizontal: 14, paddingVertical: 8, flexDirection: "row", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+        <View style={{ backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
+          <Text style={{ fontSize: 11, fontWeight: "700", color: colors.primaryText }}>
+            {remainingKcal} kcal · {remainingProtein}g Pro left today
+          </Text>
+        </View>
+        {isFreePreview && (
+          <>
+            <View style={{ backgroundColor: colors.card, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
+              <Text style={{ fontSize: 11, fontWeight: "600", color: colors.textSecondary }}>Sample: 8,420 steps</Text>
+            </View>
+            <View style={{ backgroundColor: colors.card, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
+              <Text style={{ fontSize: 11, fontWeight: "600", color: colors.textSecondary }}>45m Strength</Text>
+            </View>
+            <View style={{ backgroundColor: colors.card, borderColor: colors.borderSubtle, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 }}>
+              <Text style={{ fontSize: 11, fontWeight: "600", color: colors.textSecondary }}>7h 20m Sleep</Text>
+            </View>
+          </>
+        )}
       </View>
 
       {/* Messages */}
@@ -378,10 +455,10 @@ export default function CoachChatScreen() {
       ) : (
         <FlatList
           ref={flatListRef}
-          data={messages}
+          data={isFreePreview ? previewMessages : messages}
           keyExtractor={(item) => item.id}
           renderItem={renderItem}
-          ListFooterComponent={renderFooter}
+          ListFooterComponent={isFreePreview ? undefined : renderFooter}
           contentContainerStyle={[
             styles.listContent,
             { paddingBottom: 16 },
@@ -392,51 +469,111 @@ export default function CoachChatScreen() {
         />
       )}
 
-      {/* Input Bar */}
-      <View
-        style={[
-          styles.inputContainer,
-          {
+      {/* Input Bar / Locked Pro Preview CTA */}
+      {isFreePreview ? (
+        <View
+          style={{
             backgroundColor: colors.surface,
+            borderTopWidth: 1,
             borderTopColor: colors.borderSubtle,
-            paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 12),
-          },
-        ]}
-      >
-        <TextInput
-          style={[
-            styles.input,
-            {
-              backgroundColor: isDark ? "#27272a" : "#f1f5f9",
-              color: colors.text,
-            },
-          ]}
-          placeholder="Ask your coach anything..."
-          placeholderTextColor={colors.textMuted}
-          value={inputText}
-          onChangeText={setInputText}
-          multiline
-          maxLength={1000}
-          editable={!isSending}
-        />
-        <TouchableOpacity
-          style={[
-            styles.sendButton,
-            {
-              backgroundColor: inputText.trim() && !isSending ? colors.primary : colors.border,
-            },
-          ]}
-          onPress={handleSendMessage}
-          disabled={!inputText.trim() || isSending}
-          activeOpacity={0.8}
+            paddingHorizontal: 16,
+            paddingTop: 12,
+            paddingBottom: Math.max(insets.bottom, 14),
+            gap: 10,
+          }}
         >
-          {isSending ? (
-            <ActivityIndicator size="small" color="#ffffff" />
-          ) : (
-            <Ionicons name="arrow-up" size={20} color="#ffffff" />
-          )}
-        </TouchableOpacity>
-      </View>
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              backgroundColor: colors.surfaceSubtle,
+              borderColor: colors.borderSubtle,
+              borderWidth: 1,
+              borderRadius: 16,
+              paddingHorizontal: 14,
+              height: 44,
+            }}
+          >
+            <Text style={{ color: colors.textMuted, fontSize: 13 }}>
+              Ask your coach about macros, slots or swaps...
+            </Text>
+            <View style={{ backgroundColor: colors.primarySoft, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2 }}>
+              <Text style={{ color: colors.primaryText, fontSize: 10, fontWeight: "800" }}>PRO ONLY</Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            onPress={() => router.push("/subscription" as any)}
+            activeOpacity={0.85}
+            style={{
+              height: 48,
+              borderRadius: 14,
+              backgroundColor: colors.primary,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Text style={{ color: isDark ? colors.background : colors.onPrimary, fontSize: 14, fontWeight: "800" }}>
+              Unlock Pro Coach — £9.99/mo
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.inputContainer,
+            {
+              backgroundColor: colors.surface,
+              borderTopColor: colors.borderSubtle,
+              paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 12),
+            },
+          ]}
+        >
+          <TextInput
+            style={[
+              styles.input,
+              {
+                backgroundColor: isDark ? "#27272a" : "#f1f5f9",
+                color: colors.text,
+              },
+            ]}
+            placeholder="Ask your coach anything..."
+            placeholderTextColor={colors.textMuted}
+            value={inputText}
+            onChangeText={setInputText}
+            multiline
+            maxLength={1000}
+            editable={!isSending}
+          />
+          <TouchableOpacity
+            style={[
+              styles.sendButton,
+              {
+                backgroundColor: inputText.trim() && !isSending ? colors.primary : colors.border,
+              },
+            ]}
+            onPress={handleSendMessage}
+            disabled={!inputText.trim() || isSending}
+            activeOpacity={0.8}
+          >
+            {isSending ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Ionicons name="arrow-up" size={20} color="#ffffff" />
+            )}
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <ConsentDisclosureModal
+        visible={consentOpen}
+        mode="enhanced_context"
+        onCancel={() => setConsentOpen(false)}
+        onConfirm={() => {
+          setConsentOpen(false);
+          void handleToggleEnhancedContext(true);
+        }}
+      />
     </KeyboardAvoidingView>
   );
 }

@@ -107,17 +107,30 @@ const RecipeGridItem = memo(function RecipeGridItem({
             </View>
           )}
 
-          {typeof recipe.similarity === "number" && recipe.similarity > 0 && (
-            <View style={[styles.cookTimeTag, { right: 8, left: undefined, backgroundColor: colors.primary }]}>
-              <Ionicons name="checkmark-circle-outline" size={11} color="#ffffff" />
-              <Text style={[styles.cookTimeTagText, { color: "#ffffff", fontWeight: "800", marginLeft: 3 }]}>
-                {Math.round(recipe.similarity * 100)}% Match
-              </Text>
-            </View>
-          )}
+          {(() => {
+            const displayMatchPct =
+              typeof recipe.matchScore === "number" && recipe.matchScore > 0
+                ? Math.round(recipe.matchScore)
+                : typeof recipe.similarity === "number" && recipe.similarity > 0
+                ? Math.round(recipe.similarity * 100)
+                : 0;
+            return displayMatchPct > 0 ? (
+              <View style={[styles.cookTimeTag, { right: 8, left: undefined, backgroundColor: colors.primary }]}>
+                <Ionicons name="checkmark-circle-outline" size={11} color="#ffffff" />
+                <Text style={[styles.cookTimeTagText, { color: "#ffffff", fontWeight: "800", marginLeft: 3 }]}>
+                  {displayMatchPct}% Match
+                </Text>
+              </View>
+            ) : null;
+          })()}
         </View>
 
         <View style={styles.cardContent}>
+          {recipe.is_coach_curated ? (
+            <View style={{ alignSelf: "flex-start", backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, marginBottom: 4 }}>
+              <Text style={{ fontSize: 10, fontWeight: "700", color: colors.primaryText }}>Coach Pick</Text>
+            </View>
+          ) : null}
           <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
             {recipe.title}
           </Text>

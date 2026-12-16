@@ -8,9 +8,13 @@ import {
   View,
 } from "react-native";
 
+import { FONT_FAMILY } from "../constants/Typography";
+import { useTheme } from "../ctx/ThemeContext";
+import { computeSafeMaxFontScale } from "./ui/AppText";
+
 export interface CustomAlertButton {
   text: string;
-  onPress?: () => void;
+  onPress?: () => void | Promise<void>;
   style?: "default" | "cancel" | "destructive";
 }
 
@@ -84,6 +88,9 @@ export function CustomAlert({
   buttonText = "OK",
   onClose,
 }: CustomAlertProps) {
+  const { colors, scaledFont, textScaleMultiplier } = useTheme();
+  const maxFont = computeSafeMaxFontScale(textScaleMultiplier);
+
   const resolvedButtons: CustomAlertButton[] =
     buttons && buttons.length > 0
       ? buttons
@@ -93,27 +100,47 @@ export function CustomAlert({
     <Modal
       transparent
       animationType="fade"
+      statusBarTranslucent
       visible={visible}
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
         <Pressable style={styles.backdrop} onPress={onClose} />
         <View
-          style={styles.card}
-          className="w-full max-w-sm rounded-3xl p-6 border bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 shadow-xl items-center"
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.cardBorder,
+            },
+          ]}
         >
           {Boolean(title) && (
             <Text
-              style={styles.title}
-              className="text-lg font-extrabold text-center text-zinc-900 dark:text-white mb-2"
+              maxFontSizeMultiplier={maxFont}
+              style={[
+                styles.title,
+                {
+                  color: colors.text,
+                  fontSize: scaledFont(18),
+                  lineHeight: scaledFont(24),
+                },
+              ]}
             >
               {title}
             </Text>
           )}
           {Boolean(message) && (
             <Text
-              style={styles.message}
-              className="text-sm leading-5 text-center text-zinc-600 dark:text-zinc-300 mb-5"
+              maxFontSizeMultiplier={maxFont}
+              style={[
+                styles.message,
+                {
+                  color: colors.textSecondary,
+                  fontSize: scaledFont(14),
+                  lineHeight: scaledFont(21),
+                },
+              ]}
             >
               {message}
             </Text>
@@ -129,34 +156,50 @@ export function CustomAlert({
               const isCancel = btn.style === "cancel";
               const isDestructive = btn.style === "destructive";
 
-              let btnClass = "bg-brand-600 dark:bg-brand-500";
-              let textClass = "text-white";
-
-              if (isCancel) {
-                btnClass = "bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700";
-                textClass = "text-zinc-700 dark:text-zinc-300";
-              } else if (isDestructive) {
-                btnClass = "bg-red-600 dark:bg-red-500";
-                textClass = "text-white";
-              }
+              const btnBg = isCancel
+                ? colors.surfaceSubtle
+                : isDestructive
+                ? colors.destructive
+                : colors.primary;
+              const btnBorder = isCancel ? colors.borderSubtle : btnBg;
+              const btnTextColor = isCancel
+                ? colors.textSecondary
+                : isDestructive
+                ? "#ffffff"
+                : colors.onPrimary;
 
               return (
                 <TouchableOpacity
                   key={`${btn.text}-${index}`}
                   style={[
                     styles.button,
+                    {
+                      backgroundColor: btnBg,
+                      borderColor: btnBorder,
+                      borderWidth: isCancel ? 1 : 0,
+                    },
                     resolvedButtons.length <= 2 && { flex: 1 },
                   ]}
-                  className={`${btnClass} rounded-xl py-3 px-4 items-center justify-center`}
                   activeOpacity={0.8}
                   onPress={() => {
+                    const handler = btn.onPress;
                     onClose();
-                    btn.onPress?.();
+                    if (handler) {
+                      setTimeout(() => {
+                        void handler();
+                      }, 0);
+                    }
                   }}
                 >
                   <Text
-                    style={styles.buttonText}
-                    className={`${textClass} font-bold text-sm`}
+                    maxFontSizeMultiplier={maxFont}
+                    style={[
+                      styles.buttonText,
+                      {
+                        color: btnTextColor,
+                        fontSize: scaledFont(14),
+                      },
+                    ]}
                   >
                     {btn.text}
                   </Text>
@@ -175,37 +218,41 @@ export default CustomAlert;
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.75)",
+    backgroundColor: "rgba(0, 0, 0, 0.72)",
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 24,
   },
   backdrop: {
-    ...StyleSheet.absoluteFill,
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
   },
   card: {
     width: "100%",
     maxWidth: 360,
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 24,
     padding: 22,
     alignItems: "center",
     shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.4,
+    shadowRadius: 18,
+    elevation: 12,
+    zIndex: 2,
   },
   title: {
-    fontSize: 18,
-    fontWeight: "800",
-    marginBottom: 10,
+    fontFamily: FONT_FAMILY.extrabold,
+    marginBottom: 8,
     textAlign: "center",
     letterSpacing: -0.3,
   },
   message: {
-    fontSize: 14,
-    lineHeight: 22,
+    fontFamily: FONT_FAMILY.regular,
     marginBottom: 22,
     textAlign: "center",
   },
@@ -218,15 +265,15 @@ const styles = StyleSheet.create({
     flexDirection: "column",
   },
   button: {
-    borderRadius: 12,
+    borderRadius: 14,
+    minHeight: 46,
     paddingVertical: 12,
     paddingHorizontal: 16,
     alignItems: "center",
     justifyContent: "center",
   },
   buttonText: {
-    fontSize: 14,
-    fontWeight: "700",
+    fontFamily: FONT_FAMILY.extrabold,
     letterSpacing: 0.2,
   },
 });

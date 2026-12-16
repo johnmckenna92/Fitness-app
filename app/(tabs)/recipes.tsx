@@ -16,7 +16,12 @@ import Toast from "react-native-toast-message";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { CustomAlert } from "../../components/CustomAlert";
 import { EmptyState } from "../../components/EmptyState";
+import { AppText } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
+import {
+  getCalibrationEligibility,
+  snoozeCalibrationWeek,
+} from "../../services/tasteCalibrationService";
 import {
   RecipeCatalogSkeleton,
   RecipeSwipeSkeleton,
@@ -130,6 +135,13 @@ export default function RecipesCatalogScreen() {
   const { effectiveTargets: dailyTargets } = useDailyBlueprint();
   const dietaryPreferences = profile?.dietary_preferences ?? null;
   const hardExclusions = profile?.hard_exclusions ?? null;
+  const dietaryKey = JSON.stringify(dietaryPreferences ?? null);
+  const exclusionsKey = JSON.stringify(hardExclusions ?? null);
+  const mealsPerDay = profile?.meals_per_day || 3;
+
+  useEffect(() => {
+    catalogPoolRef.current = [];
+  }, [dietaryKey, exclusionsKey]);
 
   const buildSortOptions = useCallback(
     (prefs: UserPreferences | null, overrideDietary?: string | null): RecipeSortOptions => ({
@@ -139,19 +151,30 @@ export default function RecipesCatalogScreen() {
         targetProtein: dailyTargets.protein,
         targetCarbs: dailyTargets.carbs,
         targetFats: dailyTargets.fats,
-        mealsPerDay: profile?.meals_per_day || 3,
+        mealsPerDay,
       },
       dietaryPreferences: overrideDietary || dietaryPreferences || null,
       hardExclusions,
       isPro: hasProAccess,
       strictDietaryFilter: true,
     }),
-    [dailyTargets, dietaryPreferences, hardExclusions, hasProAccess, profile?.meals_per_day]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      dailyTargets.calories,
+      dailyTargets.protein,
+      dailyTargets.carbs,
+      dailyTargets.fats,
+      dietaryKey,
+      exclusionsKey,
+      hasProAccess,
+      mealsPerDay,
+    ]
   );
 
   const isFetchingMoreRef = useRef(false);
   const isLoadingRef = useRef(false);
   const hasAttemptedDeckLoadRef = useRef(false);
+  const catalogRequestIdRef = useRef(0);
 
   // Subscription & Daily Swipe Limit State
   const [swipeStatus, setSwipeStatus] = useState<SwipeLimitStatus | null>(null);
@@ -168,8 +191,12 @@ export default function RecipesCatalogScreen() {
         setBookmarkedRecipes([]);
         return;
       }
-      AsyncStorage.getItem(`@taste_engine_calibrated_${profile.id}`).then((val) => {
-        setShowTasteCta(val !== "completed" && val !== "true");
+      void getCalibrationEligibility({
+        userId: profile.id,
+        dietaryPreferences: profile.dietary_preferences,
+        hardExclusions: profile.hard_exclusions,
+      }).then(({ eligible }) => {
+        setShowTasteCta(eligible);
       });
       void loadBookmarkedRecipes(profile.id).then(setBookmarkedRecipes);
     }, [profile])
@@ -192,6 +219,7 @@ export default function RecipesCatalogScreen() {
   // 1. Hydrate Catalog (24h lazy local cache for instant default feed)
   const loadCatalog = useCallback(
     async (targetPage: number, currentFilters: FilterState, isRefresh = false) => {
+      const requestId = ++catalogRequestIdRef.current;
       const isReset = targetPage === 0;
       const isDefaultFeed =
         !currentFilters.mealType &&
@@ -201,6 +229,7 @@ export default function RecipesCatalogScreen() {
 
       if (isReset && !isRefresh && isDefaultFeed && profile?.id) {
         const cached = await getCachedRecipes(profile.id);
+        if (requestId !== catalogRequestIdRef.current) return;
         if (cached && cached.length > 0) {
           catalogPoolRef.current = cached;
           setRecipes(cached);
@@ -225,6 +254,7 @@ export default function RecipesCatalogScreen() {
 
       try {
         const prefs = await getUserPreferences(profile?.id);
+        if (requestId !== catalogRequestIdRef.current) return;
         setUserPrefs(prefs);
         const sortOptions = buildSortOptions(prefs, currentFilters.dietaryPreference || null);
 
@@ -237,6 +267,8 @@ export default function RecipesCatalogScreen() {
           sortOptions,
         });
 
+        if (requestId !== catalogRequestIdRef.current) return;
+
         if (result.error) {
           setCatalogError(result.error);
           setAlert({
@@ -248,33 +280,57 @@ export default function RecipesCatalogScreen() {
           setCatalogError(null);
         }
 
+        const dedupeList = (items: Recipe[]) => {
+          const map = new Map<string, Recipe>();
+          for (const item of items) {
+            map.set(String(item.id), item);
+          }
+          return Array.from(map.values());
+        };
+
         if (isReset) {
-          setRecipes(result.data);
+          const uniqueData = dedupeList(result.data);
+          setRecipes(uniqueData);
           setPage(0);
-          if (result.data.length > 0) {
+          if (uniqueData.length > 0) {
             const existingMap = new Map(catalogPoolRef.current.map((r) => [String(r.id), r]));
-            for (const r of result.data) existingMap.set(String(r.id), r);
+            for (const r of uniqueData) existingMap.set(String(r.id), r);
             catalogPoolRef.current = Array.from(existingMap.values());
           }
-          if (isDefaultFeed && !result.error && result.data.length > 0 && profile?.id) {
-            await setCachedRecipes(profile.id, result.data);
+          if (isDefaultFeed && !result.error && uniqueData.length > 0 && profile?.id) {
+            await setCachedRecipes(profile.id, uniqueData);
           }
+          setHasMore(result.hasMore);
         } else {
-          setRecipes((prev) => [...prev, ...result.data]);
+          let addedCount = 0;
+          setRecipes((prev) => {
+            const existingMap = new Map(prev.map((r) => [String(r.id), r]));
+            const beforeSize = existingMap.size;
+            for (const r of result.data) {
+              if (!existingMap.has(String(r.id))) {
+                existingMap.set(String(r.id), r);
+              }
+            }
+            addedCount = existingMap.size - beforeSize;
+            return Array.from(existingMap.values());
+          });
+          setHasMore(result.hasMore && addedCount > 0);
         }
-
-        setHasMore(result.hasMore);
       } catch (error) {
-        console.error('[Profile Fetch Error]:', error);
-        setIsLoading(false);
+        if (requestId === catalogRequestIdRef.current) {
+          console.error('[Profile Fetch Error]:', error);
+          setIsLoading(false);
+        }
       } finally {
-        setIsLoading(false);
-        setIsFetchingMore(false);
-        isLoadingRef.current = false;
-        isFetchingMoreRef.current = false;
+        if (requestId === catalogRequestIdRef.current) {
+          setIsLoading(false);
+          setIsFetchingMore(false);
+          isLoadingRef.current = false;
+          isFetchingMoreRef.current = false;
+        }
       }
     },
-    [buildSortOptions, profile]
+    [buildSortOptions, profile?.id]
   );
 
   const handleRefresh = useCallback(async () => {
@@ -288,6 +344,7 @@ export default function RecipesCatalogScreen() {
 
   // Debounced catalog refresh on filter changes (prevents network flooding)
   useEffect(() => {
+    setPage(0);
     const handler = setTimeout(() => {
       loadCatalog(0, filters);
     }, 250);
@@ -561,7 +618,7 @@ export default function RecipesCatalogScreen() {
         <View style={[s.headerActions, { marginLeft: 8 }]}>
           <TouchableOpacity
             style={[s.btn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
-            onPress={() => router.push("/(tabs)/profile/nutritional-targets" as any)}
+            onPress={() => router.push("/(tabs)/profile/dietary-allergens" as any)}
             accessibilityLabel="Dietary Preferences"
             accessibilityRole="button"
           >
@@ -591,9 +648,7 @@ export default function RecipesCatalogScreen() {
       </View>
 
       {showTasteCta && (
-        <TouchableOpacity
-          activeOpacity={0.85}
-          onPress={() => router.push("/(onboarding)/taste-profile" as any)}
+        <View
           style={[
             s.tasteCtaBar,
             {
@@ -602,23 +657,41 @@ export default function RecipesCatalogScreen() {
             },
           ]}
         >
-          <View style={s.tasteCtaLeft}>
-            <View style={[s.tasteCtaIcon, { backgroundColor: colors.primaryLight + "25" }]}>
-              <Ionicons name="flame-outline" size={15} color={colors.primaryDark} />
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => router.push("/(onboarding)/taste-profile?mode=weekly" as any)}
+            style={s.tasteCtaLeft}
+          >
+            <View style={[s.tasteCtaIcon, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="flame-outline" size={15} color={colors.primaryText} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[s.tasteCtaTitle, { color: colors.text }]} numberOfLines={1}>
-                Personalise Your Recommendations
-              </Text>
-              <Text style={[s.tasteCtaSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                Calibrate your Taste Profile in 10 quick swipes
-              </Text>
+              <AppText style={[s.tasteCtaTitle, { color: colors.text }]} numberOfLines={1}>
+                Weekly Taste Check-In
+              </AppText>
+              <AppText style={[s.tasteCtaSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                5 quick swipes to refine your recommendations
+              </AppText>
             </View>
+          </TouchableOpacity>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <TouchableOpacity
+              onPress={() => {
+                setShowTasteCta(false);
+                if (profile?.id) void snoozeCalibrationWeek(profile.id);
+              }}
+              style={{ paddingHorizontal: 8, paddingVertical: 6 }}
+            >
+              <AppText style={{ fontSize: 12, fontWeight: "700", color: colors.textMuted }}>Later</AppText>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => router.push("/(onboarding)/taste-profile?mode=weekly" as any)}
+              style={[s.tasteCtaPill, { backgroundColor: colors.primary }]}
+            >
+              <AppText style={[s.tasteCtaPillText, { color: colors.onPrimary }]}>Start (5)</AppText>
+            </TouchableOpacity>
           </View>
-          <View style={[s.tasteCtaPill, { backgroundColor: colors.primary }]}>
-            <Text style={s.tasteCtaPillText}>Calibrate</Text>
-          </View>
-        </TouchableOpacity>
+        </View>
       )}
 
       {mode === "swipe" && (

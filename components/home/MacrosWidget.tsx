@@ -189,28 +189,6 @@ export default function MacrosWidget({ showRemaining = true, variant = "ring" }:
           );
         })}
       </View>
-
-      <TouchableOpacity
-        activeOpacity={0.85}
-        onPress={(e) => {
-          e.stopPropagation();
-          router.push("/(tabs)/log-food" as any);
-        }}
-        style={[
-          styles.logFoodCta,
-          { backgroundColor: colors.primary },
-        ]}
-      >
-        <Plus size={16} color={isDark ? colors.background : "#ffffff"} />
-        <Text
-          style={[
-            styles.logFoodCtaText,
-            { color: isDark ? colors.background : "#ffffff" },
-          ]}
-        >
-          Log Food
-        </Text>
-      </TouchableOpacity>
       </TouchableOpacity>
     </>
   );

@@ -1,11 +1,19 @@
-import React, { useState } from "react";
-import { Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Toast from "react-native-toast-message";
 import { FONT_FAMILY } from "../constants/Typography";
+import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
+import {
+  fetchPlayProProduct,
+  openPlaySubscriptionManagement,
+  purchasePlayProSubscription,
+  restorePlayPurchases,
+} from "../services/playBillingService";
 import { formatTrialExpiryUk } from "../utils/entitlements";
 
 interface TierPlan {
@@ -56,9 +64,26 @@ const CANONICAL_TIERS: TierPlan[] = [
 export default function SubscriptionScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { refreshProfile, profile } = useAuth();
   const { colors, isDark } = useTheme();
   const { isActiveTrainerLinked, tier: currentTier, isTrial, trialEndsAt } = useEntitlements();
   const [inlineError, setInlineError] = useState<string | null>(null);
+  const [isPurchasing, setIsPurchasing] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
+  const [storePrice, setStorePrice] = useState<string>("£9.99");
+
+  useEffect(() => {
+    if (Platform.OS !== "android" || isActiveTrainerLinked) return;
+    let active = true;
+    fetchPlayProProduct().then((info) => {
+      if (active && info?.localizedPrice) {
+        setStorePrice(info.localizedPrice);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isActiveTrainerLinked]);
 
   const handleClose = () => {
     if (router.canGoBack()) router.back();
@@ -66,18 +91,49 @@ export default function SubscriptionScreen() {
   };
 
   const handleUpgrade = async () => {
-    if (isActiveTrainerLinked) return;
+    if (isActiveTrainerLinked || isPurchasing) return;
     setInlineError(null);
-    const portalUrl = "https://macrostack.co.uk/pricing";
+    if (Platform.OS !== "android") {
+      setInlineError("In-app upgrades on this platform are managed via your App Store or web account.");
+      return;
+    }
+
+    setIsPurchasing(true);
     try {
-      const supported = await Linking.canOpenURL(portalUrl);
-      if (supported) {
-        await Linking.openURL(portalUrl);
-      } else {
-        setInlineError("Please complete your upgrade on the MacroStack web portal (macrostack.co.uk).");
+      const result = await purchasePlayProSubscription();
+      if (result.ok) {
+        await refreshProfile();
+        Toast.show({
+          type: "success",
+          text1: "Pro Unlocked",
+          text2: "Your MacroStack Pro membership is now active.",
+        });
+      } else if (!result.cancelled && result.message) {
+        setInlineError(result.message);
       }
-    } catch {
-      setInlineError("Please complete your upgrade on the MacroStack web portal (macrostack.co.uk).");
+    } finally {
+      setIsPurchasing(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    if (isActiveTrainerLinked || isRestoring) return;
+    setInlineError(null);
+    setIsRestoring(true);
+    try {
+      const result = await restorePlayPurchases();
+      if (result.ok) {
+        await refreshProfile();
+        Toast.show({
+          type: "success",
+          text1: "Purchases Restored",
+          text2: "Your Pro subscription has been restored.",
+        });
+      } else if (result.message) {
+        setInlineError(result.message);
+      }
+    } finally {
+      setIsRestoring(false);
     }
   };
 
@@ -156,7 +212,9 @@ export default function SubscriptionScreen() {
                       <Text style={[styles.tierDescription, { color: colors.textSecondary }]}>{tierItem.description}</Text>
                     </View>
                     <View style={styles.priceContainer}>
-                      <Text style={[styles.priceAmount, { color: colors.text }]}>{tierItem.price}</Text>
+                      <Text style={[styles.priceAmount, { color: colors.text }]}>
+                        {tierItem.id === "pro" ? storePrice : tierItem.price}
+                      </Text>
                       <Text style={[styles.pricePeriod, { color: colors.textMuted }]}>/{tierItem.period}</Text>
                     </View>
                   </View>
@@ -172,28 +230,68 @@ export default function SubscriptionScreen() {
                     ))}
                   </View>
                   {isCurrent ? (
-                    <View style={[styles.statusBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
-                      <Ionicons name="checkmark-circle" size={17} color={colors.primaryText} style={{ marginRight: 6 }} />
-                      <Text style={[styles.statusBtnText, { color: colors.textSecondary }]}>
-                        {showTrialStatus
-                          ? `Pro (Trial)${formattedTrialExpiry ? ` · Ends ${formattedTrialExpiry}` : ""}`
-                          : "Current Plan"}
-                      </Text>
+                    <View style={{ gap: 10 }}>
+                      <View style={[styles.statusBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
+                        <Ionicons name="checkmark-circle" size={17} color={colors.primaryText} style={{ marginRight: 6 }} />
+                        <Text style={[styles.statusBtnText, { color: colors.textSecondary }]}>
+                          {showTrialStatus
+                            ? `Pro (Trial)${formattedTrialExpiry ? ` · Ends ${formattedTrialExpiry}` : ""}`
+                            : "Current Plan"}
+                        </Text>
+                      </View>
+                      {tierItem.id === "pro" && Platform.OS === "android" && (profile as any)?.billing_provider === "google_play" && (
+                        <TouchableOpacity
+                          style={[styles.statusBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primaryBorder }]}
+                          onPress={() => void openPlaySubscriptionManagement()}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={[styles.statusBtnText, { color: colors.primaryText }]}>
+                            Manage Subscription in Google Play
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   ) : tierItem.id === "free" ? (
                     <View style={[styles.statusBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                       <Text style={[styles.statusBtnText, { color: colors.textMuted }]}>Base Plan</Text>
                     </View>
                   ) : (
-                    <TouchableOpacity
-                      style={[styles.actionBtn, { backgroundColor: isDark ? colors.primary : colors.primaryDark }]}
-                      onPress={handleUpgrade}
-                      activeOpacity={0.85}
-                    >
-                      <Text style={[styles.actionBtnText, { color: isDark ? colors.background : colors.surface }]}>
-                        Upgrade on Web Portal — {tierItem.price}/mo
-                      </Text>
-                    </TouchableOpacity>
+                    <View style={{ gap: 10 }}>
+                      <TouchableOpacity
+                        style={[
+                          styles.actionBtn,
+                          { backgroundColor: isDark ? colors.primary : colors.primaryDark },
+                          isPurchasing && styles.btnDisabled,
+                        ]}
+                        onPress={handleUpgrade}
+                        disabled={isPurchasing || isRestoring}
+                        activeOpacity={0.85}
+                      >
+                        {isPurchasing ? (
+                          <ActivityIndicator size="small" color={isDark ? colors.background : colors.surface} />
+                        ) : (
+                          <Text style={[styles.actionBtnText, { color: isDark ? colors.background : colors.surface }]}>
+                            Unlock Pro — {storePrice}/mo
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                      {Platform.OS === "android" && (
+                        <TouchableOpacity
+                          style={[styles.statusBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                          onPress={handleRestore}
+                          disabled={isPurchasing || isRestoring}
+                          activeOpacity={0.8}
+                        >
+                          {isRestoring ? (
+                            <ActivityIndicator size="small" color={colors.textSecondary} />
+                          ) : (
+                            <Text style={[styles.statusBtnText, { color: colors.textSecondary }]}>
+                              Restore Purchases
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                      )}
+                    </View>
                   )}
                 </View>
               );
