@@ -12,8 +12,8 @@ import {
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
+import { triggerHaptic } from "../../utils/haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { useAuth } from "../../ctx/AuthContext";
@@ -101,9 +101,7 @@ export default function ImportOcrModal() {
 
   const checkPaywall = async (): Promise<boolean> => {
     if (isQuotaExhausted) {
-      try {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      } catch {}
+      triggerHaptic("warning");
       if (shouldShowPaywall()) {
         router.push("/subscription" as any);
       } else {
@@ -179,9 +177,7 @@ export default function ImportOcrModal() {
           return combined.slice(0, 5);
         });
 
-        try {
-          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        } catch {}
+        triggerHaptic("light");
       }
     } catch (pickerErr: any) {
       showAppAlert(
@@ -193,9 +189,7 @@ export default function ImportOcrModal() {
 
   const handleRemoveImage = (indexToRemove: number) => {
     setSelectedImages((prev) => prev.filter((_, idx) => idx !== indexToRemove));
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {}
+    triggerHaptic("light");
   };
 
   const handleAnalyze = async () => {
@@ -380,9 +374,7 @@ export default function ImportOcrModal() {
           .eq("id", profile.id);
       }
 
-      try {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch {}
+      triggerHaptic("success");
 
       const newRecipeId = inserted?.id ?? generatedId;
 
@@ -676,7 +668,7 @@ export default function ImportOcrModal() {
           ]}
           onPress={() => {
             setAgreeToShareCommunity((prev) => !prev);
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            triggerHaptic("light");
           }}
           activeOpacity={0.8}
         >

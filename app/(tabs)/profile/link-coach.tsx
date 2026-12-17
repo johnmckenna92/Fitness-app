@@ -1,7 +1,6 @@
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
-import Toast from "react-native-toast-message";
 import { TrainerConsentModal } from "../../../components/profile/TrainerConsentModal";
 import { AppText } from "../../../components/ui/AppText";
 import { ScreenHeader } from "../../../components/ui/ScreenHeader";
@@ -19,11 +18,13 @@ export default function LinkCoachScreen() {
   const [consentModalVisible, setConsentModalVisible] = useState(false);
   const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(null);
   const [isLinking, setIsLinking] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
 
   const handleLinkCoach = () => {
+    setCodeError(null);
     const cleanSuffix = inviteCode.replace(/^MS-/i, "").replace(/[^A-Za-z0-9]/g, "").toUpperCase().trim();
     if (!cleanSuffix || cleanSuffix.length < 5 || cleanSuffix.length > 12) {
-      Toast.show({ type: "error", text1: "Invalid Code", text2: "Please enter a valid coach invite code (e.g., MS-AB12CD34)." });
+      setCodeError("Please enter a valid coach invite code (e.g. MS-AB12CD34).");
       return;
     }
     setPendingInviteCode(`MS-${cleanSuffix}`);
@@ -35,6 +36,7 @@ export default function LinkCoachScreen() {
     const userId = session?.user?.id;
     if (!fullCode || !userId) return;
     const consentedAt = new Date().toISOString();
+    setCodeError(null);
     try {
       setIsLinking(true);
       const { error } = await supabase.rpc("consume_trainer_invite", {
@@ -51,7 +53,8 @@ export default function LinkCoachScreen() {
       triggerSaveTick();
       router.replace("/(tabs)/profile/my-coach" as any);
     } catch (err: any) {
-      Toast.show({ type: "error", text1: "Link Failed", text2: err?.message || "Could not link to coach." });
+      setConsentModalVisible(false);
+      setCodeError(err?.message || "Could not link to coach.");
     } finally {
       setIsLinking(false);
     }
@@ -60,7 +63,7 @@ export default function LinkCoachScreen() {
   const handleDeclineConsent = () => {
     setConsentModalVisible(false);
     setPendingInviteCode(null);
-    Toast.show({ type: "info", text1: "Link Cancelled", text2: "Coach linkage requires data-sharing consent." });
+    setCodeError("Coach linkage requires data-sharing consent.");
   };
 
   return (
@@ -82,7 +85,15 @@ export default function LinkCoachScreen() {
           </View>
           <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>COACH INVITE CODE</AppText>
           <View style={styles.inputRow}>
-            <View style={[styles.lockedInputContainer, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}>
+            <View
+              style={[
+                styles.lockedInputContainer,
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: codeError ? colors.destructive : colors.inputBorder,
+                },
+              ]}
+            >
               <View style={[styles.prefixBadge, { backgroundColor: colors.primarySoft, borderRightColor: colors.borderSubtle }]}>
                 <AppText style={[styles.prefixText, { color: colors.primaryText }]}>MS-</AppText>
               </View>
@@ -91,13 +102,19 @@ export default function LinkCoachScreen() {
                 placeholder="XXXXXXXX"
                 placeholderTextColor={colors.textMuted}
                 value={inviteCode}
-                onChangeText={(text) => setInviteCode(text.replace(/^MS-/i, "").replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 12))}
+                onChangeText={(text) => {
+                  setInviteCode(text.replace(/^MS-/i, "").replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 12));
+                  if (codeError) setCodeError(null);
+                }}
                 autoCapitalize="characters"
                 autoCorrect={false}
                 maxLength={12}
               />
             </View>
           </View>
+          {codeError ? (
+            <AppText style={[styles.inlineError, { color: colors.destructive }]}>{codeError}</AppText>
+          ) : null}
           <TouchableOpacity style={[styles.submitBtn, { backgroundColor: colors.primary }, isLinking && { opacity: 0.65 }]} onPress={handleLinkCoach} disabled={isLinking} activeOpacity={0.85}>
             {isLinking ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <AppText style={[styles.submitBtnText, { color: colors.onPrimary }]}>Continue &amp; Review Consent</AppText>}
           </TouchableOpacity>
@@ -128,4 +145,5 @@ const styles = StyleSheet.create({
   lockedInput: { flex: 1, height: "100%", paddingHorizontal: 14, fontFamily: FONT_FAMILY.extrabold, fontSize: 15, letterSpacing: 1.2 },
   submitBtn: { height: 50, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
   submitBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 15 },
+  inlineError: { fontFamily: FONT_FAMILY.semibold, fontSize: 12.5, lineHeight: 17 },
 });

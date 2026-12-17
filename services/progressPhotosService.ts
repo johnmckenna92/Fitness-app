@@ -82,8 +82,28 @@ export interface UploadProgressPhotoParams {
   checkInDate: string; // YYYY-MM-DD
   angle: ProgressPhotoAngle;
   weightKg: number | null;
-  socialSharingConsent: boolean;
+  sharedWithTrainer?: boolean;
+  testimonialConsent?: boolean;
   requestId?: string | null;
+}
+
+export async function findExistingPhotoForDateAngle(
+  userId: string,
+  checkInDate: string,
+  angle: ProgressPhotoAngle
+): Promise<ProgressPhoto | null> {
+  const { data, error } = await (supabase as any)
+    .from("progress_photos")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("check_in_date", checkInDate)
+    .eq("angle", angle)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw error;
+  return (data as ProgressPhoto) ?? null;
 }
 
 export async function uploadProgressPhoto(
@@ -95,7 +115,8 @@ export async function uploadProgressPhoto(
     checkInDate,
     angle,
     weightKg,
-    socialSharingConsent,
+    sharedWithTrainer = false,
+    testimonialConsent = false,
     requestId,
   } = params;
 
@@ -120,6 +141,9 @@ export async function uploadProgressPhoto(
       ? Number(weightKg.toFixed(2))
       : null;
 
+  const effectiveShared = Boolean(sharedWithTrainer);
+  const effectiveTestimonial = effectiveShared ? Boolean(testimonialConsent) : false;
+
   const { data: inserted, error: insertErr } = await (supabase as any)
     .from("progress_photos")
     .insert({
@@ -129,8 +153,9 @@ export async function uploadProgressPhoto(
       angle,
       storage_path: storagePath,
       weight_kg: safeWeight,
-      social_sharing_consent: Boolean(socialSharingConsent),
-      social_consent_updated_at: socialSharingConsent ? new Date().toISOString() : null,
+      shared_with_trainer: effectiveShared,
+      testimonial_consent: effectiveTestimonial,
+      shared_updated_at: effectiveShared ? new Date().toISOString() : null,
       request_id: requestId || null,
     })
     .select("*")
@@ -162,6 +187,90 @@ export async function uploadProgressPhoto(
   return inserted as ProgressPhoto;
 }
 
+export interface ReplaceProgressPhotoParams {
+  userId: string;
+  existingPhoto: Pick<ProgressPhoto, "id" | "storage_path" | "check_in_date" | "angle">;
+  uri: string;
+  weightKg: number | null;
+  requestId?: string | null;
+}
+
+export async function replaceProgressPhoto(
+  params: ReplaceProgressPhotoParams
+): Promise<ProgressPhoto> {
+  const { userId, existingPhoto, uri, weightKg, requestId } = params;
+
+  const prepared = await prepareProgressPhotoForUpload(uri);
+  const arrayBuffer = base64ToArrayBuffer(prepared.base64);
+  const newFileUuid = generateUuidV4();
+  const newStoragePath = `${userId}/${existingPhoto.check_in_date}/${existingPhoto.angle}_${newFileUuid}.jpg`;
+
+  const { error: uploadErr } = await supabase.storage
+    .from(PROGRESS_PHOTOS_BUCKET)
+    .upload(newStoragePath, arrayBuffer, {
+      contentType: "image/jpeg",
+      upsert: false,
+    });
+
+  if (uploadErr) {
+    throw uploadErr;
+  }
+
+  const safeWeight =
+    typeof weightKg === "number" && Number.isFinite(weightKg) && weightKg > 0 && weightKg < 500
+      ? Number(weightKg.toFixed(2))
+      : null;
+
+  const { data: updated, error: updateErr } = await (supabase as any)
+    .from("progress_photos")
+    .update({
+      storage_path: newStoragePath,
+      weight_kg: safeWeight,
+      shared_with_trainer: false,
+      testimonial_consent: false,
+      shared_updated_at: null,
+      ...(requestId ? { request_id: requestId } : {}),
+    })
+    .eq("id", existingPhoto.id)
+    .eq("user_id", userId)
+    .select("*")
+    .single();
+
+  if (updateErr || !updated) {
+    await supabase.storage
+      .from(PROGRESS_PHOTOS_BUCKET)
+      .remove([newStoragePath])
+      .catch(() => {});
+    throw updateErr ?? new Error("Could not replace progress photo record.");
+  }
+
+  if (existingPhoto.storage_path && existingPhoto.storage_path !== newStoragePath) {
+    await supabase.storage
+      .from(PROGRESS_PHOTOS_BUCKET)
+      .remove([existingPhoto.storage_path])
+      .catch((err: unknown) => {
+        console.warn("[progressPhotosService] Failed to remove replaced Storage object:", err);
+      });
+  }
+
+  if (requestId) {
+    await (supabase as any)
+      .from("progress_photo_requests")
+      .update({
+        status: "completed",
+        completed_at: new Date().toISOString(),
+      })
+      .eq("id", requestId)
+      .eq("client_id", userId)
+      .eq("status", "pending")
+      .catch((err: unknown) => {
+        console.warn("[progressPhotosService] Failed to mark request completed:", err);
+      });
+  }
+
+  return updated as ProgressPhoto;
+}
+
 export async function deleteProgressPhoto(
   userId: string,
   photo: Pick<ProgressPhoto, "id" | "storage_path">
@@ -183,16 +292,20 @@ export async function deleteProgressPhoto(
   if (dbErr) throw dbErr;
 }
 
-export async function updatePhotoSocialConsent(
+export async function updatePhotoSharingSettings(
   userId: string,
   photoId: string,
-  consented: boolean
+  settings: { shared_with_trainer: boolean; testimonial_consent: boolean }
 ): Promise<ProgressPhoto> {
+  const sharedWithTrainer = Boolean(settings.shared_with_trainer);
+  const testimonialConsent = sharedWithTrainer ? Boolean(settings.testimonial_consent) : false;
+
   const { data, error } = await (supabase as any)
     .from("progress_photos")
     .update({
-      social_sharing_consent: consented,
-      social_consent_updated_at: new Date().toISOString(),
+      shared_with_trainer: sharedWithTrainer,
+      testimonial_consent: testimonialConsent,
+      shared_updated_at: new Date().toISOString(),
     })
     .eq("id", photoId)
     .eq("user_id", userId)
@@ -200,7 +313,7 @@ export async function updatePhotoSocialConsent(
     .single();
 
   if (error || !data) {
-    throw error ?? new Error("Could not update sharing preference.");
+    throw error ?? new Error("Could not update photo sharing preference.");
   }
   return data as ProgressPhoto;
 }

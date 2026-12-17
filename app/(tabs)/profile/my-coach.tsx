@@ -1,9 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { ActivityIndicator, Linking, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
-import Toast from "react-native-toast-message";
 import { showAppAlert } from "../../../components/CustomAlert";
 import { validateHttpsCertUrl } from "../../../components/profile/CoachBioModal";
 import { AppText } from "../../../components/ui/AppText";
@@ -18,15 +17,31 @@ import { supabase } from "../../../lib/supabase";
 
 export default function MyCoachScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ returnTo?: string | string[] }>();
+  const returnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo;
   const { profile, session, refreshProfile, resolvedTrainerAvatarUrl } = useAuth();
   const { colors } = useTheme();
   const { isActiveTrainerLinked } = useEntitlements();
   const [isUnlinking, setIsUnlinking] = useState(false);
+  const [unlinkError, setUnlinkError] = useState<string | null>(null);
+
+  const handleBack = () => {
+    if (returnTo && returnTo.startsWith("/")) {
+      router.replace(returnTo as any);
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(tabs)/profile" as any);
+    }
+  };
 
   const trainer = Array.isArray(profile?.trainer) ? profile.trainer[0] : profile?.trainer;
   const avatarUri = resolvedTrainerAvatarUrl || trainer?.avatar_url || null;
 
   const handleUnlinkCoach = () => {
+    setUnlinkError(null);
     showAppAlert(
       "Unlink from Coach",
       "Are you sure you want to sever your coaching relationship? You will return to self-guided nutrition targets.",
@@ -49,7 +64,7 @@ export default function MyCoachScreen() {
               triggerSaveTick();
               router.replace("/(tabs)/profile" as any);
             } catch (err: any) {
-              Toast.show({ type: "error", text1: "Action Failed", text2: err?.message || "Could not unlink coach." });
+              setUnlinkError(err?.message || "Could not unlink coach.");
             } finally {
               setIsUnlinking(false);
             }
@@ -64,7 +79,7 @@ export default function MyCoachScreen() {
       <View style={[styles.container, { backgroundColor: colors.background }]}>
         <ScreenHeader
           title="My Coach"
-          onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+          onBack={handleBack}
         />
         <View style={[styles.emptyWrap, { backgroundColor: colors.background }]}>
           <Ionicons name="person-outline" size={38} color={colors.textMuted} />
@@ -97,7 +112,7 @@ export default function MyCoachScreen() {
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScreenHeader
         title="My Coach"
-        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+        onBack={handleBack}
       />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -187,6 +202,11 @@ export default function MyCoachScreen() {
             </>
           )}
         </TouchableOpacity>
+        {unlinkError ? (
+          <AppText style={{ color: colors.destructive, fontFamily: FONT_FAMILY.semibold, fontSize: 12.5, textAlign: "center" }}>
+            {unlinkError}
+          </AppText>
+        ) : null}
       </ScrollView>
     </View>
   );

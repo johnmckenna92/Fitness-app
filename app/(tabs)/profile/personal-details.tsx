@@ -10,7 +10,6 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
-import Toast from "react-native-toast-message";
 import { showAppAlert } from "../../../components/CustomAlert";
 import { AppText } from "../../../components/ui/AppText";
 import { useAuth } from "../../../ctx/AuthContext";
@@ -51,6 +50,8 @@ export default function PersonalDetailsScreen() {
   const [avatarPickerVisible, setAvatarPickerVisible] = useState(false);
   const [activitySelectorVisible, setActivitySelectorVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const canUseDynamicActivity = hasFeature("dynamic_activity_level");
   const avatarUrl = resolvedAvatarUrl || profile?.avatar_url || null;
@@ -125,12 +126,6 @@ export default function PersonalDetailsScreen() {
     if (val && !canUseDynamicActivity) {
       if (!isActiveTrainerLinked) {
         router.push("/subscription" as any);
-      } else {
-        Toast.show({
-          type: "info",
-          text1: "Coach Add-On Required",
-          text2: "Ask your coach to enable the Adaptive Performance module.",
-        });
       }
       return;
     }
@@ -140,6 +135,7 @@ export default function PersonalDetailsScreen() {
   const handleUpdateAvatar = async (source: "camera" | "library") => {
     const userId = session?.user?.id;
     if (!userId) return;
+    setAvatarError(null);
 
     try {
       suppressLockForPicker();
@@ -149,14 +145,14 @@ export default function PersonalDetailsScreen() {
       if (source === "camera") {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== "granted") {
-          Toast.show({ type: "error", text1: "Permission Denied", text2: "Camera access is required." });
+          setAvatarError("Camera access is required.");
           return;
         }
         result = await ImagePicker.launchCameraAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.5 });
       } else {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== "granted") {
-          Toast.show({ type: "error", text1: "Permission Denied", text2: "Gallery access is required." });
+          setAvatarError("Gallery access is required.");
           return;
         }
         result = await ImagePicker.launchImageLibraryAsync({ allowsEditing: true, aspect: [1, 1], quality: 0.5 });
@@ -174,7 +170,7 @@ export default function PersonalDetailsScreen() {
 
         const safetyCheck = await validateImageSafety(prepared.base64);
         if (!safetyCheck.isSafe) {
-          Toast.show({ type: "error", text1: "Image Rejected", text2: safetyCheck.reason });
+          setAvatarError(safetyCheck.reason || "Image could not be used.");
           return;
         }
 
@@ -188,7 +184,7 @@ export default function PersonalDetailsScreen() {
       }
     } catch (err: any) {
       console.error("Avatar upload error:", err);
-      Toast.show({ type: "error", text1: "Upload Failed", text2: err?.message || "Could not update avatar." });
+      setAvatarError(err?.message || "Could not update avatar.");
     } finally {
       setIsUpdatingAvatar(false);
       setAvatarPickerVisible(false);
@@ -198,6 +194,7 @@ export default function PersonalDetailsScreen() {
   const handleSave = async () => {
     const userId = session?.user?.id;
     if (!userId) return;
+    setSaveError(null);
 
     try {
       setIsSaving(true);
@@ -226,7 +223,7 @@ export default function PersonalDetailsScreen() {
       triggerSaveTick();
     } catch (err: any) {
       console.error("Error saving personal details:", err);
-      Toast.show({ type: "error", text1: "Save Failed", text2: err?.message || "Could not save details." });
+      setSaveError(err?.message || "Could not save details.");
     } finally {
       setIsSaving(false);
     }
@@ -263,54 +260,62 @@ export default function PersonalDetailsScreen() {
           onOpenActivitySelector={() => setActivitySelectorVisible(true)}
         />
 
-        {/* Dynamic Activity Level Card */}
-        <View
-          style={[
-            styles.dynamicCard,
-            { backgroundColor: colors.card, borderColor: colors.cardBorder },
-          ]}
-        >
-          <View style={styles.dynamicRow}>
-            <View style={{ flex: 1, marginRight: 12 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Ionicons name="pulse-outline" size={16} color={colors.primary} />
-                <AppText style={[styles.dynamicTitle, { color: colors.text }]}>
-                  Dynamic Activity Level
+        {avatarError ? (
+          <AppText style={{ color: colors.destructive, fontSize: 12, fontWeight: "600", marginTop: -8 }}>
+            {avatarError}
+          </AppText>
+        ) : null}
+
+        {/* Dynamic Activity Level Card — hidden for trainer-linked clients without add-on */}
+        {!(isActiveTrainerLinked && !canUseDynamicActivity) ? (
+          <View
+            style={[
+              styles.dynamicCard,
+              { backgroundColor: colors.card, borderColor: colors.cardBorder },
+            ]}
+          >
+            <View style={styles.dynamicRow}>
+              <View style={{ flex: 1, marginRight: 12 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <Ionicons name="pulse-outline" size={16} color={colors.primary} />
+                  <AppText style={[styles.dynamicTitle, { color: colors.text }]}>
+                    Dynamic Activity Level
+                  </AppText>
+                  {!canUseDynamicActivity && (
+                    <View
+                      style={[
+                        styles.athleteBadge,
+                        { backgroundColor: colors.primaryLight + "25" },
+                      ]}
+                    >
+                      <AppText style={[styles.athleteBadgeText, { color: colors.primaryText }]}>
+                        PRO
+                      </AppText>
+                    </View>
+                  )}
+                </View>
+                <AppText style={[styles.dynamicSub, { color: colors.textSecondary }]}>
+                  Scales your daily calorie and carb targets from your rolling 7-day activity without overwriting your baseline.
                 </AppText>
-                {!canUseDynamicActivity && (
-                  <View
-                    style={[
-                      styles.athleteBadge,
-                      { backgroundColor: colors.primaryLight + "25" },
-                    ]}
-                  >
-                    <AppText style={[styles.athleteBadgeText, { color: colors.primaryText }]}>
-                      {isActiveTrainerLinked ? "ADD-ON" : "PRO"}
-                    </AppText>
-                  </View>
-                )}
               </View>
-              <AppText style={[styles.dynamicSub, { color: colors.textSecondary }]}>
-                Scales your daily calorie and carb targets from your rolling 7-day activity without overwriting your baseline.
-              </AppText>
+              <Switch
+                value={canUseDynamicActivity && dynamicActivityEnabled}
+                onValueChange={handleToggleDynamicActivity}
+                trackColor={{
+                  false: colors.surfaceSubtle,
+                  true: colors.primary,
+                }}
+                thumbColor={
+                  canUseDynamicActivity && dynamicActivityEnabled
+                    ? isDark
+                      ? colors.text
+                      : colors.onPrimary
+                    : colors.textMuted
+                }
+              />
             </View>
-            <Switch
-              value={canUseDynamicActivity && dynamicActivityEnabled}
-              onValueChange={handleToggleDynamicActivity}
-              trackColor={{
-                false: colors.surfaceSubtle,
-                true: colors.primary,
-              }}
-              thumbColor={
-                canUseDynamicActivity && dynamicActivityEnabled
-                  ? isDark
-                    ? colors.text
-                    : colors.onPrimary
-                  : colors.textMuted
-              }
-            />
           </View>
-        </View>
+        ) : null}
 
         <TouchableOpacity
           style={[
@@ -341,6 +346,11 @@ export default function PersonalDetailsScreen() {
             </View>
           )}
         </TouchableOpacity>
+        {saveError ? (
+          <AppText style={{ color: colors.destructive, fontSize: 12, fontWeight: "600", marginTop: -8 }}>
+            {saveError}
+          </AppText>
+        ) : null}
       </ScrollView>
 
       <ActivityLevelSelector

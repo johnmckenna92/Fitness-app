@@ -4,8 +4,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  Easing,
   cancelAnimation,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withTiming,
@@ -76,22 +78,21 @@ export function CrossfadeJourneyPlayer({
   }, [photos, selectedAngle, signedUrls]);
 
   const safeIndex = frames.length > 0 ? Math.min(currentIndex, frames.length - 1) : 0;
-  const nextIndex = frames.length > 1 ? (safeIndex + 1) % frames.length : safeIndex;
+  const maxPos = Math.max(1, frames.length - 1);
+  const nextIndex = frames.length > 1 ? Math.min(safeIndex + 1, frames.length - 1) : safeIndex;
 
-  const fadeProgress = useSharedValue(0);
+  const timelinePos = useSharedValue(0);
   const scrubTrackWidth = useSharedValue(240);
-  const scrubRatio = useSharedValue(0);
 
   const handleSelectAngle = useCallback(
     (nextAngle: ProgressPhotoAngle) => {
       setSelectedAngle(nextAngle);
       setIsPlaying(false);
       setCurrentIndex(0);
-      cancelAnimation(fadeProgress);
-      fadeProgress.set(0);
-      scrubRatio.set(0);
+      cancelAnimation(timelinePos);
+      timelinePos.set(0);
     },
-    [fadeProgress, scrubRatio]
+    [timelinePos]
   );
 
   useEffect(() => {
@@ -104,93 +105,140 @@ export function CrossfadeJourneyPlayer({
     }
   }, [frames, signedUrls]);
 
-  const advanceFrame = useCallback(() => {
-    if (frames.length < 2) return;
-    setCurrentIndex((prev) => {
-      const next = (prev + 1) % frames.length;
-      scrubRatio.set(frames.length > 1 ? next / (frames.length - 1) : 0);
-      return next;
-    });
-    fadeProgress.set(0);
-  }, [frames.length, fadeProgress, scrubRatio]);
+  useAnimatedReaction(
+    () => {
+      if (frames.length < 2) return 0;
+      const floored = Math.floor(timelinePos.value);
+      return Math.max(0, Math.min(frames.length - 2, floored));
+    },
+    (nextBase, prevBase) => {
+      if (nextBase !== prevBase) {
+        runOnJS(setCurrentIndex)(nextBase);
+      }
+    },
+    [frames.length]
+  );
+
+  const startPlaybackFrom = useCallback(
+    (fromPos: number) => {
+      if (frames.length < 2) return;
+      const clampedFrom = Math.max(0, Math.min(maxPos, fromPos));
+      const remaining = maxPos - clampedFrom;
+      if (remaining <= 0.01) {
+        timelinePos.set(0);
+        setCurrentIndex(0);
+        const totalDuration = Math.round(maxPos * (1200 / speed));
+        timelinePos.set(
+          withTiming(
+            maxPos,
+            { duration: Math.max(200, totalDuration), easing: Easing.linear },
+            (finished) => {
+              if (finished) {
+                runOnJS(startPlaybackFrom)(0);
+              }
+            }
+          )
+        );
+        return;
+      }
+
+      const durationMs = Math.max(120, Math.round(remaining * (1200 / speed)));
+      timelinePos.set(
+        withTiming(
+          maxPos,
+          { duration: durationMs, easing: Easing.linear },
+          (finished) => {
+            if (finished) {
+              runOnJS(startPlaybackFrom)(0);
+            }
+          }
+        )
+      );
+    },
+    [frames.length, maxPos, speed, timelinePos]
+  );
 
   useEffect(() => {
     if (!isPlaying || frames.length < 2) {
-      cancelAnimation(fadeProgress);
-      fadeProgress.set(0);
+      cancelAnimation(timelinePos);
       return;
     }
 
-    const durationMs = Math.round(1200 / speed);
-    fadeProgress.set(0);
-    fadeProgress.set(
-      withTiming(1, { duration: durationMs }, (finished) => {
-        if (finished) {
-          runOnJS(advanceFrame)();
-        }
-      })
-    );
+    const startPos = timelinePos.value >= maxPos - 0.01 ? 0 : timelinePos.value;
+    if (startPos === 0) {
+      timelinePos.set(0);
+    }
+    startPlaybackFrom(startPos);
 
     return () => {
-      cancelAnimation(fadeProgress);
+      cancelAnimation(timelinePos);
     };
-  }, [isPlaying, safeIndex, speed, frames.length, fadeProgress, advanceFrame]);
+  }, [isPlaying, speed, frames.length, maxPos, timelinePos, startPlaybackFrom]);
 
-  const topLayerStyle = useAnimatedStyle(() => ({
-    opacity: fadeProgress.value,
-  }));
+  const topLayerStyle = useAnimatedStyle(() => {
+    if (frames.length < 2) return { opacity: 0 };
+    const base = Math.max(0, Math.min(frames.length - 2, Math.floor(timelinePos.value)));
+    const frac = Math.max(0, Math.min(1, timelinePos.value - base));
+    return { opacity: frac };
+  });
 
-  const fillStyle = useAnimatedStyle(() => ({
-    width: `${Math.max(0, Math.min(1, scrubRatio.value)) * 100}%`,
-  }));
+  const fillStyle = useAnimatedStyle(() => {
+    const ratio = maxPos > 0 ? Math.max(0, Math.min(1, timelinePos.value / maxPos)) : 0;
+    return {
+      width: `${ratio * 100}%`,
+    };
+  });
 
-  const thumbStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateX: Math.max(
-          0,
-          Math.min(scrubTrackWidth.value - 18, scrubRatio.value * (scrubTrackWidth.value - 18))
-        ),
-      },
-    ],
-  }));
+  const thumbStyle = useAnimatedStyle(() => {
+    const ratio = maxPos > 0 ? Math.max(0, Math.min(1, timelinePos.value / maxPos)) : 0;
+    return {
+      transform: [
+        {
+          translateX: Math.max(
+            0,
+            Math.min(scrubTrackWidth.value - 18, ratio * (scrubTrackWidth.value - 18))
+          ),
+        },
+      ],
+    };
+  });
 
-  const handleScrubToRatio = useCallback(
+  const handleScrubStop = useCallback(
     (ratio: number) => {
       if (frames.length < 2) return;
       setIsPlaying(false);
       const clamped = Math.max(0, Math.min(1, ratio));
-      const idx = Math.round(clamped * (frames.length - 1));
+      const idx = Math.min(frames.length - 2, Math.floor(clamped * maxPos));
       setCurrentIndex(idx);
-      fadeProgress.set(0);
     },
-    [frames.length, fadeProgress]
+    [frames.length, maxPos]
   );
 
   const scrubGesture = useMemo(() => {
     const pan = Gesture.Pan()
       .onBegin((e) => {
+        cancelAnimation(timelinePos);
         const w = scrubTrackWidth.value || 1;
         const r = Math.max(0, Math.min(1, e.x / w));
-        scrubRatio.set(r);
-        runOnJS(handleScrubToRatio)(r);
+        timelinePos.set(r * maxPos);
+        runOnJS(handleScrubStop)(r);
       })
       .onUpdate((e) => {
         const w = scrubTrackWidth.value || 1;
         const r = Math.max(0, Math.min(1, e.x / w));
-        scrubRatio.set(r);
-        runOnJS(handleScrubToRatio)(r);
+        timelinePos.set(r * maxPos);
       });
 
     const tap = Gesture.Tap().onEnd((e) => {
+      cancelAnimation(timelinePos);
       const w = scrubTrackWidth.value || 1;
       const r = Math.max(0, Math.min(1, e.x / w));
-      scrubRatio.set(r);
-      runOnJS(handleScrubToRatio)(r);
+      timelinePos.set(r * maxPos);
+      runOnJS(handleScrubStop)(r);
     });
 
     return Gesture.Race(pan, tap);
-  }, [handleScrubToRatio, scrubRatio, scrubTrackWidth]);
+  }, [handleScrubStop, maxPos, scrubTrackWidth, timelinePos]);
 
   const currentFrame = frames[safeIndex];
   const nextFrame = frames[nextIndex];

@@ -1,5 +1,5 @@
 import React from "react";
-import { ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { ScrollView, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { AppText } from "../../../components/ui/AppText";
@@ -7,6 +7,7 @@ import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { TextScaleMode, ThemeMode, useTheme } from "../../../ctx/ThemeContext";
+import { triggerHaptic } from "../../../utils/haptics";
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; desc: string }[] = [
   { id: "light", label: "Light", desc: "Clean clinical daylight palette" },
@@ -22,7 +23,17 @@ const TEXT_SCALE_OPTIONS: { id: TextScaleMode; label: string; sample: string }[]
 ];
 
 export default function DisplayAccessibilityScreen() {
-  const { theme, setTheme, textScale, setTextScale, colors, scaledFont } = useTheme();
+  const {
+    theme,
+    setTheme,
+    textScale,
+    setTextScale,
+    hapticsEnabled,
+    setHapticsEnabled,
+    colors,
+    isDark,
+    scaledFont,
+  } = useTheme();
 
   const handleSelectTheme = (mode: ThemeMode) => {
     void setTheme(mode);
@@ -32,6 +43,14 @@ export default function DisplayAccessibilityScreen() {
   const handleSelectScale = (scale: TextScaleMode) => {
     void setTextScale(scale);
     triggerSaveTick();
+  };
+
+  const handleToggleHaptics = (nextValue: boolean) => {
+    void setHapticsEnabled(nextValue).then(() => {
+      if (nextValue) {
+        triggerHaptic("selection");
+      }
+    });
   };
 
   return (
@@ -111,6 +130,32 @@ export default function DisplayAccessibilityScreen() {
             </AppText>
           </View>
         </View>
+
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>INTERACTION</AppText>
+          <View
+            style={[
+              styles.switchRow,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.optionTitle, { color: colors.text }]}>
+                Haptic Feedback
+              </AppText>
+              <AppText style={[styles.optionDesc, { color: colors.textSecondary }]}>
+                Gentle tactile responses on tab taps, logging, and confirmations
+              </AppText>
+            </View>
+            <Switch
+              value={hapticsEnabled}
+              onValueChange={handleToggleHaptics}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={hapticsEnabled ? colors.onPrimary : isDark ? colors.text : colors.surface}
+              accessibilityLabel="Toggle haptic feedback"
+            />
+          </View>
+        </View>
       </ScrollView>
     </View>
   );
@@ -131,5 +176,6 @@ const styles = StyleSheet.create({
   previewBox: { padding: 14, borderRadius: 14, borderWidth: 1, gap: 4 },
   previewTitle: { fontFamily: FONT_FAMILY.bold },
   previewBody: { fontFamily: FONT_FAMILY.regular, lineHeight: 20 },
+  switchRow: { flexDirection: "row", alignItems: "center", padding: 14, borderRadius: 14, borderWidth: 1, gap: 12 },
 });
 

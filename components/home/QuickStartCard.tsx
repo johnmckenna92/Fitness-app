@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { AppText as Text } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { Profile } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { supabase } from "../../lib/supabase";
+import { loadBookmarkedRecipes } from "../../services/bookmarkService";
 import { loadWeeklyMealPlan, getWeekStartDate } from "../../services/mealPlannerService";
-import { getUserPreferences } from "../../services/recipeService";
 import { useAppStore } from "../../store/useAppStore";
 
 const QUICK_START_KEY_PREFIX = "@quick_start_state_";
@@ -92,10 +93,14 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
 
     const run = async () => {
       try {
-        const [localState, prefs, weeklyPlan] = await Promise.all([
+        const [localState, weeklyPlan, bookmarks, photosCountRes] = await Promise.all([
           loadQuickStartState(userId),
-          getUserPreferences(userId),
           loadWeeklyMealPlan(userId, getWeekStartDate()),
+          loadBookmarkedRecipes(userId).catch(() => []),
+          (supabase as any)
+            .from("progress_photos")
+            .select("id", { count: "exact", head: true })
+            .eq("user_id", userId),
         ]);
 
         if (!active) return;
@@ -105,13 +110,6 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
           setLoaded(true);
           return;
         }
-
-        const hasDietary =
-          (Array.isArray(profile?.dietary_preferences) && profile.dietary_preferences.length > 0) ||
-          (typeof profile?.dietary_preferences === "string" &&
-            profile.dietary_preferences.trim().length > 0) ||
-          (Array.isArray(profile?.hard_exclusions) && profile.hard_exclusions.length > 0) ||
-          Boolean(localState.dietaryVisited);
 
         const storeHasLogs = Object.values(dailyLogsByDate).some(
           (arr) => Array.isArray(arr) && arr.length > 0
@@ -125,18 +123,15 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
           hasFoodLog = (count ?? 0) > 0;
         }
 
-        const totalSwiped =
-          prefs?.look_alike_dictionary?.totalSwiped ??
-          (prefs?.liked_recipe_ids?.length ?? 0) + (prefs?.disliked_recipe_ids?.length ?? 0);
-        const hasSwiped = totalSwiped >= 3;
-
         const hasPlannerItem = Array.isArray(weeklyPlan?.meals) && weeklyPlan.meals.length > 0;
+        const hasSavedRecipe = Array.isArray(bookmarks) && bookmarks.length > 0;
+        const hasProgressPhoto = (photosCountRes?.count ?? 0) > 0;
 
         const nextSteps: [boolean, boolean, boolean, boolean] = [
-          hasDietary,
           hasFoodLog,
-          hasSwiped,
           hasPlannerItem,
+          hasSavedRecipe,
+          hasProgressPhoto,
         ];
         if (!active) return;
         setStepsDone(nextSteps);
@@ -186,28 +181,28 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
 
   const rows = [
     {
-      key: "dietary",
-      label: "Set dietary filters & exclusions",
-      done: stepsDone[0],
-      onPress: () => router.push("/dietary-allergens" as any),
-    },
-    {
       key: "log-food",
       label: "Log your first meal or scan a barcode",
-      done: stepsDone[1],
+      done: stepsDone[0],
       onPress: () => router.push("/(tabs)/log-food" as any),
-    },
-    {
-      key: "swipe",
-      label: "Swipe 3 recipes to tailor your catalogue",
-      done: stepsDone[2],
-      onPress: () => router.push("/(tabs)/recipes?mode=swipe" as any),
     },
     {
       key: "planner",
       label: "Add a meal to Planner & sync your shop",
-      done: stepsDone[3],
+      done: stepsDone[1],
       onPress: () => router.push("/(tabs)/shopping-list" as any),
+    },
+    {
+      key: "saved-recipe",
+      label: "Save your first favourite recipe",
+      done: stepsDone[2],
+      onPress: () => router.push("/(tabs)/recipes" as any),
+    },
+    {
+      key: "progress-photo",
+      label: "Capture a baseline progress photo",
+      done: stepsDone[3],
+      onPress: () => router.push("/progress-photos" as any),
     },
   ];
 

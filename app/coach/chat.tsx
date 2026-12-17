@@ -14,7 +14,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Stack, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
+import { triggerHaptic } from "../../utils/haptics";
 import { AppText as Text } from "../../components/ui/AppText";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { showAppAlert } from "../../components/CustomAlert";
@@ -131,7 +131,6 @@ export default function CoachChatScreen() {
   const isFreePreview = Boolean(profile && !hasCoachAccess && !isActiveTrainerLinked);
   const isCoachLocked = Boolean(profile && !hasCoachAccess && isActiveTrainerLinked);
   const enhancedEnabled = Boolean((profile as any)?.enhanced_coach_context_enabled);
-  const coachName = profile?.trainer?.full_name?.trim() || "your coach";
 
   // Load persisted responseMode per user
   useEffect(() => {
@@ -156,7 +155,7 @@ export default function CoachChatScreen() {
     (nextMode: CoachResponseMode) => {
       if (nextMode === responseMode) return;
       setResponseMode(nextMode);
-      Haptics.selectionAsync().catch(() => {});
+      triggerHaptic("selection");
       if (userId) {
         AsyncStorage.setItem(`${RESPONSE_MODE_PREFIX}${userId}`, nextMode).catch(() => {});
       }
@@ -282,7 +281,7 @@ export default function CoachChatScreen() {
     setMessages([WELCOME_MESSAGE]);
     setIsSending(false);
     setHistoryOpen(false);
-    Haptics.selectionAsync().catch(() => {});
+    triggerHaptic("selection");
   }, []);
 
   const handleOpenHistory = useCallback(() => {
@@ -396,7 +395,7 @@ export default function CoachChatScreen() {
 
         setMessages((prev) => [...prev, aiMsg]);
         scrollToBottom(true);
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        triggerHaptic("light");
       } catch (err: any) {
         if (requestIdRef.current !== currentReqId || activeSessionRef.current !== targetSessionId) {
           return;
@@ -579,14 +578,14 @@ export default function CoachChatScreen() {
                 <TouchableOpacity
                   key={pill.id}
                   activeOpacity={0.8}
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                    void handleSendMessage(pill.prompt);
-                  }}
                   style={[
                     styles.quickPill,
                     { backgroundColor: colors.surface, borderColor: colors.primaryBorder },
                   ]}
+                  onPress={() => {
+                    triggerHaptic("light");
+                    void handleSendMessage(pill.prompt);
+                  }}
                 >
                   <Text style={[styles.quickPillText, { color: colors.primaryText }]}>
                     {pill.label}
@@ -873,14 +872,14 @@ export default function CoachChatScreen() {
                 <TouchableOpacity
                   key={pill.id}
                   activeOpacity={0.8}
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                    void handleSendMessage(pill.prompt);
-                  }}
                   style={[
                     styles.dockedPill,
                     { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
                   ]}
+                  onPress={() => {
+                    triggerHaptic("light");
+                    void handleSendMessage(pill.prompt);
+                  }}
                 >
                   <Text style={[styles.dockedPillText, { color: colors.primaryText }]}>
                     {pill.label}
@@ -945,7 +944,7 @@ export default function CoachChatScreen() {
           >
             <Ionicons name="lock-closed-outline" size={16} color={colors.textSecondary} />
             <Text style={[styles.coachLockedText, { color: colors.textSecondary }]}>
-              {`MacroStack Coach isn't currently enabled on your coach's plan. Ask ${coachName} if you'd like this unlocked.`}
+              MacroStack Coach is not currently active on your account. Message your coach directly in Coach Hub.
             </Text>
           </View>
         </View>

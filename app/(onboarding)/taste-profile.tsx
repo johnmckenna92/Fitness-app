@@ -10,6 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { RecipeSwipeDeck } from "../../components/RecipeSwipeDeck";
 import { AppText } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
+import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { FONT_FAMILY } from "../../constants/Typography";
 import {
   fetchSwipeDeck,
@@ -164,31 +165,21 @@ export default function TasteProfileScreen() {
   const progressRatio = totalCards > 0 ? Math.min(1, swipedCount / totalCards) : 0;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top, paddingBottom: insets.bottom + 16 }]}>
-      <View style={styles.header}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-          <TouchableOpacity
-            onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-          >
-            <Ionicons name="arrow-back" size={20} color={colors.text} />
-            <AppText style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>Back</AppText>
-          </TouchableOpacity>
-          <AppText style={[styles.badge, { color: colors.primary }]}>
-            {isWeeklyMode ? "WEEKLY CHECK-IN" : "TASTE CALIBRATION"}
-          </AppText>
-          {!isWeeklyMode ? (
+    <View style={[styles.container, { backgroundColor: colors.background, paddingBottom: insets.bottom + 16 }]}>
+      <ScreenHeader
+        title={isWeeklyMode ? "Taste Check-In" : "Taste Calibration"}
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
+        rightElement={
+          !isWeeklyMode ? (
             <TouchableOpacity onPress={handleSkip} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-              <AppText style={{ fontSize: 13, fontWeight: '700', color: colors.textSecondary }}>Skip</AppText>
+              <AppText style={{ fontFamily: FONT_FAMILY.bold, fontSize: 13, color: colors.textSecondary }}>
+                Skip
+              </AppText>
             </TouchableOpacity>
-          ) : (
-            <View style={{ width: 44 }} />
-          )}
-        </View>
-        <AppText style={[styles.title, { color: colors.text }]}>
-          {isWeeklyMode ? "Weekly Taste Check-In" : "Train Your Engine"}
-        </AppText>
+          ) : undefined
+        }
+      />
+      <View style={styles.header}>
         <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>
           {totalCards > 0
             ? `Swipe right if this fits your palate, left to pass. ${remaining} swipe${remaining === 1 ? "" : "s"} remaining.`

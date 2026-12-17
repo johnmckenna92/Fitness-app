@@ -16,8 +16,8 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
+import { triggerHaptic } from "../../utils/haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { showAppAlert } from "../../components/CustomAlert";
@@ -110,9 +110,7 @@ export default function ImportUrlModal() {
     Keyboard.dismiss();
 
     if (isQuotaExhausted) {
-      try {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      } catch {}
+      triggerHaptic("warning");
       if (shouldShowPaywall()) {
         router.push("/subscription" as any);
       } else {
@@ -151,9 +149,7 @@ export default function ImportUrlModal() {
       return;
     }
 
-    try {
-      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {}
+    triggerHaptic("medium");
 
     setLoadingMessageIndex(0);
     setIsLoading(true);
@@ -300,9 +296,7 @@ export default function ImportUrlModal() {
           .eq("id", profile.id);
       }
 
-      try {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch {}
+      triggerHaptic("success");
 
       setIsReviewModalVisible(false);
       const newRecipeId = inserted?.id ?? generatedId;

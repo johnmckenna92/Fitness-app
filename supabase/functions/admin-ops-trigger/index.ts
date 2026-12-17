@@ -423,6 +423,15 @@ Deno.serve(async (req: Request) => {
       }
 
       const unlocked = Boolean((rpcData as Record<string, unknown>).unlocked);
+      const status = typeof (rpcData as Record<string, unknown>).status === "string"
+        ? String((rpcData as Record<string, unknown>).status)
+        : undefined;
+      const releaseDate = typeof (rpcData as Record<string, unknown>).release_date === "string"
+        ? String((rpcData as Record<string, unknown>).release_date)
+        : undefined;
+      const daysUntilRelease = typeof (rpcData as Record<string, unknown>).days_until_release === "number"
+        ? Number((rpcData as Record<string, unknown>).days_until_release)
+        : undefined;
       const daysLogged = Number((rpcData as Record<string, unknown>).days_logged ?? 0);
       const review = ((rpcData as Record<string, unknown>).review ?? null) as Record<string, unknown> | null;
 
@@ -448,12 +457,16 @@ Deno.serve(async (req: Request) => {
       await writeAuditLog("trigger_monthly_review", targetUserId, {
         month_start_date: monthStartDate,
         unlocked,
+        status,
         days_logged: daysLogged,
         notification_sent: notificationSent,
       });
 
       return jsonResponse({
         unlocked,
+        status,
+        release_date: releaseDate,
+        days_until_release: daysUntilRelease,
         days_logged: daysLogged,
         month_start_date: monthStartDate,
         review,
@@ -714,6 +727,15 @@ Deno.serve(async (req: Request) => {
       }
 
       const unlocked = Boolean((rpcData as Record<string, unknown>).unlocked);
+      const status = typeof (rpcData as Record<string, unknown>).status === "string"
+        ? String((rpcData as Record<string, unknown>).status)
+        : undefined;
+      const releaseDate = typeof (rpcData as Record<string, unknown>).release_date === "string"
+        ? String((rpcData as Record<string, unknown>).release_date)
+        : undefined;
+      const daysUntilRelease = typeof (rpcData as Record<string, unknown>).days_until_release === "number"
+        ? Number((rpcData as Record<string, unknown>).days_until_release)
+        : undefined;
       const daysLogged = Number((rpcData as Record<string, unknown>).days_logged ?? 0);
       const review = ((rpcData as Record<string, unknown>).review ?? null) as Record<string, unknown> | null;
 
@@ -742,12 +764,16 @@ Deno.serve(async (req: Request) => {
         seeded_weight_logs: qaWeightRows.length,
         qa_weight_log_ids: qaWeightIds,
         unlocked,
+        status,
         days_logged: daysLogged,
         notification_sent: notificationSent,
       });
 
       return jsonResponse({
         unlocked,
+        status,
+        release_date: releaseDate,
+        days_until_release: daysUntilRelease,
         days_logged: daysLogged,
         month_start_date: monthStartDate,
         seeded_daily_logs: qaDailyRows.length,

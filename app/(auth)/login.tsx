@@ -10,27 +10,29 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
-import Toast from 'react-native-toast-message';
 import { supabase } from '../../lib/supabase';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../ctx/ThemeContext';
+import { AppText } from '../../components/ui/AppText';
 
 export default function LoginScreen() {
   const { colors } = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const handleLogin = async () => {
+    setLoginError(null);
+    if (!email.trim() || !password) {
+      setLoginError('Enter your email and password.');
+      return;
+    }
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     setLoading(false);
     if (error) {
-      Toast.show({
-        type: 'error',
-        text1: 'Error',
-        text2: error.message,
-      });
+      setLoginError('Incorrect email or password.');
     } else {
       router.replace('/');
     }
@@ -56,14 +58,17 @@ export default function LoginScreen() {
                 styles.input,
                 {
                   backgroundColor: colors.inputBg,
-                  borderColor: colors.inputBorder,
+                  borderColor: loginError ? colors.destructive : colors.inputBorder,
                   color: colors.text,
                 },
               ]}
               placeholder="Email"
               placeholderTextColor={colors.textMuted}
               value={email}
-              onChangeText={setEmail}
+              onChangeText={(val) => {
+                setEmail(val);
+                if (loginError) setLoginError(null);
+              }}
               autoCapitalize="none"
               keyboardType="email-address"
             />
@@ -72,17 +77,25 @@ export default function LoginScreen() {
                 styles.input,
                 {
                   backgroundColor: colors.inputBg,
-                  borderColor: colors.inputBorder,
+                  borderColor: loginError ? colors.destructive : colors.inputBorder,
                   color: colors.text,
                 },
               ]}
               placeholder="Password"
               placeholderTextColor={colors.textMuted}
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(val) => {
+                setPassword(val);
+                if (loginError) setLoginError(null);
+              }}
               autoCapitalize="none"
               secureTextEntry
             />
+            {loginError ? (
+              <AppText style={[styles.inlineError, { color: colors.destructive }]}>
+                {loginError}
+              </AppText>
+            ) : null}
 
             <TouchableOpacity
               style={styles.forgotBtn}
@@ -154,6 +167,12 @@ const styles = StyleSheet.create({
   linkText: {
     fontSize: 14,
     fontWeight: '600',
+  },
+  inlineError: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: -6,
+    marginBottom: 14,
   },
 });
 

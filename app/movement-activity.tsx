@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Activity, ChevronLeft, ChevronRight, Flame, Footprints, Heart, Moon, Plus, RefreshCw, Shield, Trash2, X } from "lucide-react-native";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -76,6 +76,7 @@ export default function MovementActivityScreen() {
   const [connectingHealth, setConnectingHealth] = useState(false);
 
   const shareWithCoach = Boolean((profile as any)?.share_activity_with_coach);
+  const lastFocusSyncRef = useRef<number>(0);
 
   const [workoutSheetOpen, setWorkoutSheetOpen] = useState(false);
   const [wType, setWType] = useState("Strength");
@@ -128,6 +129,33 @@ export default function MovementActivityScreen() {
       active = false;
     };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!userId) return;
+      void loadLocal();
+
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < 30_000) return;
+      lastFocusSyncRef.current = now;
+
+      let active = true;
+      void fetchLiveWearableData({ interactive: false }).then(async (check) => {
+        if (!active) return;
+        setSdkStatus(check.status);
+        if (check.status === "synced") {
+          const res = await syncFullHealthConnectToLocalStore(userId, { interactive: false, days: 14 });
+          if (!active) return;
+          setSdkStatus(res.status);
+          await loadLocal();
+        }
+      });
+
+      return () => {
+        active = false;
+      };
+    }, [userId, loadLocal])
+  );
 
   const handleSyncNow = async (interactive: boolean) => {
     if (!userId || syncing) return;
@@ -231,6 +259,12 @@ export default function MovementActivityScreen() {
     [dayWorkouts]
   );
   const displayDayActiveKcal = (selectedRow?.active_kcal ?? 0) + dayManualKcal;
+  const displayDayTotalKcal =
+    selectedRow?.total_kcal != null
+      ? selectedRow.total_kcal + dayManualKcal
+      : dayManualKcal > 0
+      ? dayManualKcal
+      : null;
   const formattedShortViewDate = useMemo(
     () =>
       parseLocalDateString(viewDate).toLocaleDateString("en-GB", {
@@ -393,18 +427,28 @@ export default function MovementActivityScreen() {
             <Activity size={15} color={colors.primaryText} />
             <Text style={[styles.tileLabel, { color: colors.textMuted }]}>TOTAL KCAL</Text>
             <Text style={[styles.tileVal, { color: colors.text }]}>
-              {selectedRow?.total_kcal != null ? `${selectedRow.total_kcal.toLocaleString()} kcal` : "—"}
+              {displayDayTotalKcal != null ? `${displayDayTotalKcal.toLocaleString()} kcal` : "—"}
             </Text>
           </View>
           <View style={[styles.statTile, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Heart size={15} color={colors.primaryText} />
             <Text style={[styles.tileLabel, { color: colors.textMuted }]}>RESTING HR</Text>
-            <Text style={[styles.tileVal, { color: colors.text }]}>{selectedRow?.resting_hr_bpm ? `${selectedRow.resting_hr_bpm} bpm` : "—"}</Text>
+            <Text style={[styles.tileVal, { color: colors.text }]}>
+              {selectedRow?.resting_hr_bpm ? `${selectedRow.resting_hr_bpm} bpm` : "—"}
+            </Text>
+            {!selectedRow?.resting_hr_bpm && (
+              <Text style={[styles.wearableSub, { color: colors.textMuted }]}>Via wearable sync</Text>
+            )}
           </View>
           <View style={[styles.statTile, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Moon size={15} color={colors.primaryText} />
             <Text style={[styles.tileLabel, { color: colors.textMuted }]}>SLEEP</Text>
-            <Text style={[styles.tileVal, { color: colors.text }]}>{sleepHrs === "—" ? "—" : `${sleepHrs} hrs`}</Text>
+            <Text style={[styles.tileVal, { color: colors.text }]}>
+              {sleepHrs === "—" ? "—" : `${sleepHrs} hrs`}
+            </Text>
+            {sleepHrs === "—" && (
+              <Text style={[styles.wearableSub, { color: colors.textMuted }]}>Via wearable sync</Text>
+            )}
           </View>
         </View>
 
@@ -667,6 +711,7 @@ const styles = StyleSheet.create({
   statTile: { width: "48%", borderRadius: 18, borderWidth: 1, padding: 14, gap: 6 },
   tileLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
   tileVal: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17, fontVariant: ["tabular-nums"] },
+  wearableSub: { fontFamily: FONT_FAMILY.medium, fontSize: 11 },
   addBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
   addBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   emptyText: { fontFamily: FONT_FAMILY.regular, fontSize: 13 },

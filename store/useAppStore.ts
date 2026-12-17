@@ -352,16 +352,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      // 1. Fetch trainer UI layout config
-      const { data: configData, error: configError } = await supabase
-        .from("trainer_ui_configs")
-        .select("home_layout")
-        .eq("trainer_id", effectiveTrainerId)
-        .maybeSingle();
-
-      if (configError) throw configError;
-
-      // 2. Fetch trainer license add-ons
+      // Fetch trainer license add-ons (home layout always uses DEFAULT_HOME_LAYOUT)
       const { data: licenseData, error: licenseError } = await supabase
         .from("trainer_licenses")
         .select("add_ons")
@@ -370,20 +361,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (licenseError) throw licenseError;
 
-      // Parse and order layout
-      let parsedLayout: UIWidgetConfig[] = DEFAULT_HOME_LAYOUT;
-      if (configData?.home_layout && Array.isArray(configData.home_layout) && configData.home_layout.length > 0) {
-        parsedLayout = (configData.home_layout as unknown as UIWidgetConfig[])
-          .slice()
-          .sort((a, b) => a.order - b.order);
-      }
-
       const addOns = Array.isArray(licenseData?.add_ons)
         ? (licenseData.add_ons as unknown as string[])
         : [];
 
       set({
-        homeLayout: parsedLayout,
+        homeLayout: DEFAULT_HOME_LAYOUT,
         trainerAddOns: addOns,
         isLoadingConfig: false,
       });

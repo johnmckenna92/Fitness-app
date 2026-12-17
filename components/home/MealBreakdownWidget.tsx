@@ -1,9 +1,9 @@
-import * as Haptics from "expo-haptics";
 import { router, useFocusEffect } from "expo-router";
 import { ChevronDown, ChevronUp, Plus, Trash2, Utensils } from "lucide-react-native";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import Toast from "react-native-toast-message";
+import React, { useCallback, useMemo, useState } from "react";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
+import { showAppAlert } from "../CustomAlert";
+import { AppText as Text } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
@@ -12,6 +12,7 @@ import { summarizeDailyLogs } from "../../services/dailyLogsService";
 import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
 import { useAppStore } from "../../store/useAppStore";
 import { DailyLog, MealType, UserMealSlot } from "../../types/database";
+import { triggerHaptic } from "../../utils/haptics";
 import { formatLoggedPortion } from "../../utils/logServingUnit";
 import { EditFoodLogSheet } from "./EditFoodLogSheet";
 import { triggerSaveTick } from "../ui/SaveTickOverlay";
@@ -38,21 +39,13 @@ export default function MealBreakdownWidget({
 
   const [editingEntry, setEditingEntry] = useState<DailyLog | null>(null);
   const [expandedItemIds, setExpandedItemIds] = useState<Record<string, boolean>>({});
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [expandedMeals, setExpandedMeals] = useState<Record<string, boolean>>({});
-
-  useEffect(() => {
-    return () => {
-      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
-    };
-  }, []);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
       setExpandedMeals({});
       setExpandedItemIds({});
-      setConfirmDeleteId(null);
       if (profile?.id) {
         void loadDailyLogsForDate(profile.id, selectedDate);
         void loadUserMealSlots(profile.id);
@@ -60,7 +53,6 @@ export default function MealBreakdownWidget({
       return () => {
         setExpandedMeals({});
         setExpandedItemIds({});
-        setConfirmDeleteId(null);
       };
     }, [profile, selectedDate, loadDailyLogsForDate, loadUserMealSlots])
   );
@@ -80,12 +72,16 @@ export default function MealBreakdownWidget({
       if (!primarySlotByCategory.has(cat)) primarySlotByCategory.set(cat, s.id);
     }
 
-    return activeSlots.map((slot) => {
+    const matchedIds = new Set<string>();
+    const groups = activeSlots.map((slot) => {
       const cat = capitalizeBaseCategory(slot.base_category);
       const isPrimaryForCat = primarySlotByCategory.get(cat) === slot.id;
       const slotLogs = logs.filter((item) => {
-        if (item.slot_id) return item.slot_id === slot.id;
-        return isPrimaryForCat && item.meal_type === cat;
+        const matches = item.slot_id
+          ? item.slot_id === slot.id
+          : isPrimaryForCat && item.meal_type === cat;
+        if (matches) matchedIds.add(item.id);
+        return matches;
       });
       const totals = slotLogs.reduce(
         (acc, it) => ({
@@ -103,8 +99,33 @@ export default function MealBreakdownWidget({
         sharePct: Number(slot.calorie_share_pct) || 0,
         logs: slotLogs,
         totals,
+        isRemovedSlot: false,
       };
     });
+
+    const orphanedLogs = logs.filter((item) => !matchedIds.has(item.id));
+    if (orphanedLogs.length > 0) {
+      const totals = orphanedLogs.reduce(
+        (acc, it) => ({
+          calories: acc.calories + (Number(it.calories) || 0),
+          protein: acc.protein + (Number(it.protein) || 0),
+          carbs: acc.carbs + (Number(it.carbs) || 0),
+          fats: acc.fats + (Number(it.fats) || 0),
+        }),
+        { calories: 0, protein: 0, carbs: 0, fats: 0 }
+      );
+      groups.push({
+        key: "__removed_slot__",
+        label: "Removed slot",
+        mealType: "Snack" as MealType,
+        sharePct: 0,
+        logs: orphanedLogs,
+        totals,
+        isRemovedSlot: true,
+      });
+    }
+
+    return groups;
   }, [activeSlots, logs]);
   void byMealType;
 
@@ -121,33 +142,31 @@ export default function MealBreakdownWidget({
 
   const handleDelete = async (logId: string) => {
     if (!profile?.id) return;
-    if (deleteTimerRef.current) {
-      clearTimeout(deleteTimerRef.current);
-      deleteTimerRef.current = null;
-    }
-    setConfirmDeleteId(null);
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setActionError(null);
+    triggerHaptic("light");
     try {
       await removeDailyLogOptimistic(profile.id, selectedDate, logId);
     } catch (err: any) {
-      Toast.show({ type: "error", text1: "Delete Failed", text2: err?.message || "Could not remove meal entry." });
+      setActionError(err?.message || "Could not remove meal entry.");
     }
   };
 
-  const handleDeleteTap = (logId: string) => {
-    if (confirmDeleteId === logId) {
-      void handleDelete(logId);
-      return;
-    }
-    if (deleteTimerRef.current) {
-      clearTimeout(deleteTimerRef.current);
-    }
-    void Haptics.selectionAsync().catch(() => {});
-    setConfirmDeleteId(logId);
-    deleteTimerRef.current = setTimeout(() => {
-      setConfirmDeleteId((curr) => (curr === logId ? null : curr));
-      deleteTimerRef.current = null;
-    }, 3000);
+  const handleDeleteTap = (logId: string, foodName: string, slotLabel: string) => {
+    triggerHaptic("selection");
+    showAppAlert(
+      "Remove Food Item",
+      `Remove "${foodName}" from ${slotLabel}?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            void handleDelete(logId);
+          },
+        },
+      ]
+    );
   };
 
   const handleSaveEdit = async (
@@ -162,11 +181,12 @@ export default function MealBreakdownWidget({
     }
   ) => {
     if (!profile?.id) return;
+    setActionError(null);
     try {
       await updateDailyLogOptimistic(profile.id, selectedDate, logId, patch);
       triggerSaveTick();
     } catch (err: any) {
-      Toast.show({ type: "error", text1: "Update Failed", text2: err?.message || "Could not update meal entry." });
+      setActionError(err?.message || "Could not update meal entry.");
     }
   };
 
@@ -178,10 +198,10 @@ export default function MealBreakdownWidget({
           <Utensils size={16} color={colors.primary} />
           <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>MEAL BREAKDOWN</Text>
         </View>
-        <TouchableOpacity onPress={() => router.push("/(tabs)/log-food" as any)} activeOpacity={0.8} style={[styles.logBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
-          <Text style={[styles.logBtnText, { color: colors.primaryText }]}>Log Meal</Text>
-        </TouchableOpacity>
       </View>
+      {actionError ? (
+        <Text style={[styles.inlineError, { color: colors.destructive }]}>{actionError}</Text>
+      ) : null}
 
       <View style={[styles.groupsContainer, { borderColor: colors.borderSubtle }]}>
         {slotGroups.map((group, groupIdx) => {
@@ -206,29 +226,35 @@ export default function MealBreakdownWidget({
                   </Text>
                 </View>
                 <View style={styles.accordionRight}>
-                  <TouchableOpacity
-                    onPress={(e) => {
-                      e.stopPropagation();
-                      router.push({
-                        pathname: "/(tabs)/log-food",
-                        params: { slotId: group.key, mealType: group.mealType },
-                      } as any);
-                    }}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 15,
-                      backgroundColor: colors.primarySoft,
-                      borderWidth: 1,
-                      borderColor: colors.primaryBorder,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                    accessibilityLabel={`Quick add to ${group.label}`}
-                  >
-                    <Plus size={15} color={colors.primaryText} />
-                  </TouchableOpacity>
+                  {!group.isRemovedSlot ? (
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        router.push({
+                          pathname: "/(tabs)/log-food",
+                          params: {
+                            slotId: group.key,
+                            mealType: group.mealType,
+                            slotLabel: group.label,
+                          },
+                        } as any);
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 15,
+                        backgroundColor: colors.primarySoft,
+                        borderWidth: 1,
+                        borderColor: colors.primaryBorder,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                      accessibilityLabel={`Quick add to ${group.label}`}
+                    >
+                      <Plus size={15} color={colors.primaryText} />
+                    </TouchableOpacity>
+                  ) : null}
                   {isExpanded ? <ChevronUp size={18} color={colors.textMuted} /> : <ChevronDown size={18} color={colors.textMuted} />}
                 </View>
               </TouchableOpacity>
@@ -247,7 +273,6 @@ export default function MealBreakdownWidget({
                     group.logs.map((item) => {
                       const portionLabel = formatLoggedPortion(item);
                       const isItemExpanded = Boolean(expandedItemIds[item.id]);
-                      const isConfirming = confirmDeleteId === item.id;
 
                       return (
                         <View
@@ -266,25 +291,12 @@ export default function MealBreakdownWidget({
                               </Text>
                             </View>
                             <TouchableOpacity
-                              onPress={() => handleDeleteTap(item.id)}
+                              onPress={() => handleDeleteTap(item.id, item.food_name, group.label)}
                               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                              style={[
-                                styles.deleteBtn,
-                                isConfirming && {
-                                  backgroundColor: colors.destructive,
-                                  borderRadius: 8,
-                                  paddingHorizontal: 10,
-                                  paddingVertical: 5,
-                                },
-                              ]}
+                              style={styles.deleteBtn}
+                              accessibilityLabel={`Delete ${item.food_name}`}
                             >
-                              {isConfirming ? (
-                                <Text style={[styles.confirmDeleteText, { color: colors.surface }]}>
-                                  Confirm
-                                </Text>
-                              ) : (
-                                <Trash2 size={15} color={colors.destructive} />
-                              )}
+                              <Trash2 size={15} color={colors.destructive} />
                             </TouchableOpacity>
                           </TouchableOpacity>
 
@@ -330,6 +342,7 @@ const styles = StyleSheet.create({
   eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.8 },
   logBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 12, borderWidth: 1 },
   logBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+  inlineError: { fontFamily: FONT_FAMILY.medium, fontSize: 12, marginBottom: 8 },
   groupsContainer: { borderTopWidth: StyleSheet.hairlineWidth },
   mealAccordion: {},
   accordionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12, minHeight: 52 },

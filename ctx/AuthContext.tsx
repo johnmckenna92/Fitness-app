@@ -16,6 +16,7 @@ import { buildAvatarCacheKey, getSecureAvatarUrl } from '../lib/storage';
 const PRESERVED_DEVICE_KEYS = new Set([
   '@app_theme_mode',
   '@app_text_scale',
+  '@app_haptics_enabled',
   '@app_prefs_biometrics_enabled',
   '@app_prefs_biometrics_prompted',
   '@user_units_system',
@@ -104,6 +105,7 @@ export interface Profile {
   weigh_in_time?: string | null;
   trainer_data_sharing_consented_at?: string | null;
   coach_memory_summary?: string | null;
+  self_managed_macros?: boolean | null;
   is_banned?: boolean | null;
   banned_reason?: string | null;
   trial_tier?: 'pro' | 'athlete' | string | null;

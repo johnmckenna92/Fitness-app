@@ -25,7 +25,6 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { showAppAlert } from "../components/CustomAlert";
 import { QUICK_WEIGHT_UNIT_KEY } from "../components/home/QuickWeightLogSheet";
 import { CrossfadeJourneyPlayer } from "../components/progress/CrossfadeJourneyPlayer";
@@ -36,15 +35,18 @@ import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme, withAlpha } from "../ctx/ThemeContext";
+import { useEntitlements } from "../hooks/useEntitlements";
 import { getLocalDateString } from "../services/dailyLogsService";
 import {
   deleteProgressPhoto,
   dismissPhotoRequest,
   fetchPendingPhotoRequests,
   fetchProgressPhotos,
+  findExistingPhotoForDateAngle,
   findNearestWeightForDate,
   getSignedProgressPhotoUrls,
-  updatePhotoSocialConsent,
+  replaceProgressPhoto,
+  updatePhotoSharingSettings,
   uploadProgressPhoto,
 } from "../services/progressPhotosService";
 import {
@@ -96,6 +98,7 @@ export default function ProgressPhotosScreen() {
   const params = useLocalSearchParams<{ requestId?: string | string[] }>();
   const { profile, session } = useAuth();
   const { colors, isDark } = useTheme();
+  const { isActiveTrainerLinked } = useEntitlements();
   const userId = session?.user?.id || profile?.id || null;
 
   const rawRequestId = Array.isArray(params.requestId)
@@ -111,8 +114,14 @@ export default function ProgressPhotosScreen() {
   const [checkInDate, setCheckInDate] = useState<string>(() => getLocalDateString());
   const [matchedWeightKg, setMatchedWeightKg] = useState<number | null>(null);
   const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
-  const [socialConsent, setSocialConsent] = useState(false);
   const [uploadingAngle, setUploadingAngle] = useState<ProgressPhotoAngle | null>(null);
+  const [pendingReview, setPendingReview] = useState<{
+    angle: ProgressPhotoAngle;
+    uri: string;
+    source: "camera" | "gallery";
+  } | null>(null);
+  const [sharingErrorById, setSharingErrorById] = useState<Record<string, string>>({});
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const [cameraAngle, setCameraAngle] = useState<ProgressPhotoAngle | null>(null);
   const [previewPhoto, setPreviewPhoto] = useState<ProgressPhoto | null>(null);
@@ -196,6 +205,17 @@ export default function ProgressPhotosScreen() {
     return map;
   }, [photos]);
 
+  const baselineByAngle = useMemo(() => {
+    const map: Partial<Record<ProgressPhotoAngle, ProgressPhoto>> = {};
+    for (let i = photos.length - 1; i >= 0; i -= 1) {
+      const p = photos[i];
+      if (!map[p.angle]) {
+        map[p.angle] = p;
+      }
+    }
+    return map;
+  }, [photos]);
+
   const groupedByDate = useMemo(() => {
     const groups = new Map<string, ProgressPhoto[]>();
     for (const photo of photos) {
@@ -206,40 +226,87 @@ export default function ProgressPhotosScreen() {
     return Array.from(groups.entries()).sort((a, b) => b[0].localeCompare(a[0]));
   }, [photos]);
 
-
   const onRefresh = async () => {
     setRefreshing(true);
     await loadData(false);
     setRefreshing(false);
   };
 
-  const handleUploadUri = async (angle: ProgressPhotoAngle, uri: string) => {
+  const commitUploadOrReplace = async (
+    angle: ProgressPhotoAngle,
+    uri: string,
+    existing: ProgressPhoto | null
+  ) => {
     if (!userId) return;
+    setUploadError(null);
     setUploadingAngle(angle);
     try {
-      await uploadProgressPhoto({
-        userId,
-        uri,
-        checkInDate,
-        angle,
-        weightKg: matchedWeightKg,
-        socialSharingConsent: socialConsent,
-        requestId: activeRequest?.id ?? null,
-      });
+      if (existing) {
+        await replaceProgressPhoto({
+          userId,
+          existingPhoto: existing,
+          uri,
+          weightKg: matchedWeightKg,
+          requestId: activeRequest?.id ?? null,
+        });
+      } else {
+        await uploadProgressPhoto({
+          userId,
+          uri,
+          checkInDate,
+          angle,
+          weightKg: matchedWeightKg,
+          sharedWithTrainer: false,
+          testimonialConsent: false,
+          requestId: activeRequest?.id ?? null,
+        });
+      }
+      setPendingReview(null);
       await loadData(false);
       triggerSaveTick();
     } catch (err: any) {
-      showAppAlert(
-        "Upload Failed",
-        err?.message || "Could not upload progress photo. Please try again."
-      );
+      setUploadError(err?.message || "Could not save progress photo. Please try again.");
     } finally {
       setUploadingAngle(null);
     }
   };
 
+  const handleSaveReviewedPhoto = async () => {
+    if (!userId || !pendingReview || uploadingAngle) return;
+    const { angle, uri } = pendingReview;
+    setUploadError(null);
+    try {
+      const existing =
+        photos.find((p) => p.check_in_date === checkInDate && p.angle === angle) ??
+        (await findExistingPhotoForDateAngle(userId, checkInDate, angle));
+
+      if (existing) {
+        showAppAlert(
+          "Replace Existing Photo?",
+          `You already have a ${angle} check-in photo for ${formatUkDate(checkInDate)}. Replacing it resets sharing to Private — Just Me.`,
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Replace Photo",
+              style: "destructive",
+              onPress: () => {
+                void commitUploadOrReplace(angle, uri, existing);
+              },
+            },
+          ]
+        );
+        return;
+      }
+
+      await commitUploadOrReplace(angle, uri, null);
+    } catch (err: any) {
+      setUploadError(err?.message || "Could not check existing photos. Please try again.");
+    }
+  };
+
   const handlePickFromGallery = async (angle: ProgressPhotoAngle) => {
     setIsIntentionalBackground(true);
+    setUploadError(null);
     try {
       const res = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
@@ -247,41 +314,64 @@ export default function ProgressPhotosScreen() {
         quality: 0.9,
       });
       if (!res.canceled && res.assets?.[0]?.uri) {
-        await handleUploadUri(angle, res.assets[0].uri);
+        setPendingReview({ angle, uri: res.assets[0].uri, source: "gallery" });
       }
     } catch {
-      showAppAlert("Gallery Error", "Could not open your photo library.");
+      setUploadError("Could not open your photo library.");
     } finally {
       setIsIntentionalBackground(false);
     }
   };
 
-  const handleToggleSocialConsent = async (photo: ProgressPhoto) => {
+  const handleUpdateSharing = async (
+    photo: ProgressPhoto,
+    nextSettings: { shared_with_trainer: boolean; testimonial_consent: boolean }
+  ) => {
     if (!userId) return;
-    const nextVal = !photo.social_sharing_consent;
+    const effectiveShared = Boolean(nextSettings.shared_with_trainer);
+    const effectiveTestimonial = effectiveShared ? Boolean(nextSettings.testimonial_consent) : false;
+
+    setSharingErrorById((prev) => {
+      if (!prev[photo.id]) return prev;
+      const copy = { ...prev };
+      delete copy[photo.id];
+      return copy;
+    });
+
     setPhotos((prev) =>
       prev.map((p) =>
-        p.id === photo.id ? { ...p, social_sharing_consent: nextVal } : p
+        p.id === photo.id
+          ? {
+              ...p,
+              shared_with_trainer: effectiveShared,
+              testimonial_consent: effectiveTestimonial,
+            }
+          : p
       )
     );
+
     try {
-      await updatePhotoSocialConsent(userId, photo.id, nextVal);
-      Toast.show({
-        type: "success",
-        text1: nextVal ? "Marked Shareable" : "Set to Private Only",
-        text2: nextVal
-          ? "You can revoke this permission anytime."
-          : "This photo is strictly private.",
+      const updated = await updatePhotoSharingSettings(userId, photo.id, {
+        shared_with_trainer: effectiveShared,
+        testimonial_consent: effectiveTestimonial,
       });
+      setPhotos((prev) => prev.map((p) => (p.id === photo.id ? updated : p)));
     } catch {
       setPhotos((prev) =>
         prev.map((p) =>
           p.id === photo.id
-            ? { ...p, social_sharing_consent: photo.social_sharing_consent }
+            ? {
+                ...p,
+                shared_with_trainer: photo.shared_with_trainer,
+                testimonial_consent: photo.testimonial_consent,
+              }
             : p
         )
       );
-      showAppAlert("Update Failed", "Could not update photo sharing preference.");
+      setSharingErrorById((prev) => ({
+        ...prev,
+        [photo.id]: "Could not update sharing preference. Please try again.",
+      }));
     }
   };
 
@@ -320,9 +410,13 @@ export default function ProgressPhotosScreen() {
   };
 
   const matchedWeightLabel = formatWeightDisplay(matchedWeightKg, weightUnit);
-  const ghostUrlForModal =
+  const latestGhostUrlForModal =
     cameraAngle && latestByAngle[cameraAngle]
       ? signedUrls[latestByAngle[cameraAngle]!.storage_path] ?? null
+      : null;
+  const baselineGhostUrlForModal =
+    cameraAngle && baselineByAngle[cameraAngle]
+      ? signedUrls[baselineByAngle[cameraAngle]!.storage_path] ?? null
       : null;
 
   return (
@@ -529,34 +623,29 @@ export default function ProgressPhotosScreen() {
               styles.consentBox,
               {
                 backgroundColor: colors.surfaceSubtle,
-                borderColor: socialConsent ? colors.primaryBorder : colors.borderSubtle,
+                borderColor: colors.borderSubtle,
               },
             ]}
           >
             <View style={styles.consentTextWrap}>
               <View style={styles.consentTitleRow}>
-                {socialConsent ? (
-                  <ShieldCheck size={15} color={colors.primaryText} />
-                ) : (
-                  <Lock size={15} color={colors.textMuted} />
-                )}
+                <Lock size={15} color={colors.textMuted} />
                 <AppText style={[styles.consentTitle, { color: colors.text }]}>
-                  {socialConsent
-                    ? "Shareable — Anonymous/Testimonial Consent"
-                    : "Private Only (Default)"}
+                  Private — Just Me (Default)
                 </AppText>
               </View>
               <AppText style={[styles.consentDesc, { color: colors.textSecondary }]}>
-                Optional UK GDPR opt-in: allow anonymous or testimonial sharing if your coach celebrates your progress. Off by default and revocable anytime.
+                {isActiveTrainerLinked
+                  ? "New photos stay private by default. You can choose which check-in photos to share with your coach in the timeline below."
+                  : "Your check-in photos stay strictly private to your account."}
               </AppText>
             </View>
-            <Switch
-              value={socialConsent}
-              onValueChange={setSocialConsent}
-              trackColor={{ false: colors.border, true: colors.primary }}
-              thumbColor={socialConsent ? colors.onPrimary : isDark ? colors.text : colors.surface}
-            />
           </View>
+          {uploadError ? (
+            <AppText style={[styles.inlineErrorText, { color: colors.destructive }]}>
+              {uploadError}
+            </AppText>
+          ) : null}
         </View>
 
         <CrossfadeJourneyPlayer
@@ -627,56 +716,142 @@ export default function ProgressPhotosScreen() {
                               </View>
                             </TouchableOpacity>
 
-                            <View style={styles.tileActions}>
-                              <TouchableOpacity
-                                activeOpacity={0.8}
-                                onPress={() => void handleToggleSocialConsent(photo)}
-                                style={[
-                                  styles.consentPill,
-                                  {
-                                    backgroundColor: photo.social_sharing_consent
-                                      ? colors.primarySoft
-                                      : colors.surfaceSubtle,
-                                    borderColor: photo.social_sharing_consent
-                                      ? colors.primaryBorder
-                                      : colors.borderSubtle,
-                                  },
-                                ]}
-                              >
-                                {photo.social_sharing_consent ? (
-                                  <ShieldCheck size={12} color={colors.primaryText} />
-                                ) : (
-                                  <Lock size={12} color={colors.textMuted} />
-                                )}
-                                <AppText
-                                  numberOfLines={1}
+                            <View style={styles.tileFooter}>
+                              <View style={styles.tileActions}>
+                                <View
                                   style={[
-                                    styles.consentPillText,
+                                    styles.consentPill,
                                     {
-                                      color: photo.social_sharing_consent
-                                        ? colors.primaryText
-                                        : colors.textSecondary,
+                                      backgroundColor:
+                                        isActiveTrainerLinked && photo.shared_with_trainer
+                                          ? colors.primarySoft
+                                          : colors.surfaceSubtle,
+                                      borderColor:
+                                        isActiveTrainerLinked && photo.shared_with_trainer
+                                          ? colors.primaryBorder
+                                          : colors.borderSubtle,
                                     },
                                   ]}
                                 >
-                                  {photo.social_sharing_consent ? "Shareable" : "Private Only"}
-                                </AppText>
-                              </TouchableOpacity>
+                                  {isActiveTrainerLinked && photo.shared_with_trainer ? (
+                                    <ShieldCheck size={12} color={colors.primaryText} />
+                                  ) : (
+                                    <Lock size={12} color={colors.textMuted} />
+                                  )}
+                                  <AppText
+                                    numberOfLines={1}
+                                    style={[
+                                      styles.consentPillText,
+                                      {
+                                        color:
+                                          isActiveTrainerLinked && photo.shared_with_trainer
+                                            ? colors.primaryText
+                                            : colors.textSecondary,
+                                      },
+                                    ]}
+                                  >
+                                    {isActiveTrainerLinked && photo.shared_with_trainer
+                                      ? "Shared with Coach"
+                                      : "Private — Just Me"}
+                                  </AppText>
+                                </View>
 
-                              <TouchableOpacity
-                                activeOpacity={0.8}
-                                onPress={() => handleConfirmDelete(photo)}
-                                style={[
-                                  styles.deleteBtn,
-                                  {
-                                    backgroundColor: colors.destructiveBg,
-                                    borderColor: colors.borderSubtle,
-                                  },
-                                ]}
-                                accessibilityLabel="Delete photo"
-                              >
-                                <Trash2 size={14} color={colors.destructive} />
-                              </TouchableOpacity>
+                                <TouchableOpacity
+                                  activeOpacity={0.8}
+                                  onPress={() => handleConfirmDelete(photo)}
+                                  style={[
+                                    styles.deleteBtn,
+                                    {
+                                      backgroundColor: colors.destructiveBg,
+                                      borderColor: colors.borderSubtle,
+                                    },
+                                  ]}
+                                  accessibilityLabel="Delete photo"
+                                >
+                                  <Trash2 size={14} color={colors.destructive} />
+                                </TouchableOpacity>
+                              </View>
+                              {isActiveTrainerLinked ? (
+                                <View
+                                  style={[
+                                    styles.sharingPanel,
+                                    {
+                                      backgroundColor: colors.surfaceSubtle,
+                                      borderColor: colors.borderSubtle,
+                                    },
+                                  ]}
+                                >
+                                  <View style={styles.switchRow}>
+                                    <View style={styles.switchCopy}>
+                                      <AppText style={[styles.switchLabel, { color: colors.text }]}>
+                                        Share with Coach
+                                      </AppText>
+                                      <AppText style={[styles.switchHint, { color: colors.textSecondary }]}>
+                                        View-only in your coach&apos;s portal
+                                      </AppText>
+                                    </View>
+                                    <Switch
+                                      value={photo.shared_with_trainer}
+                                      onValueChange={(val) =>
+                                        void handleUpdateSharing(photo, {
+                                          shared_with_trainer: val,
+                                          testimonial_consent: val ? photo.testimonial_consent : false,
+                                        })
+                                      }
+                                      trackColor={{ false: colors.border, true: colors.primary }}
+                                      thumbColor={
+                                        photo.shared_with_trainer
+                                          ? colors.onPrimary
+                                          : isDark
+                                            ? colors.text
+                                            : colors.surface
+                                      }
+                                    />
+                                  </View>
+
+                                  {photo.shared_with_trainer ? (
+                                    <View
+                                      style={[
+                                        styles.switchRow,
+                                        styles.secondarySwitchRow,
+                                        { borderTopColor: colors.borderSubtle },
+                                      ]}
+                                    >
+                                      <View style={styles.switchCopy}>
+                                        <AppText style={[styles.switchLabel, { color: colors.text }]}>
+                                          Testimonial Export
+                                        </AppText>
+                                        <AppText style={[styles.switchHint, { color: colors.textSecondary }]}>
+                                          Optional: allow coach to export for testimonials
+                                        </AppText>
+                                      </View>
+                                      <Switch
+                                        value={photo.testimonial_consent}
+                                        onValueChange={(val) =>
+                                          void handleUpdateSharing(photo, {
+                                            shared_with_trainer: true,
+                                            testimonial_consent: val,
+                                          })
+                                        }
+                                        trackColor={{ false: colors.border, true: colors.primary }}
+                                        thumbColor={
+                                          photo.testimonial_consent
+                                            ? colors.onPrimary
+                                            : isDark
+                                              ? colors.text
+                                              : colors.surface
+                                        }
+                                      />
+                                    </View>
+                                  ) : null}
+
+                                  {sharingErrorById[photo.id] ? (
+                                    <AppText style={[styles.inlineErrorText, { color: colors.destructive }]}>
+                                      {sharingErrorById[photo.id]}
+                                    </AppText>
+                                  ) : null}
+                                </View>
+                              ) : null}
                             </View>
                           </View>
                         );
@@ -693,14 +868,139 @@ export default function ProgressPhotosScreen() {
       <GhostCameraModal
         visible={Boolean(cameraAngle)}
         angle={cameraAngle ?? "front"}
-        ghostUrl={ghostUrlForModal}
+        baselineUrl={baselineGhostUrlForModal}
+        latestUrl={latestGhostUrlForModal}
         onClose={() => setCameraAngle(null)}
         onCapture={(uri) => {
           const targetAngle = cameraAngle ?? "front";
           setCameraAngle(null);
-          void handleUploadUri(targetAngle, uri);
+          setUploadError(null);
+          setPendingReview({ angle: targetAngle, uri, source: "camera" });
         }}
       />
+
+      <Modal
+        visible={Boolean(pendingReview)}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => {
+          if (!uploadingAngle) {
+            setPendingReview(null);
+            setUploadError(null);
+          }
+        }}
+      >
+        <View style={[styles.previewOverlay, { backgroundColor: colors.background }]}>
+          <View
+            style={[
+              styles.previewHeader,
+              { paddingTop: insets.top + 8, borderBottomColor: colors.borderSubtle },
+            ]}
+          >
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.previewTitle, { color: colors.text }]} numberOfLines={1}>
+                {pendingReview
+                  ? `Review ${pendingReview.angle.toUpperCase()} · ${formatUkDate(checkInDate)}`
+                  : "Review Photo"}
+              </AppText>
+              <AppText style={[styles.reviewSub, { color: colors.textSecondary }]}>
+                Saved as Private — Just Me by default
+              </AppText>
+            </View>
+            <TouchableOpacity
+              disabled={Boolean(uploadingAngle)}
+              onPress={() => {
+                setPendingReview(null);
+                setUploadError(null);
+              }}
+              style={[
+                styles.previewCloseBtn,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+              ]}
+              accessibilityLabel="Discard photo"
+            >
+              <X size={20} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+
+          {pendingReview ? (
+            <Image
+              source={{ uri: pendingReview.uri }}
+              style={styles.previewImage}
+              contentFit="contain"
+              transition={120}
+            />
+          ) : null}
+
+          <View
+            style={[
+              styles.reviewFooter,
+              {
+                paddingBottom: Math.max(insets.bottom + 16, 24),
+                borderTopColor: colors.borderSubtle,
+                backgroundColor: colors.surface,
+              },
+            ]}
+          >
+            {uploadError ? (
+              <AppText style={[styles.inlineErrorText, { color: colors.destructive }]}>
+                {uploadError}
+              </AppText>
+            ) : null}
+            <View style={styles.reviewActionsRow}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                disabled={Boolean(uploadingAngle)}
+                onPress={() => {
+                  if (!pendingReview) return;
+                  const target = pendingReview;
+                  setPendingReview(null);
+                  setUploadError(null);
+                  if (target.source === "camera") {
+                    setCameraAngle(target.angle);
+                  } else {
+                    void handlePickFromGallery(target.angle);
+                  }
+                }}
+                style={[
+                  styles.reviewBtn,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderSubtle,
+                    borderWidth: 1,
+                    opacity: uploadingAngle ? 0.5 : 1,
+                  },
+                ]}
+              >
+                <AppText style={[styles.reviewBtnText, { color: colors.text }]}>
+                  Retake
+                </AppText>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                activeOpacity={0.85}
+                disabled={Boolean(uploadingAngle)}
+                onPress={() => void handleSaveReviewedPhoto()}
+                style={[
+                  styles.reviewBtn,
+                  {
+                    backgroundColor: colors.primary,
+                    opacity: uploadingAngle ? 0.7 : 1,
+                  },
+                ]}
+              >
+                {uploadingAngle ? (
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
+                ) : (
+                  <AppText style={[styles.reviewBtnText, { color: colors.onPrimary }]}>
+                    Save Check-In
+                  </AppText>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal
         visible={Boolean(previewPhoto)}
@@ -795,14 +1095,27 @@ const styles = StyleSheet.create({
   thumbPlaceholder: { flex: 1, alignItems: "center", justifyContent: "center" },
   angleChip: { position: "absolute", top: 8, left: 8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
   angleChipText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
-  tileActions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 10, gap: 8 },
+  tileFooter: { padding: 10, gap: 8 },
+  tileActions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   consentPill: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, minHeight: 32, borderRadius: 10, borderWidth: 1, flexShrink: 1 },
   consentPillText: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
+  sharingPanel: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8, gap: 8 },
+  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  secondarySwitchRow: { borderTopWidth: 1, paddingTop: 8 },
+  switchCopy: { flex: 1, gap: 2 },
+  switchLabel: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+  switchHint: { fontFamily: FONT_FAMILY.regular, fontSize: 11, lineHeight: 15 },
+  inlineErrorText: { fontFamily: FONT_FAMILY.medium, fontSize: 12, lineHeight: 16 },
   deleteBtn: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   previewOverlay: { flex: 1 },
   previewHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, gap: 12 },
   previewTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
+  reviewSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, marginTop: 2 },
   previewCloseBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   previewImage: { flex: 1, width: "100%" },
+  reviewFooter: { paddingHorizontal: 16, paddingTop: 12, borderTopWidth: 1, gap: 10 },
+  reviewActionsRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  reviewBtn: { flex: 1, minHeight: 46, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  reviewBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
 });
 

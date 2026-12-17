@@ -21,7 +21,8 @@ import { AppText } from "../ui/AppText";
 interface GhostCameraModalProps {
   visible: boolean;
   angle: ProgressPhotoAngle;
-  ghostUrl: string | null;
+  baselineUrl: string | null;
+  latestUrl: string | null;
   onClose: () => void;
   onCapture: (uri: string) => void;
 }
@@ -35,7 +36,8 @@ const ANGLE_LABELS: Record<ProgressPhotoAngle, string> = {
 export function GhostCameraModal({
   visible,
   angle,
-  ghostUrl,
+  baselineUrl,
+  latestUrl,
   onClose,
   onCapture,
 }: GhostCameraModalProps) {
@@ -46,10 +48,19 @@ export function GhostCameraModal({
 
   const [facing, setFacing] = useState<"front" | "back">("back");
   const [showGhost, setShowGhost] = useState(true);
+  const [ghostSource, setGhostSource] = useState<"latest" | "baseline">("latest");
   const [isCapturing, setIsCapturing] = useState(false);
+
+  const activeGhostUrl =
+    ghostSource === "baseline"
+      ? baselineUrl ?? latestUrl
+      : latestUrl ?? baselineUrl;
+
+  const hasBothGuides = Boolean(baselineUrl && latestUrl && baselineUrl !== latestUrl);
 
   const handleClose = () => {
     setShowGhost(true);
+    setGhostSource("latest");
     setIsCapturing(false);
     onClose();
   };
@@ -135,9 +146,9 @@ export function GhostCameraModal({
         ) : (
           <View style={styles.cameraStage}>
             <CameraView ref={cameraRef} style={StyleSheet.absoluteFill} facing={facing} />
-            {ghostUrl && showGhost ? (
+            {activeGhostUrl && showGhost ? (
               <View pointerEvents="none" style={styles.ghostLayer}>
-                <Image source={{ uri: ghostUrl }} style={styles.ghostImage} contentFit="cover" transition={120} />
+                <Image source={{ uri: activeGhostUrl }} style={styles.ghostImage} contentFit="cover" transition={120} />
               </View>
             ) : null}
 
@@ -166,23 +177,53 @@ export function GhostCameraModal({
             </View>
 
             <View style={[styles.bottomBar, { paddingBottom: Math.max(insets.bottom + 16, 24), backgroundColor: withAlpha(colors.background, 0.72) }]}>
-              {ghostUrl ? (
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => setShowGhost((prev) => !prev)}
-                  style={[
-                    styles.ghostToggleBtn,
-                    {
-                      backgroundColor: showGhost ? colors.primarySoft : colors.surface,
-                      borderColor: showGhost ? colors.primary : colors.borderSubtle,
-                    },
-                  ]}
-                >
-                  {showGhost ? <EyeOff size={15} color={colors.primaryText} /> : <Eye size={15} color={colors.text} />}
-                  <AppText style={[styles.ghostToggleText, { color: showGhost ? colors.primaryText : colors.text }]}>
-                    {showGhost ? "Hide Ghost" : "Show Ghost"}
-                  </AppText>
-                </TouchableOpacity>
+              {activeGhostUrl ? (
+                <View style={styles.ghostControlsRow}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setShowGhost((prev) => !prev)}
+                    style={[
+                      styles.ghostToggleBtn,
+                      {
+                        backgroundColor: showGhost ? colors.primarySoft : colors.surface,
+                        borderColor: showGhost ? colors.primary : colors.borderSubtle,
+                      },
+                    ]}
+                  >
+                    {showGhost ? <EyeOff size={15} color={colors.primaryText} /> : <Eye size={15} color={colors.text} />}
+                    <AppText style={[styles.ghostToggleText, { color: showGhost ? colors.primaryText : colors.text }]}>
+                      {showGhost ? "Hide Ghost" : "Show Ghost"}
+                    </AppText>
+                  </TouchableOpacity>
+
+                  {hasBothGuides && showGhost ? (
+                    <View style={[styles.guideSwitch, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                      {(["baseline", "latest"] as const).map((mode) => {
+                        const active = ghostSource === mode;
+                        return (
+                          <TouchableOpacity
+                            key={mode}
+                            activeOpacity={0.8}
+                            onPress={() => setGhostSource(mode)}
+                            style={[
+                              styles.guideSwitchBtn,
+                              { backgroundColor: active ? colors.primary : "transparent" },
+                            ]}
+                          >
+                            <AppText
+                              style={[
+                                styles.guideSwitchText,
+                                { color: active ? colors.onPrimary : colors.textSecondary },
+                              ]}
+                            >
+                              {mode === "baseline" ? "Baseline" : "Latest"}
+                            </AppText>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </View>
               ) : (
                 <View style={[styles.ghostHintPill, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
                   <AppText style={[styles.ghostHintText, { color: colors.textSecondary }]}>
@@ -235,8 +276,12 @@ const styles = StyleSheet.create({
   angleBadge: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
   angleBadgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
   bottomBar: { position: "absolute", bottom: 0, left: 0, right: 0, paddingTop: 14, paddingHorizontal: 20, alignItems: "center", gap: 14 },
+  ghostControlsRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "center", gap: 8 },
   ghostToggleBtn: { flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, borderWidth: 1 },
   ghostToggleText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  guideSwitch: { flexDirection: "row", alignItems: "center", padding: 3, borderRadius: 999, borderWidth: 1, gap: 2 },
+  guideSwitchBtn: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 999 },
+  guideSwitchText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   ghostHintPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1 },
   ghostHintText: { fontFamily: FONT_FAMILY.medium, fontSize: 12, textAlign: "center" },
   shutterOuter: { width: 74, height: 74, borderRadius: 37, borderWidth: 4, alignItems: "center", justifyContent: "center" },

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { Bell, Scale } from "lucide-react-native";
+import { BarChart3, Bell, Scale } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
@@ -33,7 +33,7 @@ export default function CommandCenterScreen() {
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const { profile } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { isActiveTrainerLinked, hasProAccess } = useEntitlements();
   const {
     fetchDynamicConfig,
@@ -181,6 +181,23 @@ export default function CommandCenterScreen() {
         </View>
 
         <View style={styles.headerActions}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => router.push("/weekly-report" as any)}
+            accessibilityLabel="Weekly Review and Trends"
+            accessibilityRole="button"
+            style={[
+              styles.headerIconBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderSubtle,
+                marginRight: 8,
+              },
+            ]}
+          >
+            <BarChart3 size={18} color={colors.text} />
+          </TouchableOpacity>
+
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={() => router.push("/notifications" as any)}

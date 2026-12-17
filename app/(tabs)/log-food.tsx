@@ -1,10 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useScrollToTop } from "@react-navigation/native";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
-import { Check, Trash2 } from "lucide-react-native";
+import { Check, RefreshCw, Trash2 } from "lucide-react-native";
+import { triggerHaptic } from "../../utils/haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -14,7 +14,6 @@ import {
   Modal,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
@@ -25,7 +24,7 @@ import {
 } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { EditFoodLogSheet } from "../../components/home/EditFoodLogSheet";
-import { AppText } from "../../components/ui/AppText";
+import { AppText, AppText as Text } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { useAppStore } from "../../store/useAppStore";
 import { getLocalDateString, updateDailyLog } from "../../services/dailyLogsService";
@@ -181,8 +180,6 @@ export default function LogFoodScreen({
   const [editingLogItem, setEditingLogItem] = useState<DailyLog | null>(null);
   const [isScannerActive, setIsScannerActive] = useState(false);
   const [isTorchOn, setIsTorchOn] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const deleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isSheetOpen, setIsSheetOpen] = useState(() =>
     Boolean(initialRecipe || recipe),
   );
@@ -325,7 +322,7 @@ export default function LogFoodScreen({
 
       setTodayLogs(nextLogs);
       setDailyConsumed(nextTotals);
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      triggerHaptic("light");
 
       try {
         const { error } = await supabase
@@ -351,25 +348,43 @@ export default function LogFoodScreen({
 
   const handleDeleteTap = useCallback(
     (item: DailyLogItem) => {
-      if (confirmDeleteId === item.id) {
-        if (deleteTimerRef.current) {
-          clearTimeout(deleteTimerRef.current);
-          deleteTimerRef.current = null;
-        }
-        setConfirmDeleteId(null);
-        void handleDeleteLogItem(item);
-        return;
-      }
-      if (deleteTimerRef.current) clearTimeout(deleteTimerRef.current);
-      void Haptics.selectionAsync().catch(() => {});
-      setConfirmDeleteId(item.id);
-      deleteTimerRef.current = setTimeout(() => {
-        setConfirmDeleteId((curr) => (curr === item.id ? null : curr));
-        deleteTimerRef.current = null;
-      }, 3000);
+      triggerHaptic("selection");
+      showAppAlert(
+        "Remove Food Item",
+        `Remove "${item.food_name}" from today's log?`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: () => {
+              void handleDeleteLogItem(item);
+            },
+          },
+        ]
+      );
     },
-    [confirmDeleteId, handleDeleteLogItem]
+    [handleDeleteLogItem]
   );
+
+  const slotParamKey = `${routeParams.slotId ?? ""}|${routeParams.mealType ?? ""}|${routeParams.slotLabel ?? ""}`;
+  const [prevSlotParamKey, setPrevSlotParamKey] = useState(slotParamKey);
+  if (slotParamKey !== prevSlotParamKey) {
+    setPrevSlotParamKey(slotParamKey);
+    if (routeParams.slotId || routeParams.mealType || routeParams.slotLabel) {
+      const matchedSlot = activeMealSlots.find(
+        (s) =>
+          (routeParams.slotId && s.id === routeParams.slotId) ||
+          (routeParams.slotLabel && s.name === routeParams.slotLabel) ||
+          (routeParams.mealType &&
+            capitalizeBaseCategory(s.base_category).toLowerCase() ===
+              routeParams.mealType.toLowerCase())
+      );
+      setSelectedMealCategory(
+        matchedSlot?.name || routeParams.slotLabel || routeParams.mealType || null
+      );
+    }
+  }
 
   useFocusEffect(
     useCallback(() => {
@@ -395,7 +410,6 @@ export default function LogFoodScreen({
         setSearchResults([]);
         setSelectedMealCategory(null);
         setIsTorchOn(false);
-        setConfirmDeleteId(null);
       };
     }, [fetchTodayLogs, routeParams.slotId, routeParams.mealType, routeParams.slotLabel, activeMealSlots]),
   );
@@ -949,9 +963,7 @@ export default function LogFoodScreen({
         }
       }
 
-      await Haptics.notificationAsync(
-        Haptics.NotificationFeedbackType.Success,
-      ).catch(() => {});
+      triggerHaptic("success");
 
       triggerSaveTick();
 
@@ -1003,40 +1015,36 @@ export default function LogFoodScreen({
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: colors.background }}
-      edges={["bottom"]}
+      edges={isScannerActive ? ["bottom"] : []}
     >
       <View
         style={[styles.container, { backgroundColor: colors.background }]}
       >
         {/* Top Header Bar */}
         <View style={[styles.headerBar, { paddingTop: insets.top + 8 }]}>
-          <TouchableOpacity
-            style={[
-              styles.closeButton,
-              {
-                backgroundColor: isScannerActive
-                  ? isDark
+          {isScannerActive ? (
+            <TouchableOpacity
+              style={[
+                styles.closeButton,
+                {
+                  backgroundColor: isDark
                     ? "rgba(15, 23, 42, 0.85)"
-                    : "rgba(255, 255, 255, 0.92)"
-                  : colors.card,
-                borderColor: isScannerActive
-                  ? isDark
+                    : "rgba(255, 255, 255, 0.92)",
+                  borderColor: isDark
                     ? "rgba(255, 255, 255, 0.15)"
-                    : "rgba(15, 23, 42, 0.12)"
-                  : colors.cardBorder,
-              },
-            ]}
-            onPress={() => {
-              if (isScannerActive) {
-                setIsScannerActive(false);
-              } else {
-                router.back();
-              }
-            }}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="arrow-back" size={22} color={colors.text} />
-          </TouchableOpacity>
+                    : "rgba(15, 23, 42, 0.12)",
+                },
+              ]}
+              onPress={() => setIsScannerActive(false)}
+              activeOpacity={0.7}
+              accessibilityLabel="Close barcode scanner"
+              accessibilityRole="button"
+            >
+              <Ionicons name="arrow-back" size={22} color={colors.text} />
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: 96 }} />
+          )}
           <AppText
             style={[
               styles.headerTitle,
@@ -1077,8 +1085,38 @@ export default function LogFoodScreen({
                 color={isTorchOn ? colors.onPrimary : "#ffffff"}
               />
             </TouchableOpacity>
-          ) : (
+          ) : isScannerActive ? (
             <View style={{ width: 40 }} />
+          ) : (
+            <TouchableOpacity
+              onPress={() => router.push("/fix-meal" as any)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Fix My Meal"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 10,
+                minHeight: 32,
+                borderRadius: 16,
+                backgroundColor: colors.primarySoft,
+                borderWidth: 1,
+                borderColor: colors.primaryBorder,
+              }}
+            >
+              <RefreshCw size={13} color={colors.primaryText} />
+              <AppText
+                numberOfLines={1}
+                style={{
+                  fontSize: 11,
+                  fontWeight: "700",
+                  color: colors.primaryText,
+                }}
+              >
+                Fix My Meal
+              </AppText>
+            </TouchableOpacity>
           )}
         </View>
 
@@ -1588,7 +1626,6 @@ export default function LogFoodScreen({
                           <View style={[styles.breakdownItemsList, { borderTopColor: colors.borderSubtle }]}>
                             {groupItems.map((item, idx) => {
                               const portionText = formatLoggedPortion(item);
-                              const isConfirming = confirmDeleteId === item.id;
                               return (
                                 <TouchableOpacity
                                   key={item.id}
@@ -1607,15 +1644,11 @@ export default function LogFoodScreen({
                                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                                     style={[
                                       styles.breakdownDeleteBtn,
-                                      { backgroundColor: isConfirming ? colors.destructive : colors.destructiveBg, width: isConfirming ? undefined : 32, paddingHorizontal: isConfirming ? 10 : undefined },
+                                      { backgroundColor: colors.destructiveBg, width: 32 },
                                     ]}
                                     accessibilityLabel={`Delete ${item.food_name}`}
                                   >
-                                    {isConfirming ? (
-                                      <Text style={{ color: "#ffffff", fontSize: 11, fontWeight: "700" }}>Confirm?</Text>
-                                    ) : (
-                                      <Trash2 size={15} color={colors.destructive} />
-                                    )}
+                                    <Trash2 size={15} color={colors.destructive} />
                                   </TouchableOpacity>
                                 </TouchableOpacity>
                               );
@@ -1625,6 +1658,88 @@ export default function LogFoodScreen({
                       </View>
                     );
                   })}
+
+                  {(() => {
+                    const matchedIds = new Set<string>();
+                    activeMealSlots.forEach((slot, slotIdx) => {
+                      const cat = capitalizeBaseCategory(slot.base_category);
+                      const isPrimaryForCat =
+                        activeMealSlots.findIndex(
+                          (s) => capitalizeBaseCategory(s.base_category) === cat
+                        ) === slotIdx;
+                      todayLogs.forEach((it) => {
+                        if (it.slot_id ? it.slot_id === slot.id : isPrimaryForCat && it.meal_type === cat) {
+                          matchedIds.add(it.id);
+                        }
+                      });
+                    });
+                    const orphanedLogs = todayLogs.filter((it) => !matchedIds.has(it.id));
+                    if (orphanedLogs.length === 0) return null;
+                    const subtotals = orphanedLogs.reduce(
+                      (acc, it) => ({
+                        calories: acc.calories + (Number(it.calories) || 0),
+                        protein: acc.protein + (Number(it.protein) || 0),
+                        carbs: acc.carbs + (Number(it.carbs) || 0),
+                        fats: acc.fats + (Number(it.fats) || 0),
+                      }),
+                      { calories: 0, protein: 0, carbs: 0, fats: 0 }
+                    );
+                    return (
+                      <View
+                        key="__removed_slot__"
+                        style={[styles.breakdownCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                      >
+                        <View style={styles.breakdownCardHeader}>
+                          <View style={styles.breakdownTitleRow}>
+                            <View style={[styles.breakdownAccentDot, { backgroundColor: colors.textMuted }]} />
+                            <Text style={[styles.breakdownMealTitle, { color: colors.text }]}>Removed slot</Text>
+                            <View style={[styles.breakdownCountBadge, { backgroundColor: colors.surfaceSubtle }]}>
+                              <Text style={[styles.breakdownCountBadgeText, { color: colors.textSecondary }]}>
+                                {orphanedLogs.length}
+                              </Text>
+                            </View>
+                          </View>
+                          <Text style={[styles.breakdownSubtotalCal, { color: colors.primaryText }]}>
+                            {Math.round(subtotals.calories)} kcal
+                          </Text>
+                        </View>
+                        <Text style={[styles.breakdownSubtotalMacros, { color: colors.textSecondary }]}>
+                          {Number(subtotals.protein.toFixed(1))}g Pro · {Number(subtotals.carbs.toFixed(1))}g Carb · {Number(subtotals.fats.toFixed(1))}g Fat
+                        </Text>
+                        <View style={[styles.breakdownItemsList, { borderTopColor: colors.borderSubtle }]}>
+                          {orphanedLogs.map((item, idx) => {
+                            const portionText = formatLoggedPortion(item);
+                            return (
+                              <View
+                                key={item.id}
+                                style={[styles.breakdownItemRow, idx > 0 && { borderTopWidth: 1, borderTopColor: colors.borderSubtle }]}
+                              >
+                                <View style={styles.breakdownItemInfo}>
+                                  <Text style={[styles.breakdownItemName, { color: colors.text }]} numberOfLines={1}>
+                                    {item.food_name}
+                                  </Text>
+                                  <Text style={[styles.breakdownItemMeta, { color: colors.textSecondary }]}>
+                                    {portionText} · {Math.round(Number(item.calories) || 0)} kcal · {Number((Number(item.protein) || 0).toFixed(1))}g Pro · {Number((Number(item.carbs) || 0).toFixed(1))}g Carb · {Number((Number(item.fats) || 0).toFixed(1))}g Fat
+                                  </Text>
+                                </View>
+                                <TouchableOpacity
+                                  onPress={() => handleDeleteTap(item)}
+                                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                                  style={[
+                                    styles.breakdownDeleteBtn,
+                                    { backgroundColor: colors.destructiveBg, width: 32 },
+                                  ]}
+                                  accessibilityLabel={`Delete ${item.food_name}`}
+                                >
+                                  <Trash2 size={15} color={colors.destructive} />
+                                </TouchableOpacity>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    );
+                  })()}
                 </View>
               </ScrollView>
             )}
@@ -1739,7 +1854,7 @@ export default function LogFoodScreen({
                             ]}
                             onPress={() => {
                               setSelectedServing(srv);
-                              void Haptics.selectionAsync().catch(() => {});
+                              triggerHaptic("selection");
                             }}
                             activeOpacity={0.75}
                           >

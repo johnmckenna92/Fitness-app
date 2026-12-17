@@ -79,6 +79,19 @@ function getDb(): any | null {
           bpm INTEGER NOT NULL,
           source TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS hc_monthly_snapshots (
+          user_id TEXT NOT NULL,
+          month_start_date TEXT NOT NULL,
+          active_days_with_steps INTEGER NOT NULL DEFAULT 0,
+          total_steps INTEGER NOT NULL DEFAULT 0,
+          avg_daily_steps INTEGER NOT NULL DEFAULT 0,
+          workout_count INTEGER NOT NULL DEFAULT 0,
+          total_workout_minutes INTEGER NOT NULL DEFAULT 0,
+          avg_resting_hr INTEGER,
+          avg_sleep_minutes INTEGER,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, month_start_date)
+        );
       `);
       schemaReady = true;
     }
@@ -348,9 +361,23 @@ export async function getWorkoutsForDate(
 export interface MonthlyLocalActivitySummary {
   activeDaysWithSteps: number;
   totalSteps: number;
+  avgDailySteps: number;
   avgStepsPerActiveDay: number;
   workoutCount: number;
+  totalWorkoutMinutes: number;
   workoutMinutes: number;
+  avgRestingHr: number | null;
+  avgSleepMinutes: number | null;
+}
+
+function getCurrentUkMonthStartKey(): string {
+  const ukDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return `${ukDate.slice(0, 7)}-01`;
 }
 
 export async function getMonthlyLocalActivitySummary(
@@ -361,9 +388,13 @@ export async function getMonthlyLocalActivitySummary(
   const empty: MonthlyLocalActivitySummary = {
     activeDaysWithSteps: 0,
     totalSteps: 0,
+    avgDailySteps: 0,
     avgStepsPerActiveDay: 0,
     workoutCount: 0,
+    totalWorkoutMinutes: 0,
     workoutMinutes: 0,
+    avgRestingHr: null,
+    avgSleepMinutes: null,
   };
   const db = getDb();
   if (!db || !userId) return empty;
@@ -373,18 +404,38 @@ export async function getMonthlyLocalActivitySummary(
 
   try {
     const metricRows = await db.getAllAsync(
-      `SELECT date, steps FROM hc_daily_metrics WHERE user_id = ? AND date >= ? AND date <= ?`,
+      `SELECT date, steps, resting_hr_bpm, sleep_minutes FROM hc_daily_metrics WHERE user_id = ? AND date >= ? AND date <= ?`,
       [userId, monthStartDate, monthEndDate]
     );
-    const metrics: { date: string; steps: number }[] = Array.isArray(metricRows) ? metricRows : [];
+    const metrics: {
+      date: string;
+      steps: number;
+      resting_hr_bpm: number | null;
+      sleep_minutes: number | null;
+    }[] = Array.isArray(metricRows) ? metricRows : [];
 
     let activeDaysWithSteps = 0;
     let totalSteps = 0;
+    let hrDays = 0;
+    let totalRestingHr = 0;
+    let sleepDays = 0;
+    let totalSleepMinutes = 0;
+
     for (const row of metrics) {
       const s = Number(row.steps) || 0;
       if (s > 0) {
         activeDaysWithSteps += 1;
         totalSteps += s;
+      }
+      const rhr = Number(row.resting_hr_bpm) || 0;
+      if (rhr > 0) {
+        hrDays += 1;
+        totalRestingHr += rhr;
+      }
+      const sleep = Number(row.sleep_minutes) || 0;
+      if (sleep > 0) {
+        sleepDays += 1;
+        totalSleepMinutes += sleep;
       }
     }
 
@@ -402,22 +453,93 @@ export async function getMonthlyLocalActivitySummary(
       : [];
 
     let workoutCount = 0;
-    let workoutMinutes = 0;
+    let totalWorkoutMinutes = 0;
     for (const w of workouts) {
       const key = toLocalHealthDateKey(w.start_time);
       if (key >= monthStartDate && key <= monthEndDate) {
         workoutCount += 1;
-        workoutMinutes += Math.max(0, Number(w.duration_minutes) || 0);
+        totalWorkoutMinutes += Math.max(0, Number(w.duration_minutes) || 0);
+      }
+    }
+
+    const avgDailySteps =
+      activeDaysWithSteps > 0 ? Math.round(totalSteps / activeDaysWithSteps) : 0;
+    const avgRestingHr = hrDays > 0 ? Math.round(totalRestingHr / hrDays) : null;
+    const avgSleepMinutes = sleepDays > 0 ? Math.round(totalSleepMinutes / sleepDays) : null;
+    const hasLiveData =
+      activeDaysWithSteps > 0 ||
+      workoutCount > 0 ||
+      avgRestingHr !== null ||
+      avgSleepMinutes !== null;
+
+    const isCompletedMonth = monthStartDate < getCurrentUkMonthStartKey();
+
+    if (isCompletedMonth && hasLiveData) {
+      await db.runAsync(
+        `INSERT INTO hc_monthly_snapshots (
+          user_id, month_start_date, active_days_with_steps, total_steps, avg_daily_steps,
+          workout_count, total_workout_minutes, avg_resting_hr, avg_sleep_minutes, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, month_start_date) DO UPDATE SET
+          active_days_with_steps = excluded.active_days_with_steps,
+          total_steps = excluded.total_steps,
+          avg_daily_steps = excluded.avg_daily_steps,
+          workout_count = excluded.workout_count,
+          total_workout_minutes = excluded.total_workout_minutes,
+          avg_resting_hr = excluded.avg_resting_hr,
+          avg_sleep_minutes = excluded.avg_sleep_minutes,
+          updated_at = excluded.updated_at`,
+        [
+          userId,
+          monthStartDate,
+          activeDaysWithSteps,
+          totalSteps,
+          avgDailySteps,
+          workoutCount,
+          totalWorkoutMinutes,
+          avgRestingHr,
+          avgSleepMinutes,
+          new Date().toISOString(),
+        ]
+      );
+    } else if (isCompletedMonth && !hasLiveData) {
+      const snap = await db.getFirstAsync(
+        `SELECT * FROM hc_monthly_snapshots WHERE user_id = ? AND month_start_date = ? LIMIT 1`,
+        [userId, monthStartDate]
+      );
+      if (snap) {
+        const snapAvgSteps = Number(snap.avg_daily_steps) || 0;
+        const snapWorkoutMins = Number(snap.total_workout_minutes) || 0;
+        return {
+          activeDaysWithSteps: Number(snap.active_days_with_steps) || 0,
+          totalSteps: Number(snap.total_steps) || 0,
+          avgDailySteps: snapAvgSteps,
+          avgStepsPerActiveDay: snapAvgSteps,
+          workoutCount: Number(snap.workout_count) || 0,
+          totalWorkoutMinutes: snapWorkoutMins,
+          workoutMinutes: snapWorkoutMins,
+          avgRestingHr:
+            snap.avg_resting_hr !== null && snap.avg_resting_hr !== undefined
+              ? Number(snap.avg_resting_hr)
+              : null,
+          avgSleepMinutes:
+            snap.avg_sleep_minutes !== null && snap.avg_sleep_minutes !== undefined
+              ? Number(snap.avg_sleep_minutes)
+              : null,
+        };
       }
     }
 
     return {
       activeDaysWithSteps,
       totalSteps,
-      avgStepsPerActiveDay:
-        activeDaysWithSteps > 0 ? Math.round(totalSteps / activeDaysWithSteps) : 0,
+      avgDailySteps,
+      avgStepsPerActiveDay: avgDailySteps,
       workoutCount,
-      workoutMinutes,
+      totalWorkoutMinutes,
+      workoutMinutes: totalWorkoutMinutes,
+      avgRestingHr,
+      avgSleepMinutes,
     };
   } catch (err) {
     console.warn("[localHealthStore] getMonthlyLocalActivitySummary warning:", err);
@@ -433,8 +555,11 @@ export async function clearLocalHealthStore(userId?: string): Promise<void> {
       await db.runAsync(`DELETE FROM hc_daily_metrics WHERE user_id = ?`, [userId]);
       await db.runAsync(`DELETE FROM hc_workouts WHERE user_id = ?`, [userId]);
       await db.runAsync(`DELETE FROM hc_heart_rate_samples WHERE user_id = ?`, [userId]);
+      await db.runAsync(`DELETE FROM hc_monthly_snapshots WHERE user_id = ?`, [userId]);
     } else {
-      await db.execAsync(`DELETE FROM hc_daily_metrics; DELETE FROM hc_workouts; DELETE FROM hc_heart_rate_samples;`);
+      await db.execAsync(
+        `DELETE FROM hc_daily_metrics; DELETE FROM hc_workouts; DELETE FROM hc_heart_rate_samples; DELETE FROM hc_monthly_snapshots;`
+      );
     }
   } catch (err) {
     console.warn("[localHealthStore] clearLocalHealthStore warning:", err);

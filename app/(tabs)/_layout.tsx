@@ -1,180 +1,252 @@
 import { Ionicons } from "@expo/vector-icons";
-import type { BottomTabBarButtonProps } from "@react-navigation/bottom-tabs";
-import * as Haptics from "expo-haptics";
 import { Tabs, router } from "expo-router";
-import { Pressable, Text, TouchableOpacity, View } from "react-native";
+import React from "react";
+import { Pressable, StyleSheet, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
+import { AppText } from "../../components/ui/AppText";
+import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { triggerHaptic } from "../../utils/haptics";
 import { getProfileDirtyState, resetProfileDirtyState } from "../../utils/profileDirtyState";
 
-type CustomTabBarButtonProps = Omit<
-  BottomTabBarButtonProps,
-  "pressColor" | "pressOpacity" | "hoverEffect" | "href"
-> & {
-  pressColor?: unknown;
-  pressOpacity?: unknown;
-  hoverEffect?: unknown;
-  href?: string;
-};
-
-function TabBarButton({
-  ref: _ref,
-  delayLongPress,
-  href: _href,
-  pressColor: _pressColor,
-  pressOpacity: _pressOpacity,
-  hoverEffect: _hoverEffect,
-  style,
-  onPress,
-  children,
-  ...rest
-}: CustomTabBarButtonProps) {
-  return (
-    <Pressable
-      {...rest}
-      delayLongPress={delayLongPress ?? undefined}
-      android_ripple={undefined}
-      onPress={(e) => {
-        void Haptics.selectionAsync().catch(() => {});
-        onPress?.(e);
-      }}
-      style={({ pressed }) => [
-        style,
+function handleTabNavigationWithDirtyGuard(routeName: string, isFocused: boolean): boolean {
+  if (getProfileDirtyState() && routeName !== "profile") {
+    showAppAlert(
+      "Discard unsaved changes?",
+      "You have unsaved changes on your profile. Are you sure you want to discard them?",
+      [
+        { text: "Keep Editing", style: "cancel" },
         {
-          flex: 1,
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          opacity: pressed ? 0.72 : 1,
-          transform: [{ scale: pressed ? 0.96 : 1 }],
+          text: "Discard & Leave",
+          style: "destructive",
+          onPress: () => {
+            resetProfileDirtyState();
+            if (routeName === "index") {
+              router.push("/(tabs)");
+            } else {
+              router.push(`/(tabs)/${routeName}` as any);
+            }
+          },
+        },
+      ]
+    );
+    return false;
+  }
+
+  if (routeName === "profile") {
+    if (getProfileDirtyState()) {
+      showAppAlert(
+        "Discard unsaved changes?",
+        "You have unsaved changes on your profile. Are you sure you want to discard them?",
+        [
+          { text: "Keep Editing", style: "cancel" },
+          {
+            text: "Discard & Leave",
+            style: "destructive",
+            onPress: () => {
+              resetProfileDirtyState();
+              router.replace("/(tabs)/profile" as any);
+            },
+          },
+        ]
+      );
+      return false;
+    }
+    if (!isFocused) {
+      router.replace("/(tabs)/profile" as any);
+      return false;
+    }
+  }
+
+  return true;
+}
+
+type ExpoTabBarProps = Parameters<
+  NonNullable<React.ComponentProps<typeof Tabs>["tabBar"]>
+>[0];
+
+function CustomTabBar({ state, descriptors, emitter, navigateToTab }: ExpoTabBarProps) {
+  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
+  const bottomPad = Math.max(insets.bottom, 8);
+
+  return (
+    <View
+      style={[
+        styles.tabBar,
+        {
+          backgroundColor: colors.tabBar,
+          borderTopColor: colors.tabBarBorder,
+          paddingBottom: bottomPad,
+          height: 58 + bottomPad,
         },
       ]}
     >
-      {children}
-    </Pressable>
+      {state.routes.map((route, index) => {
+        const { options } = descriptors[route.key];
+        const isFocused = state.index === index;
+        const isCenterAdd = route.name === "log-food";
+
+        const onPress = () => {
+          triggerHaptic(isCenterAdd ? "light" : "selection");
+          if (!handleTabNavigationWithDirtyGuard(route.name, isFocused)) {
+            return;
+          }
+          const event = emitter.emit({
+            type: "tabPress",
+            target: route.key,
+            canPreventDefault: true,
+          });
+          if (!isFocused && !event.defaultPrevented) {
+            navigateToTab(route.key);
+          }
+        };
+
+        const onLongPress = () => {
+          emitter.emit({
+            type: "tabLongPress",
+            target: route.key,
+          });
+        };
+
+        if (isCenterAdd) {
+          return (
+            <View key={route.key} style={styles.tabSlot}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={isFocused ? { selected: true } : {}}
+                accessibilityLabel={options.tabBarAccessibilityLabel ?? "Add Food"}
+                onPress={onPress}
+                onLongPress={onLongPress}
+                hitSlop={{ top: 8, bottom: 4, left: 8, right: 8 }}
+                style={({ pressed }) => [
+                  styles.centerCutoutRing,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: isFocused ? colors.primaryBorder : "transparent",
+                    borderWidth: isFocused ? 1.5 : 0,
+                    transform: [{ scale: pressed ? 0.93 : 1 }],
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.centerActionCircle,
+                    {
+                      backgroundColor: colors.primary,
+                    },
+                  ]}
+                >
+                  <Ionicons name="add" size={28} color={colors.onPrimary} />
+                </View>
+              </Pressable>
+            </View>
+          );
+        }
+
+        const tintColor = isFocused ? colors.primary : colors.textMuted;
+        const label = typeof options.title === "string" ? options.title : route.name;
+
+        return (
+          <Pressable
+            key={route.key}
+            accessibilityRole="button"
+            accessibilityState={isFocused ? { selected: true } : {}}
+            accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
+            onPress={onPress}
+            onLongPress={onLongPress}
+            style={({ pressed }) => [
+              styles.tabSlot,
+              {
+                opacity: pressed ? 0.72 : 1,
+                transform: [{ scale: pressed ? 0.96 : 1 }],
+              },
+            ]}
+          >
+            <View style={styles.iconWrap}>
+              {options.tabBarIcon?.({
+                focused: isFocused,
+                color: tintColor,
+                size: 22,
+              })}
+            </View>
+            <AppText
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[styles.tabLabel, { color: tintColor }]}
+            >
+              {label}
+            </AppText>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
 export default function TabLayout() {
-  const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const { role, signOut } = useAuth();
 
   // Mobile Dashboard Access Gate: strictly client-only (trainers use the web)
   if (role === "trainer") {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: "center", alignItems: "center", padding: 24 }}>
-        <Text style={{ fontSize: 20, fontWeight: "bold", color: colors.text, textAlign: "center", marginBottom: 12 }}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: colors.background,
+          justifyContent: "center",
+          alignItems: "center",
+          padding: 24,
+        }}
+      >
+        <AppText
+          style={{
+            fontSize: 20,
+            fontFamily: FONT_FAMILY.bold,
+            color: colors.text,
+            textAlign: "center",
+            marginBottom: 12,
+          }}
+        >
           Trainer Web Portal Access
-        </Text>
-        <Text style={{ fontSize: 14, color: colors.textSecondary, textAlign: "center", lineHeight: 20, marginBottom: 24 }}>
-          Trainers must access the MacroStack Web Admin Dashboard to manage clients and configure home layouts. The mobile dashboard is reserved for client accounts.
-        </Text>
+        </AppText>
+        <AppText
+          style={{
+            fontSize: 14,
+            color: colors.textSecondary,
+            textAlign: "center",
+            lineHeight: 20,
+            marginBottom: 24,
+          }}
+        >
+          Trainers must access the MacroStack Web Admin Dashboard to manage clients and customise home layouts. The mobile dashboard is reserved for client accounts.
+        </AppText>
         <TouchableOpacity
           onPress={() => signOut()}
-          style={{ backgroundColor: colors.primary, paddingVertical: 12, paddingHorizontal: 24, borderRadius: 12 }}
+          style={{
+            backgroundColor: colors.primary,
+            paddingVertical: 12,
+            paddingHorizontal: 24,
+            borderRadius: 12,
+          }}
         >
-          <Text style={{ color: colors.onPrimary, fontWeight: "bold" }}>Sign Out</Text>
+          <AppText style={{ color: colors.onPrimary, fontFamily: FONT_FAMILY.bold }}>
+            Sign Out
+          </AppText>
         </TouchableOpacity>
       </View>
     );
   }
 
-
   return (
     <Tabs
-      screenListeners={{
-        tabPress: (e) => {
-          const targetKey = e.target ?? "";
-          if (getProfileDirtyState() && !targetKey.startsWith("profile")) {
-            e.preventDefault();
-            showAppAlert(
-              "Discard unsaved changes?",
-              "You have unsaved changes on your profile. Are you sure you want to discard them?",
-              [
-                { text: "Keep Editing", style: "cancel" },
-                {
-                  text: "Discard & Leave",
-                  style: "destructive",
-                  onPress: () => {
-                    resetProfileDirtyState();
-                    const routeName = targetKey.split("-")[0];
-                    if (routeName === "index") {
-                      router.push("/(tabs)");
-                    } else if (routeName) {
-                      router.push(`/(tabs)/${routeName}` as any);
-                    }
-                  },
-                },
-              ]
-            );
-            return;
-          }
-
-          if (targetKey.startsWith("profile")) {
-            if (getProfileDirtyState()) {
-              e.preventDefault();
-              showAppAlert(
-                "Discard unsaved changes?",
-                "You have unsaved changes on your profile. Are you sure you want to discard them?",
-                [
-                  { text: "Keep Editing", style: "cancel" },
-                  {
-                    text: "Discard & Leave",
-                    style: "destructive",
-                    onPress: () => {
-                      resetProfileDirtyState();
-                      router.replace("/(tabs)/profile" as any);
-                    },
-                  },
-                ]
-              );
-            } else {
-              e.preventDefault();
-              router.replace("/(tabs)/profile" as any);
-            }
-          }
-        },
-      }}
+      tabBar={(props) => <CustomTabBar {...props} />}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: colors.background },
-        tabBarButton: (props) => <TabBarButton {...props} />,
-        tabBarStyle: {
-          backgroundColor: colors.tabBar,
-          borderTopColor: colors.tabBarBorder,
-          borderTopWidth: 1,
-          height: 64 + insets.bottom,
-          paddingBottom: Math.max(insets.bottom, 8),
-          paddingTop: 6,
-        },
-        tabBarItemStyle: {
-          flex: 1,
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          paddingVertical: 2,
-        },
-        tabBarIconStyle: {
-          alignItems: "center",
-          justifyContent: "center",
-          marginBottom: 0,
-        },
-        tabBarLabelPosition: "below-icon",
-        tabBarAllowFontScaling: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarLabelStyle: {
-          fontSize: 10,
-          fontWeight: "700",
-          letterSpacing: 0.2,
-          marginTop: 2,
-          marginLeft: 0,
-          textAlign: "center",
-          alignSelf: "center",
-        },
       }}
     >
       <Tabs.Screen
@@ -206,25 +278,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="log-food"
         options={{
-          title: "Log Food",
-          tabBarStyle: { display: "none" },
-          tabBarLabel: () => null,
-          tabBarIcon: () => (
-            <View
-              style={{
-                backgroundColor: colors.primary,
-                width: 44,
-                height: 44,
-                borderRadius: 22,
-                justifyContent: "center",
-                alignItems: "center",
-                borderWidth: 1,
-                borderColor: colors.primaryBorder,
-              }}
-            >
-              <Ionicons name="add" size={26} color={colors.onPrimary} />
-            </View>
-          ),
+          title: "Add Food",
         }}
       />
       <Tabs.Screen
@@ -257,3 +311,46 @@ export default function TabLayout() {
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  tabBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderTopWidth: 1,
+    paddingTop: 6,
+    overflow: "visible",
+  },
+  tabSlot: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconWrap: {
+    height: 24,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tabLabel: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 10,
+    letterSpacing: 0.2,
+    marginTop: 2,
+    textAlign: "center",
+  },
+  centerCutoutRing: {
+    marginTop: -22,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    padding: 3,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  centerActionCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});

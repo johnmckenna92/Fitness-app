@@ -13,7 +13,6 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import Toast from 'react-native-toast-message';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '../../ctx/ThemeContext';
 import { TrainerConsentModal } from '../../components/profile/TrainerConsentModal';
@@ -35,6 +34,8 @@ export default function SignupScreen() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState('');
   const [consentModalVisible, setConsentModalVisible] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [pendingSignupContext, setPendingSignupContext] = useState<{
     cleanEmail: string;
     cleanInviteCode: string;
@@ -92,7 +93,7 @@ export default function SignupScreen() {
 
       if (error) {
         setLoading(false);
-        Toast.show({ type: 'error', text1: 'Signup Failed', text2: error.message });
+        setFormError(error.message);
         return;
       }
 
@@ -126,42 +127,40 @@ export default function SignupScreen() {
       setIsSuccess(true);
     } catch (err: any) {
       setLoading(false);
-      Toast.show({ type: 'error', text1: 'Error', text2: err?.message || 'Signup failed.' });
+      setFormError(err?.message || 'Signup failed.');
     }
   };
 
   const handleSignUp = async () => {
     const cleanEmail = email.trim().toLowerCase();
     const cleanInviteCode = inviteCode.trim();
+    setFormError(null);
+    setInviteError(null);
 
     if (!cleanEmail || !password || !confirmPassword) {
-      Toast.show({ type: 'error', text1: 'Missing Fields', text2: 'Please fill all fields.' });
+      setFormError('Please fill in all required fields.');
       return;
     }
     if (!passwordsMatch) {
-      Toast.show({ type: 'error', text1: 'Mismatch', text2: 'Passwords do not match.' });
+      setFormError('Passwords do not match.');
       return;
     }
     if (!passwordCriteria.minLength) {
-      Toast.show({ type: 'error', text1: 'Weak Password', text2: 'Must be at least 8 characters.' });
+      setFormError('Password must be at least 8 characters.');
       return;
     }
 
     if (cleanInviteCode) {
       setLoading(true);
       try {
-        const { data: inviteData, error: inviteError } = await (supabase.rpc as any)(
+        const { data: inviteData, error: inviteErr } = await (supabase.rpc as any)(
           'validate_trainer_invite',
           { p_invite_code: cleanInviteCode }
         );
 
-        if (inviteError || !inviteData?.valid) {
+        if (inviteErr || !inviteData?.valid) {
           setLoading(false);
-          Toast.show({
-            type: 'error',
-            text1: 'Invalid Code',
-            text2: 'Invalid or expired invite code.',
-          });
+          setInviteError('Invalid or expired invite code.');
           return;
         }
 
@@ -175,11 +174,7 @@ export default function SignupScreen() {
         return;
       } catch {
         setLoading(false);
-        Toast.show({
-          type: 'error',
-          text1: 'Invalid Code',
-          text2: 'Invalid or expired invite code.',
-        });
+        setInviteError('Invalid or expired invite code.');
         return;
       }
     }
@@ -340,18 +335,26 @@ export default function SignupScreen() {
                   styles.input,
                   {
                     backgroundColor: colors.inputBg,
-                    borderColor: colors.inputBorder,
+                    borderColor: inviteError ? colors.destructive : colors.inputBorder,
                     color: colors.text,
                   },
                 ]}
                 placeholder="e.g. MS-AB12CD34 (optional)"
                 placeholderTextColor={colors.textMuted}
                 value={inviteCode}
-                onChangeText={setManualInviteCode}
+                onChangeText={(val) => {
+                  setManualInviteCode(val);
+                  if (inviteError) setInviteError(null);
+                }}
                 autoCapitalize="none"
                 autoCorrect={false}
                 editable={!loading}
               />
+              {inviteError ? (
+                <Text style={{ color: colors.destructive, fontSize: 12, fontWeight: '600', marginTop: 4 }}>
+                  {inviteError}
+                </Text>
+              ) : null}
             </View>
 
             {/* Terms of Service & Privacy Policy Gate */}
@@ -384,6 +387,11 @@ export default function SignupScreen() {
             >
               {loading ? <ActivityIndicator color="#0a0a0a" /> : <Text style={styles.primaryButtonText}>Sign Up</Text>}
             </TouchableOpacity>
+            {formError ? (
+              <Text style={{ color: colors.destructive, fontSize: 13, fontWeight: '600', marginTop: -8 }}>
+                {formError}
+              </Text>
+            ) : null}
 
             <View style={styles.footer}>
               <Text style={[styles.footerText, { color: colors.textSecondary }]}>Already have an account? </Text>
@@ -409,11 +417,7 @@ export default function SignupScreen() {
         onDecline={() => {
           setConsentModalVisible(false);
           setPendingSignupContext(null);
-          Toast.show({
-            type: 'info',
-            text1: 'Coach Linkage Cancelled',
-            text2: 'Remove the invite code to register without a coach, or accept to link.',
-          });
+          setInviteError('Remove the invite code to register without a coach, or accept to link.');
         }}
       />
     </SafeAreaView>

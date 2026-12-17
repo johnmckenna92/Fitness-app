@@ -287,8 +287,9 @@ export interface ProgressPhoto {
   angle: ProgressPhotoAngle;
   storage_path: string;
   weight_kg: number | null;
-  social_sharing_consent: boolean;
-  social_consent_updated_at: string | null;
+  shared_with_trainer: boolean;
+  testimonial_consent: boolean;
+  shared_updated_at: string | null;
   request_id: string | null;
   created_at: string;
 }
@@ -348,11 +349,20 @@ export interface MonthlyReview {
   updated_at: string;
 }
 
+export type MonthlyReviewStatus =
+  | "in_progress_qualifying"
+  | "in_progress_qualified"
+  | "locked_insufficient_days"
+  | "unlocked";
+
 export interface ComputeMonthlyReviewResult {
   unlocked: boolean;
+  status?: MonthlyReviewStatus;
   days_logged: number;
   required_days: number;
   month_start_date: string;
+  release_date?: string;
+  days_until_release?: number;
   review: MonthlyReview | null;
 }
 

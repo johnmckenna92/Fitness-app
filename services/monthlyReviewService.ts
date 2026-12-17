@@ -39,14 +39,29 @@ export function formatUkMonthLabel(monthStartDate: string): string {
   });
 }
 
+export function getCurrentUkMonthStart(date: Date = new Date()): string {
+  const ukDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+  return `${ukDate.slice(0, 7)}-01`;
+}
+
+export function formatUkReleaseDate(isoDate: string): string {
+  const dt = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  return dt.toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 export function shouldFetchMonthlyHeadline(review: MonthlyReview): boolean {
-  if (!review.headline || !review.headline.trim()) return true;
-  const [y, m] = review.month_start_date.split("-").map(Number);
-  const monthClosedAt = new Date(Date.UTC(y, m, 1, 0, 0, 0, 0));
-  const now = new Date();
-  if (now < monthClosedAt) return false;
-  if (!review.headline_generated_at) return true;
-  return new Date(review.headline_generated_at) < monthClosedAt;
+  return !review.headline || !review.headline.trim();
 }
 
 export function buildLocalFallbackHeadline(review: MonthlyReview): string {

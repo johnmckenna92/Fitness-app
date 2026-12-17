@@ -2,13 +2,13 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Linking,
   Modal,
-  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -116,6 +116,24 @@ export default function CoachHubScreen() {
   const [questionBody, setQuestionBody] = useState("");
   const [sendingQuestion, setSendingQuestion] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const qaScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener("keyboardDidShow", () => {
+      setKeyboardVisible(true);
+      requestAnimationFrame(() => {
+        qaScrollRef.current?.scrollToEnd({ animated: true });
+      });
+    });
+    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
+      setKeyboardVisible(false);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (resolvedTrainerAvatarUrl) {
@@ -271,7 +289,8 @@ export default function CoachHubScreen() {
   return (
     <KeyboardAvoidingView
       style={[styles.container, { backgroundColor: colors.background }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior="padding"
+      keyboardVerticalOffset={0}
     >
       <ScreenHeader title={`${coachName} · Your PT`} />
 
@@ -436,7 +455,12 @@ export default function CoachHubScreen() {
 
           <TouchableOpacity
             activeOpacity={0.8}
-            onPress={() => router.push("/(tabs)/profile/my-coach" as any)}
+            onPress={() =>
+              router.push({
+                pathname: "/(tabs)/profile/my-coach",
+                params: { returnTo: "/coach-hub" },
+              } as any)
+            }
             style={[styles.manageLinkBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
           >
             <AppText style={[styles.manageLinkText, { color: colors.textSecondary }]}>Manage Coach Link</AppText>
@@ -512,8 +536,15 @@ export default function CoachHubScreen() {
       {activeTab === "qa" && (
         <View style={styles.qaContainer}>
           <ScrollView
+            ref={qaScrollRef}
             contentContainerStyle={[styles.scroll, { paddingBottom: 16 }]}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={() => {
+              if (keyboardVisible) {
+                qaScrollRef.current?.scrollToEnd({ animated: true });
+              }
+            }}
             refreshControl={
               <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
             }
@@ -576,7 +607,7 @@ export default function CoachHubScreen() {
               {
                 backgroundColor: colors.surface,
                 borderTopColor: colors.borderSubtle,
-                paddingBottom: Math.max(insets.bottom, 12),
+                paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 12),
               },
             ]}
           >

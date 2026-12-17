@@ -62,7 +62,7 @@ export default function MacrosTargetsScreen() {
 
   const userTier: "CORE" | "PRO" = isProUser ? "PRO" : "CORE";
   const isTrainerLinked = isActiveTrainerLinked;
-  const isCoachLocked = Boolean(isActiveTrainerLinked && !(profile as any)?.self_managed_macros);
+  const isCoachLocked = Boolean(isActiveTrainerLinked && !profile?.self_managed_macros);
 
   const resetFormToProfile = useCallback(() => {
     if (!profile) return;

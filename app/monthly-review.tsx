@@ -6,17 +6,19 @@ import {
   Award,
   Calendar,
   Camera,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Flame,
   Lock,
   Share2,
   Target,
   TrendingUp,
 } from "lucide-react-native";
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   NativeScrollEvent,
@@ -46,12 +48,18 @@ import {
   fetchMonthlyReviewHeadline,
   fetchMonthProgressPhotos,
   formatUkMonthLabel,
+  formatUkReleaseDate,
+  getCurrentUkMonthStart,
   getMonthEndDate,
-  getMonthStartDate,
   shiftMonthStart,
   shouldFetchMonthlyHeadline,
 } from "../services/monthlyReviewService";
-import { MonthlyReview, ProgressPhoto, ProgressPhotoAngle } from "../types/database";
+import {
+  MonthlyReview,
+  MonthlyReviewStatus,
+  ProgressPhoto,
+  ProgressPhotoAngle,
+} from "../types/database";
 import { kgToLbs, kgToStoneLbs, WeightUnit } from "../utils/conversions";
 
 const CARD_TITLES = [
@@ -92,6 +100,14 @@ function formatWeightDelta(deltaKg: number | null | undefined, unit: WeightUnit)
   return `${sign}${num.toFixed(1)} kg`;
 }
 
+function formatSleepDuration(minutes: number): string {
+  const hrs = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hrs <= 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
+
 export default function MonthlyReviewScreen() {
   const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
@@ -100,28 +116,38 @@ export default function MonthlyReviewScreen() {
   const { colors } = useTheme();
   const userId = profile?.id ?? null;
 
-  const currentMonthStart = useMemo(() => getMonthStartDate(), []);
+  const currentMonthStart = useMemo(() => getCurrentUkMonthStart(), []);
+  const hasExplicitMonth =
+    typeof month === "string" && /^\d{4}-\d{2}-01$/.test(month.trim());
   const initialMonth = useMemo(() => {
-    if (typeof month === "string" && /^\d{4}-\d{2}-01$/.test(month.trim())) {
+    if (hasExplicitMonth && typeof month === "string") {
       return month.trim() <= currentMonthStart ? month.trim() : currentMonthStart;
     }
     return currentMonthStart;
-  }, [month, currentMonthStart]);
+  }, [hasExplicitMonth, month, currentMonthStart]);
 
   const [selectedMonthStart, setSelectedMonthStart] = useState(initialMonth);
+  const [hasResolvedInitialMonth, setHasResolvedInitialMonth] = useState(hasExplicitMonth);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [daysLogged, setDaysLogged] = useState(0);
   const [requiredDays, setRequiredDays] = useState(10);
+  const [reviewStatus, setReviewStatus] = useState<MonthlyReviewStatus>("in_progress_qualifying");
+  const [releaseDate, setReleaseDate] = useState<string | null>(null);
+  const [daysUntilRelease, setDaysUntilRelease] = useState<number>(0);
   const [unlocked, setUnlocked] = useState(false);
   const [review, setReview] = useState<MonthlyReview | null>(null);
   const [headlineText, setHeadlineText] = useState<string>("");
   const [localActivity, setLocalActivity] = useState<MonthlyLocalActivitySummary>({
     activeDaysWithSteps: 0,
     totalSteps: 0,
+    avgDailySteps: 0,
     avgStepsPerActiveDay: 0,
     workoutCount: 0,
+    totalWorkoutMinutes: 0,
     workoutMinutes: 0,
+    avgRestingHr: null,
+    avgSleepMinutes: null,
   });
   const [monthPhotos, setMonthPhotos] = useState<ProgressPhoto[]>([]);
   const [signedPhotoUrls, setSignedPhotoUrls] = useState<Record<string, string>>({});
@@ -182,6 +208,18 @@ export default function MonthlyReviewScreen() {
       setUnlocked(Boolean(computeRes?.unlocked));
       setDaysLogged(Number(computeRes?.days_logged ?? 0));
       setRequiredDays(Number(computeRes?.required_days ?? 10));
+      setReviewStatus(
+        computeRes?.status ??
+          (computeRes?.unlocked
+            ? "unlocked"
+            : selectedMonthStart === currentMonthStart
+            ? Number(computeRes?.days_logged ?? 0) >= 10
+              ? "in_progress_qualified"
+              : "in_progress_qualifying"
+            : "locked_insufficient_days")
+      );
+      setReleaseDate(computeRes?.release_date ?? null);
+      setDaysUntilRelease(Number(computeRes?.days_until_release ?? 0));
 
       const rev = computeRes?.review ?? null;
       setReview(rev);
@@ -215,12 +253,39 @@ export default function MonthlyReviewScreen() {
         setIsLoading(false);
       }
     }
-  }, [userId, selectedMonthStart]);
+  }, [userId, selectedMonthStart, currentMonthStart]);
+
+  useEffect(() => {
+    if (hasResolvedInitialMonth || !userId) return;
+    let cancelled = false;
+    const prevMonth = shiftMonthStart(currentMonthStart, -1);
+
+    computeMonthlyReview(prevMonth)
+      .then((res) => {
+        if (cancelled) return;
+        if (res?.unlocked) {
+          setSelectedMonthStart(prevMonth);
+        }
+      })
+      .catch(() => {
+        // Keep currentMonthStart fallback
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setHasResolvedInitialMonth(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasResolvedInitialMonth, userId, currentMonthStart]);
 
   useFocusEffect(
     useCallback(() => {
+      if (!hasResolvedInitialMonth) return;
       void loadMonthData();
-    }, [loadMonthData])
+    }, [hasResolvedInitialMonth, loadMonthData])
   );
 
   const monthLabel = useMemo(() => formatUkMonthLabel(selectedMonthStart), [selectedMonthStart]);
@@ -313,23 +378,79 @@ export default function MonthlyReviewScreen() {
           ]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.lockedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            <View style={[styles.lockCircle, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
-              <Lock size={24} color={colors.primaryText} />
-            </View>
-            <AppText style={[styles.lockedTitle, { color: colors.text }]}>
-              {daysLogged} of {requiredDays} logged days to unlock
-            </AppText>
-            <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
-              Log meals on at least {requiredDays} days in {monthLabel} to unlock your full 5-card MacroStack monthly statement.
-            </AppText>
-            <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
-              <View style={[styles.progressFill, { width: `${unlockPct}%`, backgroundColor: colors.primary }]} />
-            </View>
-            <AppText style={[styles.progressCaption, { color: colors.textMuted }]}>
-              {daysLogged} / {requiredDays} days logged ({unlockPct}%)
-            </AppText>
-          </View>
+          {(() => {
+            const releaseFormatted = releaseDate
+              ? formatUkReleaseDate(releaseDate)
+              : formatUkReleaseDate(shiftMonthStart(selectedMonthStart, 1));
+            const dayWord = daysUntilRelease === 1 ? "day" : "days";
+
+            if (reviewStatus === "in_progress_qualified") {
+              return (
+                <View style={[styles.lockedCard, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}>
+                  <View style={[styles.lockCircle, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                    <CheckCircle2 size={26} color={colors.primaryText} />
+                  </View>
+                  <AppText style={[styles.lockedTitle, { color: colors.text }]}>
+                    {monthLabel} Statement Qualified
+                  </AppText>
+                  <AppText style={[styles.lockedSub, { color: colors.primaryText, fontFamily: FONT_FAMILY.bold }]}>
+                    {daysLogged} logged days recorded
+                  </AppText>
+                  <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
+                    Ready in {daysUntilRelease} {dayWord} ({releaseFormatted}). Your full 5-card statement unlocks on the 1st once the month closes.
+                  </AppText>
+                  <View style={[styles.countdownPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                    <Clock size={14} color={colors.primaryText} />
+                    <AppText style={[styles.countdownPillText, { color: colors.primaryText }]}>
+                      Drops {releaseFormatted}
+                    </AppText>
+                  </View>
+                </View>
+              );
+            }
+
+            if (reviewStatus === "in_progress_qualifying") {
+              return (
+                <View style={[styles.lockedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                  <View style={[styles.lockCircle, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                    <Clock size={24} color={colors.primaryText} />
+                  </View>
+                  <AppText style={[styles.lockedTitle, { color: colors.text }]}>
+                    {daysLogged} of {requiredDays} logged days recorded
+                  </AppText>
+                  <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
+                    Log meals on at least {requiredDays} days in {monthLabel} to qualify. Statement ready in {daysUntilRelease} {dayWord} ({releaseFormatted}).
+                  </AppText>
+                  <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                    <View style={[styles.progressFill, { width: `${unlockPct}%`, backgroundColor: colors.primary }]} />
+                  </View>
+                  <AppText style={[styles.progressCaption, { color: colors.textMuted }]}>
+                    {daysLogged} / {requiredDays} days logged ({unlockPct}%)
+                  </AppText>
+                </View>
+              );
+            }
+
+            return (
+              <View style={[styles.lockedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                <View style={[styles.lockCircle, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                  <Lock size={24} color={colors.textMuted} />
+                </View>
+                <AppText style={[styles.lockedTitle, { color: colors.text }]}>
+                  {daysLogged} of {requiredDays} logged days recorded in {monthLabel}
+                </AppText>
+                <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
+                  At least {requiredDays} logged days are required in a completed calendar month to unlock your 5-card MacroStack statement.
+                </AppText>
+                <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                  <View style={[styles.progressFill, { width: `${unlockPct}%`, backgroundColor: colors.primary }]} />
+                </View>
+                <AppText style={[styles.progressCaption, { color: colors.textMuted }]}>
+                  {daysLogged} / {requiredDays} days logged ({unlockPct}%)
+                </AppText>
+              </View>
+            );
+          })()}
         </ScrollView>
       ) : (
         <View style={{ flex: 1 }}>
@@ -422,33 +543,64 @@ export default function MonthlyReviewScreen() {
                   <View style={styles.subPanelHeader}>
                     <Activity size={15} color={colors.primaryText} />
                     <AppText style={[styles.subPanelTitle, { color: colors.text }]}>
-                      On-Device Activity Summary
+                      On-Device Health &amp; Activity
                     </AppText>
                   </View>
-                  {localActivity.activeDaysWithSteps > 0 || localActivity.workoutCount > 0 ? (
-                    <View style={styles.activityRow}>
-                      <View style={{ flex: 1 }}>
-                        <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
-                          AVG DAILY STEPS
-                        </AppText>
-                        <AppText style={[styles.activityVal, { color: colors.text }]}>
-                          {localActivity.avgStepsPerActiveDay > 0
-                            ? localActivity.avgStepsPerActiveDay.toLocaleString("en-GB")
-                            : "—"}
-                        </AppText>
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
-                          WORKOUTS
-                        </AppText>
-                        <AppText style={[styles.activityVal, { color: colors.text }]}>
-                          {localActivity.workoutCount} ({localActivity.workoutMinutes} min)
-                        </AppText>
-                      </View>
+                  {localActivity.activeDaysWithSteps > 0 ||
+                  localActivity.workoutCount > 0 ||
+                  localActivity.avgRestingHr !== null ||
+                  localActivity.avgSleepMinutes !== null ? (
+                    <View style={styles.kpiGrid}>
+                      {localActivity.activeDaysWithSteps > 0 ? (
+                        <View style={[styles.localMetricTile, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
+                          <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
+                            AVG DAILY STEPS
+                          </AppText>
+                          <AppText style={[styles.activityVal, { color: colors.text }]}>
+                            {localActivity.avgDailySteps.toLocaleString("en-GB")}
+                          </AppText>
+                          <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                            {localActivity.totalSteps.toLocaleString("en-GB")} total
+                          </AppText>
+                        </View>
+                      ) : null}
+                      {localActivity.workoutCount > 0 ? (
+                        <View style={[styles.localMetricTile, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
+                          <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
+                            WORKOUTS
+                          </AppText>
+                          <AppText style={[styles.activityVal, { color: colors.text }]}>
+                            {localActivity.workoutCount}
+                          </AppText>
+                          <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                            {localActivity.totalWorkoutMinutes.toLocaleString("en-GB")} min total
+                          </AppText>
+                        </View>
+                      ) : null}
+                      {localActivity.avgRestingHr !== null ? (
+                        <View style={[styles.localMetricTile, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
+                          <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
+                            AVG RESTING HR
+                          </AppText>
+                          <AppText style={[styles.activityVal, { color: colors.text }]}>
+                            {localActivity.avgRestingHr} bpm
+                          </AppText>
+                        </View>
+                      ) : null}
+                      {localActivity.avgSleepMinutes !== null ? (
+                        <View style={[styles.localMetricTile, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
+                          <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
+                            AVG SLEEP
+                          </AppText>
+                          <AppText style={[styles.activityVal, { color: colors.text }]}>
+                            {formatSleepDuration(localActivity.avgSleepMinutes)}
+                          </AppText>
+                        </View>
+                      ) : null}
                     </View>
                   ) : (
                     <AppText style={[styles.mutedBody, { color: colors.textMuted }]}>
-                      No local Health Connect steps or workouts recorded on this device for {monthLabel}.
+                      No local Health Connect activity, heart rate, or sleep records on this device for {monthLabel}.
                     </AppText>
                   )}
                 </View>
@@ -935,6 +1087,35 @@ const styles = StyleSheet.create({
   progressCaption: {
     fontFamily: FONT_FAMILY.bold,
     fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  countdownPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    marginTop: 4,
+  },
+  countdownPillText: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  localMetricTile: {
+    flexBasis: "47%",
+    flexGrow: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 11,
+    gap: 2,
+  },
+  localMetricSub: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 11,
+    marginTop: 1,
     fontVariant: ["tabular-nums"],
   },
   segmentWrap: {

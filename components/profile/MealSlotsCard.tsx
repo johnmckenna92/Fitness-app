@@ -1,4 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
+import { Lock, Redo2, RotateCcw, Undo2 } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -8,16 +10,17 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import Toast from "react-native-toast-message";
 import { useTheme } from "../../ctx/ThemeContext";
 import {
   buildBalancedShares,
+  DEFAULT_USER_MEAL_SLOTS,
   fetchUserMealSlots,
   saveMealSlotsBatch,
 } from "../../services/mealSlotsService";
 import { useAppStore } from "../../store/useAppStore";
 import { BaseMealCategory, UserMealSlot } from "../../types/database";
 import { BottomSheetModal } from "../BottomSheetModal";
+import { showAppAlert } from "../CustomAlert";
 import { AppText as Text } from "../ui/AppText";
 import { triggerSaveTick } from "../ui/SaveTickOverlay";
 
@@ -48,21 +51,34 @@ const QUICK_SLOT_PRESETS: QuickSlotPreset[] = [
 
 interface MealSlotsCardProps {
   userId?: string | null;
+  isCoachLocked?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
+interface DraftSnapshot {
+  slots: UserMealSlot[];
+  removedIds: string[];
+}
+
+export function MealSlotsCard({ userId, isCoachLocked = false, onDirtyChange }: MealSlotsCardProps) {
   const { colors } = useTheme();
   const userMealSlots = useAppStore((s) => s.userMealSlots);
   const setUserMealSlots = useAppStore((s) => s.setUserMealSlots);
 
   const [loading, setLoading] = useState(() => Boolean(userId) && userMealSlots.length === 0);
   const [saving, setSaving] = useState(false);
+  const [savedSnapshot, setSavedSnapshot] = useState<UserMealSlot[]>(() =>
+    userMealSlots.map((s) => ({ ...s }))
+  );
   const [draftSlots, setDraftSlots] = useState<UserMealSlot[]>(() =>
     userMealSlots.map((s) => ({ ...s }))
   );
   const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const [historyPast, setHistoryPast] = useState<DraftSnapshot[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<DraftSnapshot[]>([]);
   const [isDirty, setIsDirty] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
 
   const [addSheetVisible, setAddSheetVisible] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<string>("pre-workout");
@@ -78,14 +94,33 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
     [onDirtyChange]
   );
 
+  const commitDraftChange = useCallback(
+    (nextSlots: UserMealSlot[], nextRemovedIds: string[] = removedIds) => {
+      setHistoryPast((prev) => [
+        ...prev.slice(-24),
+        { slots: draftSlots.map((s) => ({ ...s })), removedIds: [...removedIds] },
+      ]);
+      setHistoryFuture([]);
+      setDraftSlots(nextSlots);
+      setRemovedIds(nextRemovedIds);
+      setSaveError(null);
+      markDirty(true);
+    },
+    [draftSlots, removedIds, markDirty]
+  );
+
   useEffect(() => {
     if (!userId) return;
     let active = true;
     void fetchUserMealSlots(userId).then((next) => {
       if (!active) return;
       setUserMealSlots(next);
+      setSavedSnapshot(next.map((s) => ({ ...s })));
       setDraftSlots(next.map((s) => ({ ...s })));
       setRemovedIds([]);
+      setHistoryPast([]);
+      setHistoryFuture([]);
+      setSaveError(null);
       markDirty(false);
       setLoading(false);
     });
@@ -99,22 +134,93 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
     [draftSlots]
   );
 
+  const hasEmptyName = useMemo(
+    () => draftSlots.some((s) => !s.name.trim()),
+    [draftSlots]
+  );
+
   const handleFieldChange = (
     slotId: string,
     patch: Partial<Pick<UserMealSlot, "name" | "base_category" | "calorie_share_pct">>
   ) => {
-    setDraftSlots((prev) =>
-      prev.map((s) => (s.id === slotId ? { ...s, ...patch } : s))
-    );
-    markDirty(true);
+    const next = draftSlots.map((s) => (s.id === slotId ? { ...s, ...patch } : s));
+    commitDraftChange(next);
   };
 
   const handleAutoBalanceDraft = () => {
     const shares = buildBalancedShares(draftSlots.length);
-    setDraftSlots((prev) =>
-      prev.map((s, idx) => ({ ...s, calorie_share_pct: shares[idx] ?? 0 }))
+    const next = draftSlots.map((s, idx) => ({ ...s, calorie_share_pct: shares[idx] ?? 0 }));
+    commitDraftChange(next);
+  };
+
+  const handleUndo = () => {
+    if (historyPast.length === 0) return;
+    const previous = historyPast[historyPast.length - 1];
+    setHistoryPast((prev) => prev.slice(0, -1));
+    setHistoryFuture((prev) => [
+      ...prev,
+      { slots: draftSlots.map((s) => ({ ...s })), removedIds: [...removedIds] },
+    ]);
+    setDraftSlots(previous.slots);
+    setRemovedIds(previous.removedIds);
+    setSaveError(null);
+    markDirty(
+      JSON.stringify(previous.slots) !== JSON.stringify(savedSnapshot) ||
+        previous.removedIds.length > 0
     );
-    markDirty(true);
+  };
+
+  const handleRedo = () => {
+    if (historyFuture.length === 0) return;
+    const next = historyFuture[historyFuture.length - 1];
+    setHistoryFuture((prev) => prev.slice(0, -1));
+    setHistoryPast((prev) => [
+      ...prev,
+      { slots: draftSlots.map((s) => ({ ...s })), removedIds: [...removedIds] },
+    ]);
+    setDraftSlots(next.slots);
+    setRemovedIds(next.removedIds);
+    setSaveError(null);
+    markDirty(
+      JSON.stringify(next.slots) !== JSON.stringify(savedSnapshot) ||
+        next.removedIds.length > 0
+    );
+  };
+
+  const handleRevertChanges = () => {
+    setDraftSlots(savedSnapshot.map((s) => ({ ...s })));
+    setRemovedIds([]);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setSaveError(null);
+    markDirty(false);
+  };
+
+  const handleResetToStandard4 = () => {
+    if (!userId) return;
+    showAppAlert(
+      "Reset to Standard 4 Slots?",
+      "This replaces your current draft with Breakfast (25%), Lunch (35%), Dinner (30%), and Snack (10%). Tap Save Meal Slots to apply.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Reset Draft",
+          style: "destructive",
+          onPress: () => {
+            const persistedIds = draftSlots
+              .map((s) => s.id)
+              .filter((id) => id && !id.startsWith("draft-") && !id.startsWith("default-"));
+            const mergedRemoved = Array.from(new Set([...removedIds, ...persistedIds]));
+            const standardSlots: UserMealSlot[] = DEFAULT_USER_MEAL_SLOTS.map((s, idx) => ({
+              ...s,
+              id: `draft-std-${Date.now()}-${idx}`,
+              user_id: userId,
+            }));
+            commitDraftChange(standardSlots, mergedRemoved);
+          },
+        },
+      ]
+    );
   };
 
   const handleSelectPreset = (preset: QuickSlotPreset) => {
@@ -122,6 +228,7 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
     setNewName(preset.name);
     setNewCategory(preset.baseCategory);
     setNewSharePct(preset.sharePct);
+    setAddError(null);
   };
 
   const handleOpenAddSheet = () => {
@@ -130,6 +237,7 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
     setNewName(first.name);
     setNewCategory(first.baseCategory);
     setNewSharePct(first.sharePct);
+    setAddError(null);
     setAddSheetVisible(true);
   };
 
@@ -137,75 +245,152 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
     if (!userId) return;
     const trimmed = newName.trim();
     if (!trimmed) {
-      Toast.show({ type: "error", text1: "Name Required", text2: "Enter a slot name such as Supper or Pre-Workout." });
+      setAddError("Enter a slot name such as Supper or Pre-Workout.");
       return;
     }
     const share = Math.max(0, Math.min(100, Number(newSharePct) || 0));
-    setDraftSlots((prev) => [
-      ...prev,
+    const next = [
+      ...draftSlots,
       {
         id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         user_id: userId,
         name: trimmed,
         base_category: newCategory,
         calorie_share_pct: share,
-        sort_order: prev.length,
+        sort_order: draftSlots.length,
         is_active: true,
       },
-    ]);
+    ];
+    commitDraftChange(next);
+    setAddError(null);
     setAddSheetVisible(false);
-    markDirty(true);
   };
 
   const handleMoveDraft = (index: number, delta: -1 | 1) => {
     const targetIdx = index + delta;
     if (targetIdx < 0 || targetIdx >= draftSlots.length) return;
-    setDraftSlots((prev) => {
-      const next = [...prev];
-      const [moved] = next.splice(index, 1);
-      next.splice(targetIdx, 0, moved);
-      return next.map((s, idx) => ({ ...s, sort_order: idx }));
-    });
-    markDirty(true);
+    const next = [...draftSlots];
+    const [moved] = next.splice(index, 1);
+    next.splice(targetIdx, 0, moved);
+    commitDraftChange(next.map((s, idx) => ({ ...s, sort_order: idx })));
   };
 
   const handleRemoveDraft = (slot: UserMealSlot) => {
     if (draftSlots.length <= 1) {
-      Toast.show({ type: "error", text1: "Minimum 1 Slot", text2: "Keep at least one active meal slot." });
+      setSaveError("Keep at least one active meal slot.");
       return;
     }
-    setDraftSlots((prev) => prev.filter((s) => s.id !== slot.id));
-    if (!slot.id.startsWith("draft-") && !slot.id.startsWith("default-")) {
-      setRemovedIds((prev) => [...prev, slot.id]);
-    }
-    markDirty(true);
+    const next = draftSlots.filter((s) => s.id !== slot.id);
+    const nextRemoved =
+      !slot.id.startsWith("draft-") && !slot.id.startsWith("default-")
+        ? [...removedIds, slot.id]
+        : removedIds;
+    commitDraftChange(next, nextRemoved);
   };
 
   const handleSaveAll = async () => {
-    if (!userId || saving) return;
-    if (totalPct !== 100) {
-      Toast.show({
-        type: "error",
-        text1: "Allocation Must Equal 100%",
-        text2: `Currently ${totalPct}%. Adjust shares or tap Auto-balance 100%.`,
-      });
+    if (!userId || saving || isCoachLocked) return;
+    if (hasEmptyName) {
+      setSaveError("Every meal slot must have a name.");
       return;
     }
+    if (totalPct !== 100) {
+      setSaveError(
+        `Calorie shares must total 100% (currently ${totalPct}%). Adjust shares or tap Auto-balance 100%.`
+      );
+      return;
+    }
+    setSaveError(null);
     setSaving(true);
     try {
       const saved = await saveMealSlotsBatch(userId, draftSlots, removedIds);
       setUserMealSlots(saved);
+      setSavedSnapshot(saved.map((s) => ({ ...s })));
       setDraftSlots(saved.map((s) => ({ ...s })));
       setRemovedIds([]);
+      setHistoryPast([]);
+      setHistoryFuture([]);
       markDirty(false);
       triggerSaveTick();
     } catch (err: any) {
-      Toast.show({ type: "error", text1: "Save Failed", text2: err?.message || "Could not save meal slots." });
+      setSaveError(err?.message || "Could not save meal slots. Please try again.");
     } finally {
       setSaving(false);
     }
   };
 
+
+  if (isCoachLocked) {
+    return (
+      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.eyebrow, { color: colors.primaryText }]}>CUSTOM MEAL SLOTS</Text>
+            <Text style={[styles.subtitle, { color: colors.textSecondary, marginTop: 2 }]}>
+              Your coach manages your meal slots and calorie split.
+            </Text>
+          </View>
+          <View style={[styles.coachBadge, { backgroundColor: colors.primaryMuted }]}>
+            <Lock size={10} color={colors.success} />
+            <Text style={[styles.coachBadgeText, { color: colors.success }]}>COACH MANAGED</Text>
+          </View>
+        </View>
+
+        {loading ? (
+          <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 12 }} />
+        ) : (
+          <View style={styles.slotList}>
+            {draftSlots.map((slot) => (
+              <View
+                key={slot.id}
+                style={[
+                  styles.slotRow,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderSubtle,
+                    justifyContent: "space-between",
+                  },
+                ]}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[styles.slotName, { color: colors.text }]}>{slot.name}</Text>
+                  <Text style={[styles.categoryTag, { color: colors.textSecondary }]}>
+                    {BASE_CATEGORY_LABELS[slot.base_category]}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.totalBadge,
+                    { backgroundColor: colors.card, borderColor: colors.borderSubtle },
+                  ]}
+                >
+                  <Text style={[styles.totalBadgeText, { color: colors.text, fontVariant: ["tabular-nums"] }]}>
+                    {Math.round(Number(slot.calorie_share_pct) || 0)}%
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
+        <TouchableOpacity
+          onPress={() => router.push("/coach-hub" as any)}
+          activeOpacity={0.85}
+          style={[
+            styles.coachHubBtn,
+            { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+          ]}
+        >
+          <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.primaryText} />
+          <Text style={[styles.coachHubBtnText, { color: colors.primaryText }]}>
+            Message Coach in Coach Hub
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  const pctInvalid = totalPct !== 100;
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -216,39 +401,60 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
             Customise your daily meal slots and calorie shares
           </Text>
         </View>
-        <View
-          style={[
-            styles.totalBadge,
-            {
-              backgroundColor: totalPct === 100 ? colors.primarySoft : colors.surfaceSubtle,
-              borderColor: totalPct === 100 ? colors.primaryBorder : colors.borderSubtle,
-            },
-          ]}
-        >
-          <Text
+        <View style={styles.headerRightControls}>
+          <TouchableOpacity
+            onPress={handleUndo}
+            disabled={saving || historyPast.length === 0}
             style={[
-              styles.totalBadgeText,
-              { color: totalPct === 100 ? colors.primaryText : colors.textSecondary },
+              styles.undoRedoBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderSubtle,
+                opacity: saving || historyPast.length === 0 ? 0.38 : 1,
+              },
+            ]}
+            accessibilityLabel="Undo meal slot edit"
+          >
+            <Undo2 size={15} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            onPress={handleRedo}
+            disabled={saving || historyFuture.length === 0}
+            style={[
+              styles.undoRedoBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderSubtle,
+                opacity: saving || historyFuture.length === 0 ? 0.38 : 1,
+              },
+            ]}
+            accessibilityLabel="Redo meal slot edit"
+          >
+            <Redo2 size={15} color={colors.text} />
+          </TouchableOpacity>
+          <View
+            style={[
+              styles.totalBadge,
+              {
+                backgroundColor: pctInvalid ? colors.destructiveBg : colors.primarySoft,
+                borderColor: pctInvalid ? colors.destructive : colors.primaryBorder,
+              },
             ]}
           >
-            {totalPct}%
-          </Text>
+            <Text
+              style={[
+                styles.totalBadgeText,
+                {
+                  color: pctInvalid ? colors.destructive : colors.primaryText,
+                  fontVariant: ["tabular-nums"],
+                },
+              ]}
+            >
+              {totalPct}%
+            </Text>
+          </View>
         </View>
       </View>
-
-      {totalPct !== 100 && draftSlots.length > 0 && (
-        <TouchableOpacity
-          onPress={handleAutoBalanceDraft}
-          disabled={saving}
-          activeOpacity={0.8}
-          style={[styles.balanceBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
-        >
-          <Ionicons name="git-compare-outline" size={15} color={colors.primaryText} />
-          <Text style={[styles.balanceBtnText, { color: colors.primaryText }]}>
-            Auto-balance 100% (currently {totalPct}%)
-          </Text>
-        </TouchableOpacity>
-      )}
       {loading ? (
         <ActivityIndicator size="small" color={colors.primary} style={{ marginVertical: 12 }} />
       ) : (
@@ -267,7 +473,14 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
                   onChangeText={(val) => handleFieldChange(slot.id, { name: val })}
                   placeholder="Slot name"
                   placeholderTextColor={colors.textMuted}
-                  style={[styles.inlineInput, { color: colors.text, borderColor: colors.borderSubtle, backgroundColor: colors.card }]}
+                  style={[
+                    styles.inlineInput,
+                    {
+                      color: colors.text,
+                      borderColor: !slot.name.trim() ? colors.destructive : colors.borderSubtle,
+                      backgroundColor: colors.card,
+                    },
+                  ]}
                   maxLength={40}
                 />
                 <TextInput
@@ -278,7 +491,14 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
                     })
                   }
                   keyboardType="numeric"
-                  style={[styles.pctInput, { color: colors.text, borderColor: colors.borderSubtle, backgroundColor: colors.card }]}
+                  style={[
+                    styles.pctInput,
+                    {
+                      color: colors.text,
+                      borderColor: pctInvalid ? colors.destructive : colors.borderSubtle,
+                      backgroundColor: colors.card,
+                    },
+                  ]}
                   maxLength={3}
                 />
                 <Text style={[styles.shareText, { color: colors.textMuted }]}>%</Text>
@@ -361,11 +581,43 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
           </TouchableOpacity>
           <TouchableOpacity
             onPress={handleAutoBalanceDraft}
+            disabled={saving || draftSlots.length === 0}
+            activeOpacity={0.8}
+            style={[
+              styles.secondaryBtn,
+              {
+                borderColor: pctInvalid ? colors.primaryBorder : colors.borderSubtle,
+                backgroundColor: pctInvalid ? colors.primarySoft : colors.surfaceSubtle,
+              },
+            ]}
+          >
+            <Text style={[styles.secondaryBtnText, { color: pctInvalid ? colors.primaryText : colors.textSecondary }]}>
+              Auto-balance 100%
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.secondaryUtilityRow}>
+          {isDirty ? (
+            <TouchableOpacity
+              onPress={handleRevertChanges}
+              disabled={saving}
+              activeOpacity={0.8}
+              style={[styles.utilityBtn, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle }]}
+            >
+              <RotateCcw size={13} color={colors.textSecondary} />
+              <Text style={[styles.utilityBtnText, { color: colors.textSecondary }]}>Revert Changes</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity
+            onPress={handleResetToStandard4}
             disabled={saving}
             activeOpacity={0.8}
-            style={[styles.secondaryBtn, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle }]}
+            style={[styles.utilityBtn, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle }]}
           >
-            <Text style={[styles.secondaryBtnText, { color: colors.textSecondary }]}>Auto-balance 100%</Text>
+            <Text style={[styles.utilityBtnText, { color: colors.textSecondary }]}>
+              Reset to Standard 4 Slots
+            </Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -399,6 +651,14 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
           </Text>
         )}
       </TouchableOpacity>
+
+      {saveError ? (
+        <Text style={[styles.inlineError, { color: colors.destructive }]}>{saveError}</Text>
+      ) : pctInvalid ? (
+        <Text style={[styles.inlineError, { color: colors.destructive }]}>
+          Calorie shares total {totalPct}%. Must equal 100% before saving.
+        </Text>
+      ) : null}
 
       <BottomSheetModal visible={addSheetVisible} onClose={() => setAddSheetVisible(false)}>
         <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
@@ -440,10 +700,20 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
             <View style={styles.addInputRow}>
               <TextInput
                 value={newName}
-                onChangeText={setNewName}
+                onChangeText={(val) => {
+                  setNewName(val);
+                  if (addError) setAddError(null);
+                }}
                 placeholder="e.g. Pre-Workout, Supper"
                 placeholderTextColor={colors.textMuted}
-                style={[styles.nameInput, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+                style={[
+                  styles.nameInput,
+                  {
+                    color: colors.text,
+                    backgroundColor: colors.inputBg,
+                    borderColor: addError ? colors.destructive : colors.inputBorder,
+                  },
+                ]}
                 maxLength={40}
               />
               <TextInput
@@ -456,6 +726,9 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
                 maxLength={3}
               />
             </View>
+            {addError ? (
+              <Text style={[styles.inlineError, { color: colors.destructive }]}>{addError}</Text>
+            ) : null}
 
             <Text style={[styles.suggestLabel, { color: colors.textMuted }]}>Suggest recipes from</Text>
             <View style={styles.catChipRow}>
@@ -510,6 +783,16 @@ const styles = StyleSheet.create({
   subtitle: { fontSize: 12, marginTop: 1 },
   totalBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1 },
   totalBadgeText: { fontSize: 12, fontWeight: "700" },
+  headerRightControls: { flexDirection: "row", alignItems: "center", gap: 6 },
+  undoRedoBtn: { width: 32, height: 32, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  coachBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10 },
+  coachBadgeText: { fontSize: 10, fontWeight: "800", letterSpacing: 0.5 },
+  coachHubBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderRadius: 12, borderWidth: 1, paddingVertical: 11, marginTop: 4 },
+  coachHubBtnText: { fontSize: 13, fontWeight: "700" },
+  secondaryUtilityRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
+  utilityBtn: { flexDirection: "row", alignItems: "center", gap: 5, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7 },
+  utilityBtnText: { fontSize: 11, fontWeight: "600" },
+  inlineError: { fontSize: 12, fontWeight: "600", lineHeight: 16 },
   balanceBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 10, borderWidth: 1, paddingVertical: 8 },
   balanceBtnText: { fontSize: 12, fontWeight: "700" },
   slotList: { gap: 8 },

@@ -2,7 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
-import Toast from "react-native-toast-message";
 import { showAppAlert } from "../../../components/CustomAlert";
 import { MealSlotsCard } from "../../../components/profile/MealSlotsCard";
 import { WeekdayPillSelector } from "../../../components/training/WeekdayPillSelector";
@@ -32,9 +31,11 @@ export default function MealSlotsAndTrainingScreen() {
     profile?.training_day_mode === "adaptive" ? "adaptive" : "manual"
   );
   const [isSavingTraining, setIsSavingTraining] = useState(false);
+  const [trainingError, setTrainingError] = useState<string | null>(null);
+  const [adaptiveNote, setAdaptiveNote] = useState<string | null>(null);
 
   const isCoachLocked = Boolean(
-    isActiveTrainerLinked && !(profile as any)?.self_managed_macros
+    isActiveTrainerLinked && !profile?.self_managed_macros
   );
   const canUseAdaptive = hasFeature("adaptive_training_blueprint");
 
@@ -103,9 +104,13 @@ export default function MealSlotsAndTrainingScreen() {
 
   const handleToggleAdaptiveMode = (val: boolean) => {
     if (isCoachLocked) return;
+    setAdaptiveNote(null);
     if (val && !canUseAdaptive) {
-      if (!isActiveTrainerLinked) router.push("/subscription" as any);
-      else Toast.show({ type: "info", text1: "Coach Add-On Required", text2: "Ask your coach to enable Adaptive Training Blueprint." });
+      if (!isActiveTrainerLinked) {
+        router.push("/subscription" as any);
+      } else {
+        setAdaptiveNote("Ask your coach to enable Adaptive Training Blueprint.");
+      }
       return;
     }
     setTrainingDayMode(val ? "adaptive" : "manual");
@@ -113,6 +118,7 @@ export default function MealSlotsAndTrainingScreen() {
 
   const handleSaveTraining = async () => {
     if (!session?.user?.id || isCoachLocked || isSavingTraining) return;
+    setTrainingError(null);
     setIsSavingTraining(true);
     try {
       const { error } = await supabase
@@ -130,7 +136,7 @@ export default function MealSlotsAndTrainingScreen() {
       await refreshProfile();
       triggerSaveTick();
     } catch (err: any) {
-      Toast.show({ type: "error", text1: "Save Failed", text2: err?.message || "Could not save training schedule." });
+      setTrainingError(err?.message || "Could not save training schedule.");
     } finally {
       setIsSavingTraining(false);
     }
@@ -143,7 +149,11 @@ export default function MealSlotsAndTrainingScreen() {
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
       />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <MealSlotsCard userId={session?.user?.id} onDirtyChange={setSlotsDirty} />
+        <MealSlotsCard
+          userId={session?.user?.id}
+          isCoachLocked={isCoachLocked}
+          onDirtyChange={setSlotsDirty}
+        />
 
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.headerRow}>
@@ -191,21 +201,33 @@ export default function MealSlotsAndTrainingScreen() {
               }
             />
           </View>
+          {adaptiveNote ? (
+            <AppText style={[styles.inlineError, { color: colors.textSecondary }]}>
+              {adaptiveNote}
+            </AppText>
+          ) : null}
           {!isCoachLocked && (
-            <TouchableOpacity
-              onPress={handleSaveTraining}
-              disabled={isSavingTraining || !trainingDirty}
-              activeOpacity={0.85}
-              style={[styles.saveBtn, { backgroundColor: trainingDirty ? colors.primary : colors.surfaceSubtle, borderWidth: trainingDirty ? 0 : 1, borderColor: colors.borderSubtle }]}
-            >
-              {isSavingTraining ? (
-                <ActivityIndicator size="small" color={colors.onPrimary} />
-              ) : (
-                <AppText style={[styles.saveBtnText, { color: trainingDirty ? colors.onPrimary : colors.textSecondary }]}>
-                  {trainingDirty ? "Save Training Schedule" : "Training Schedule Saved"}
+            <>
+              <TouchableOpacity
+                onPress={handleSaveTraining}
+                disabled={isSavingTraining || !trainingDirty}
+                activeOpacity={0.85}
+                style={[styles.saveBtn, { backgroundColor: trainingDirty ? colors.primary : colors.surfaceSubtle, borderWidth: trainingDirty ? 0 : 1, borderColor: colors.borderSubtle }]}
+              >
+                {isSavingTraining ? (
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
+                ) : (
+                  <AppText style={[styles.saveBtnText, { color: trainingDirty ? colors.onPrimary : colors.textSecondary }]}>
+                    {trainingDirty ? "Save Training Schedule" : "Training Schedule Saved"}
+                  </AppText>
+                )}
+              </TouchableOpacity>
+              {trainingError ? (
+                <AppText style={[styles.inlineError, { color: colors.destructive }]}>
+                  {trainingError}
                 </AppText>
-              )}
-            </TouchableOpacity>
+              ) : null}
+            </>
           )}
         </View>
       </ScrollView>
@@ -233,4 +255,5 @@ const styles = StyleSheet.create({
   adaptiveSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, marginTop: 2, lineHeight: 16 },
   saveBtn: { height: 46, borderRadius: 12, alignItems: "center", justifyContent: "center", marginTop: 4 },
   saveBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
+  inlineError: { fontFamily: FONT_FAMILY.medium, fontSize: 12, lineHeight: 16 },
 });

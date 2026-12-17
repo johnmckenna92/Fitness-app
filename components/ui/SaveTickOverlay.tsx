@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import * as Haptics from "expo-haptics";
+import { triggerHaptic } from "../../utils/haptics";
 import Animated, {
   Easing,
   cancelAnimation,
@@ -25,11 +25,7 @@ type TickListener = () => void;
 const listeners = new Set<TickListener>();
 
 export function triggerSaveTick(): void {
-  try {
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-  } catch {
-    // Ignore haptic errors on unsupported devices
-  }
+  triggerHaptic("success");
   listeners.forEach((fn) => fn());
 }
 

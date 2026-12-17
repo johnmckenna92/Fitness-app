@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useMemo } from '
 import { Appearance, useColorScheme as useDeviceColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useColorScheme as useNativeWindColorScheme } from 'nativewind';
+import { setHapticsEnabledFlag } from '../utils/haptics';
 
 export type ThemeMode = 'light' | 'dark' | 'high_contrast' | 'system';
 export type ResolvedTheme = 'light' | 'dark' | 'high_contrast';
@@ -174,16 +175,20 @@ interface ThemeContextType {
   textScaleMultiplier: number;
   setTextScale: (scale: TextScaleMode) => Promise<void>;
   scaledFont: (baseSize: number) => number;
+  hapticsEnabled: boolean;
+  setHapticsEnabled: (enabled: boolean) => Promise<void>;
 }
 
 const THEME_STORAGE_KEY = '@app_theme_mode';
 const TEXT_SCALE_STORAGE_KEY = '@app_text_scale';
+const HAPTICS_STORAGE_KEY = '@app_haptics_enabled';
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   const [theme, setThemeState] = useState<ThemeMode>('system');
   const [textScale, setTextScaleState] = useState<TextScaleMode>('standard');
+  const [hapticsEnabled, setHapticsEnabledState] = useState<boolean>(true);
   const [isLoaded, setIsLoaded] = useState(false);
   const deviceColorScheme = useDeviceColorScheme();
   const { setColorScheme } = useNativeWindColorScheme();
@@ -192,9 +197,10 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
   useEffect(() => {
     const loadTheme = async () => {
       try {
-        const [saved, savedScale] = await Promise.all([
+        const [saved, savedScale, savedHaptics] = await Promise.all([
           AsyncStorage.getItem(THEME_STORAGE_KEY),
           AsyncStorage.getItem(TEXT_SCALE_STORAGE_KEY),
+          AsyncStorage.getItem(HAPTICS_STORAGE_KEY),
         ]);
         if (saved === 'light' || saved === 'dark' || saved === 'high_contrast' || saved === 'system') {
           setThemeState(saved);
@@ -202,6 +208,9 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         if (savedScale === 'standard' || savedScale === 'large' || savedScale === 'extra_large') {
           setTextScaleState(savedScale);
         }
+        const resolvedHaptics = savedHaptics === null ? true : savedHaptics === 'true';
+        setHapticsEnabledState(resolvedHaptics);
+        setHapticsEnabledFlag(resolvedHaptics);
       } catch (e) {
         console.warn('Failed to load theme preference:', e);
       } finally {
@@ -226,6 +235,16 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
       await AsyncStorage.setItem(TEXT_SCALE_STORAGE_KEY, newScale);
     } catch (e) {
       console.warn('Failed to persist text scale preference:', e);
+    }
+  };
+
+  const setHapticsEnabled = async (enabled: boolean) => {
+    setHapticsEnabledState(enabled);
+    setHapticsEnabledFlag(enabled);
+    try {
+      await AsyncStorage.setItem(HAPTICS_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch (e) {
+      console.warn('Failed to persist haptics preference:', e);
     }
   };
 
@@ -274,6 +293,8 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
         textScaleMultiplier,
         setTextScale,
         scaledFont,
+        hapticsEnabled,
+        setHapticsEnabled,
       }}
     >
       {children}

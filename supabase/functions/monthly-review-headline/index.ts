@@ -31,9 +31,14 @@ function formatUkMonthName(monthStartDate: string): string {
   return dt.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
-function getMonthClosedAt(monthStartDate: string): Date {
-  const [y, m] = monthStartDate.split("-").map(Number);
-  return new Date(Date.UTC(y, m, 1, 0, 0, 0, 0));
+function getCurrentUkMonthStart(): string {
+  const ukDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return `${ukDate.slice(0, 7)}-01`;
 }
 
 function buildDeterministicHeadline(row: MonthlyReviewRecord): string {
@@ -90,6 +95,14 @@ Deno.serve(async (req: Request) => {
     if (!/^\d{4}-\d{2}-01$/.test(monthStartDate)) {
       return Response.json(
         { error: "Invalid 'month_start_date'. Expected YYYY-MM-01." },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
+    const currentUkMonthStart = getCurrentUkMonthStart();
+    if (monthStartDate >= currentUkMonthStart) {
+      return Response.json(
+        { error: "Monthly statements unlock on the 1st of the following month." },
         { status: 400, headers: corsHeaders }
       );
     }
@@ -175,14 +188,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const monthClosedAt = getMonthClosedAt(monthStartDate);
-    const now = new Date();
-    const generatedAt = typedRow.headline_generated_at
-      ? new Date(typedRow.headline_generated_at)
-      : null;
-    const isCacheFresh =
-      Boolean(typedRow.headline && typedRow.headline.trim().length > 0) &&
-      (now < monthClosedAt || (generatedAt !== null && generatedAt >= monthClosedAt));
+    const isCacheFresh = Boolean(typedRow.headline && typedRow.headline.trim().length > 0);
 
     if (isCacheFresh && typedRow.headline) {
       return Response.json(
@@ -272,9 +278,16 @@ Rules:
 
       if (geminiRes.ok) {
         const json = await geminiRes.json();
-        const candidateText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (typeof candidateText === "string" && isValidHeadline(candidateText)) {
-          generatedHeadline = candidateText.trim();
+        const parts = Array.isArray(json?.candidates?.[0]?.content?.parts)
+          ? (json.candidates[0].content.parts as Array<{ text?: unknown; thought?: unknown }>)
+          : [];
+        const candidateText = parts
+          .filter((p) => !p.thought && typeof p.text === "string")
+          .map((p) => String(p.text))
+          .join(" ")
+          .trim();
+        if (candidateText && isValidHeadline(candidateText)) {
+          generatedHeadline = candidateText;
         }
       }
     } catch (err) {
