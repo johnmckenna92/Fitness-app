@@ -29,7 +29,18 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { message, history, profile: clientProfile, enhanced_context } = body;
+    const {
+      message,
+      history,
+      profile: clientProfile,
+      enhanced_context,
+      local_date,
+      timezone_offset_minutes,
+    } = body;
+    const responseMode: "short" | "detailed" =
+      body.responseMode === "detailed" || body.response_mode === "detailed"
+        ? "detailed"
+        : "short";
 
     console.log("Parsed request body successfully. Message length:", message?.length);
 
@@ -72,7 +83,11 @@ Deno.serve(async (req: Request) => {
     let dossierText = "";
     if (!isTrivialGreeting) {
       if (uuid) {
-        const dossierRes = await buildUserDossier(supabase, uuid);
+        const dossierRes = await buildUserDossier(supabase, uuid, {
+          localDate: typeof local_date === "string" ? local_date : undefined,
+          timezoneOffsetMinutes:
+            typeof timezone_offset_minutes === "number" ? timezone_offset_minutes : undefined,
+        });
         dossierText = dossierRes.dossierText;
       } else {
         const resolved = clientProfile || {};
@@ -81,9 +96,14 @@ Deno.serve(async (req: Request) => {
     }
 
     const enhancedBlock = isTrivialGreeting ? "" : formatTransientEnhancedContext(enhanced_context);
+    const modeDirective =
+      responseMode === "detailed"
+        ? `RESPONSE MODE: DETAILED. Provide a clear, structured Markdown breakdown with concise headings, bullet points, exact UK metric portions (g, ml, kcal), and practical next steps tailored to the user's dossier.`
+        : `RESPONSE MODE: SHORT. Reply in 2 to 4 crisp, complete sentences only. Reference the user's exact numbers (remaining kcal, protein, steps) where relevant. No Markdown headings, no bullet lists, no preamble, and zero waffle. Always end on a complete sentence.`;
+
     const systemPrompt = isTrivialGreeting
-      ? `${strictGuardrail}\n\nYou are an elite UK fitness and nutrition coach for MacroStack. Reply warmly and concisely in 1-2 short sentences using UK English, and invite the user to share their nutrition, macro, or training question.`
-      : `${strictGuardrail}\n\nYou are an elite UK fitness and nutrition coach for MacroStack.\n${dossierText}${enhancedBlock}\n\nAlways enforce strict UK English spelling (e.g. 'flavour', 'fibre', 'programme', 'optimise', 'courgette', 'aubergine') and UK metric units (kg, cm, grams, ml). Keep responses concise, structured, and strictly focused on these targets.`;
+      ? `${strictGuardrail}\n\nYou are MacroStack Coach, an elite UK fitness and nutrition coach for MacroStack. Reply warmly and concisely in 1-2 short sentences using UK English, and invite the user to share their nutrition, macro, or training question.`
+      : `${strictGuardrail}\n\nYou are MacroStack Coach, an elite UK fitness and nutrition coach for MacroStack.\n${dossierText}${enhancedBlock}\n\nAlways enforce strict UK English spelling (e.g. 'flavour', 'fibre', 'programme', 'optimise', 'courgette', 'aubergine') and UK metric units (kg, cm, grams, ml). ${modeDirective}`;
 
     const recentHistory = isTrivialGreeting
       ? []
@@ -96,9 +116,11 @@ Deno.serve(async (req: Request) => {
 
     const fullPrompt = isTrivialGreeting
       ? `User: ${trimmedMsg}\nCoach:`
-      : `${systemPrompt}\n\nChat History:\n${chatHistory}\n\nUser: ${trimmedMsg}\nCoach:`;
+      : chatHistory
+      ? `Chat History:\n${chatHistory}\n\nUser: ${trimmedMsg}\nCoach:`
+      : `User: ${trimmedMsg}\nCoach:`;
 
-    const modelName = isTrivialGreeting ? "gemini-3.5-flash-lite" : "gemini-3.8-flash";
+    const modelName = "gemini-3.5-flash-lite";
 
     let response: Response;
     try {
@@ -106,7 +128,7 @@ Deno.serve(async (req: Request) => {
         `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
         {
           method: "POST",
-          signal: AbortSignal.timeout(25000),
+          signal: AbortSignal.timeout(15000),
           headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: fullPrompt }] }],
@@ -114,8 +136,8 @@ Deno.serve(async (req: Request) => {
               parts: [{ text: systemPrompt }],
             },
             generationConfig: {
-              temperature: 0.7,
-              maxOutputTokens: isTrivialGreeting ? 256 : 4096,
+              temperature: 0.6,
+              maxOutputTokens: isTrivialGreeting ? 256 : responseMode === "detailed" ? 1024 : 350,
             },
           }),
         }

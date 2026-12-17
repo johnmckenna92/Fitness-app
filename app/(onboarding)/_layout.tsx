@@ -1,36 +1,52 @@
-import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Stack, usePathname } from 'expo-router';
-import { OnboardingProvider } from '../../ctx/OnboardingContext';
-import { useTheme } from '../../ctx/ThemeContext';
+import React from "react";
+import { StyleSheet, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { Stack, usePathname } from "expo-router";
+import { AppText } from "../../components/ui/AppText";
+import { FONT_FAMILY } from "../../constants/Typography";
+import { OnboardingProvider } from "../../ctx/OnboardingContext";
+import { useTheme } from "../../ctx/ThemeContext";
 
 function ProgressBar() {
   const pathname = usePathname();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
 
   let progressPercent = 25;
-  let stepLabel = '1 of 4: Identity';
+  let stepLabel = "Step 1 of 4 · Basics & Goals";
 
-  if (pathname.includes('taste-profile')) {
+  if (pathname.includes("targets")) {
     progressPercent = 100;
-    stepLabel = '4 of 4: Taste Profile';
-  } else if (pathname.includes('nutrition')) {
+    stepLabel = "Step 4 of 4 · Targets & Taste";
+  } else if (pathname.includes("dietary")) {
     progressPercent = 75;
-    stepLabel = '3 of 4: Nutrition & Plan';
-  } else if (pathname.includes('metrics')) {
+    stepLabel = "Step 3 of 4 · Dietary & Allergens";
+  } else if (pathname.includes("metrics")) {
     progressPercent = 50;
-    stepLabel = '2 of 4: Hybrid Metrics';
+    stepLabel = "Step 2 of 4 · Body & Training";
   }
 
   return (
-    <View style={[styles.progressContainer, { backgroundColor: colors.background, borderBottomColor: colors.borderSubtle }]}>
+    <View
+      style={[
+        styles.progressContainer,
+        { backgroundColor: colors.background, borderBottomColor: colors.borderSubtle },
+      ]}
+    >
       <View style={styles.progressLabelRow}>
-        <Text style={[styles.stepBadge, { color: colors.primary }]}>STEP {stepLabel.toUpperCase()}</Text>
-        <Text style={[styles.percentText, { color: colors.textMuted }]}>{progressPercent}%</Text>
+        <AppText style={[styles.stepBadge, { color: colors.primaryText }]}>
+          {stepLabel}
+        </AppText>
+        <AppText style={[styles.percentText, { color: colors.textMuted }]}>
+          {progressPercent}%
+        </AppText>
       </View>
-      <View style={[styles.track, { backgroundColor: isDark ? '#262626' : '#e2e8f0' }]}>
-        <View style={[styles.fill, { width: `${progressPercent}%`, backgroundColor: colors.primary }]} />
+      <View style={[styles.track, { backgroundColor: colors.surfaceSubtle }]}>
+        <View
+          style={[
+            styles.fill,
+            { width: `${progressPercent}%`, backgroundColor: colors.primary },
+          ]}
+        />
       </View>
     </View>
   );
@@ -39,23 +55,27 @@ function ProgressBar() {
 export default function OnboardingLayout() {
   const { colors } = useTheme();
   const pathname = usePathname();
-  const isTasteProfile = pathname.includes('taste-profile');
+  const isWeeklyTasteCheckIn = pathname.includes("taste-profile");
 
   return (
     <OnboardingProvider>
-      <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
-        {!isTasteProfile && <ProgressBar />}
+      <SafeAreaView
+        edges={["top"]}
+        style={[styles.safeArea, { backgroundColor: colors.background }]}
+      >
+        {!isWeeklyTasteCheckIn && <ProgressBar />}
         <View style={[styles.stackContainer, { backgroundColor: colors.background }]}>
           <Stack
             screenOptions={{
               headerShown: false,
-              animation: 'slide_from_right',
+              animation: "slide_from_right",
               contentStyle: { backgroundColor: colors.background },
             }}
           >
             <Stack.Screen name="index" />
             <Stack.Screen name="metrics" />
-            <Stack.Screen name="nutrition" />
+            <Stack.Screen name="dietary" />
+            <Stack.Screen name="targets" />
             <Stack.Screen name="taste-profile" />
           </Stack>
         </View>
@@ -65,40 +85,12 @@ export default function OnboardingLayout() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-  },
-  progressContainer: {
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-  },
-  progressLabelRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  stepBadge: {
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-  },
-  percentText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  track: {
-    height: 6,
-    borderRadius: 3,
-    overflow: 'hidden',
-  },
-  fill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  stackContainer: {
-    flex: 1,
-  },
+  safeArea: { flex: 1 },
+  progressContainer: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 14, borderBottomWidth: 1 },
+  progressLabelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 },
+  stepBadge: { flex: 1, flexShrink: 1, fontFamily: FONT_FAMILY.extrabold, fontSize: 12, letterSpacing: 0.2 },
+  percentText: { fontFamily: FONT_FAMILY.bold, fontSize: 12, fontVariant: ["tabular-nums"] },
+  track: { height: 6, borderRadius: 3, overflow: "hidden" },
+  fill: { height: "100%", borderRadius: 3 },
+  stackContainer: { flex: 1 },
 });

@@ -65,7 +65,7 @@ export async function warmRecipeCache(
   try {
     const result = await fetchRecipesCatalog({
       page: 0,
-      pageSize: 20,
+      pageSize: 150,
       sortOptions,
     });
     if (!result.error && result.data.length > 0) {
@@ -653,6 +653,15 @@ function parseRecipeMinutes(r: Recipe | UnifiedRecipe): number {
   return match ? parseInt(match[0], 10) : 0;
 }
 
+function normalizeMealTypeToken(val: string): string {
+  const clean = val.toLowerCase().trim();
+  if (clean === "snacks") return "snack";
+  if (clean === "breakfasts") return "breakfast";
+  if (clean === "lunches") return "lunch";
+  if (clean === "dinners") return "dinner";
+  return clean;
+}
+
 export function matchesRecipeFilter(
   recipe: Recipe | UnifiedRecipe,
   filter: {
@@ -669,10 +678,13 @@ export function matchesRecipeFilter(
   const ings = (recipe.ingredients || []).map((i) => String(i).toLowerCase());
 
   if (filter.mealType) {
-    const mt = filter.mealType.toLowerCase().trim();
+    const mt = normalizeMealTypeToken(filter.mealType);
     const hasMeal =
-      mealTypes.some((m) => m === mt || m.includes(mt)) ||
-      tags.some((t) => t.includes(mt)) ||
+      mealTypes.some((m) => {
+        const nm = normalizeMealTypeToken(m);
+        return nm === mt || nm.includes(mt) || mt.includes(nm);
+      }) ||
+      tags.some((t) => normalizeMealTypeToken(t) === mt || t.includes(mt)) ||
       title.includes(mt);
     if (!hasMeal) return false;
   }
@@ -725,33 +737,6 @@ export function sortAndFilterRecipesByPreferences<T extends Recipe | UnifiedReci
         options.preferences?.dietary_restrictions
       )
     );
-  }
-
-  // Protein-density outlier guardrail when user has tight calorie / high-protein targets
-  const targetCals = options.macroGoals?.targetCalories;
-  const targetProt = options.macroGoals?.targetProtein;
-  const mealsPerDay = options.macroGoals?.mealsPerDay || 3;
-  if (
-    options.sortBy !== "fewest_ingredients" &&
-    targetCals &&
-    targetCals > 0 &&
-    targetProt &&
-    targetProt > 0
-  ) {
-    const targetProtDensity = (targetProt * 4) / targetCals;
-    if (targetProtDensity >= 0.25 || targetCals <= 2000) {
-      const mealTargetCals = targetCals / mealsPerDay;
-      const macroFitPool = eligible.filter((r) => {
-        const cals = Number(r.calories) || 0;
-        const prot = Number(r.protein) || 0;
-        if (cals <= 0) return true;
-        const density = (prot * 4) / cals;
-        return !(density < 0.10 && cals > mealTargetCals * 1.35);
-      });
-      if (macroFitPool.length >= 5) {
-        eligible = macroFitPool;
-      }
-    }
   }
 
   const scored = eligible.map((recipe) => {
@@ -962,7 +947,7 @@ export async function fetchRecipeById(id: string | number): Promise<Recipe | nul
  * Direct database calls to supabase.from('recipes') are completely eliminated.
  */
 export async function fetchSwipeDeck(
-  limit: number = 20,
+  limit: number = 30,
   targets?: {
     targetCalories?: number;
     targetProtein?: number;
@@ -970,7 +955,8 @@ export async function fetchSwipeDeck(
     targetFats?: number;
     mealsPerDay?: number;
   },
-  sortOptions?: RecipeSortOptions
+  sortOptions?: RecipeSortOptions,
+  excludeIds?: (string | number)[]
 ): Promise<UnifiedRecipe[]> {
   try {
     // Normalise daily macro targets into single-meal target bounds for accurate recipe matching
@@ -1000,6 +986,7 @@ export async function fetchSwipeDeck(
       body: {
         action: "fetch_deck",
         limit,
+        ...(excludeIds && excludeIds.length > 0 ? { excludeIds } : {}),
         ...mealPayload,
       },
     });

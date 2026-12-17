@@ -1,25 +1,35 @@
-import React, { useEffect, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { Image } from "expo-image";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { useCallback, useEffect, useState } from "react";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
+import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useEntitlements } from "../../hooks/useEntitlements";
 import { buildAvatarCacheKey, getSecureAvatarUrl } from "../../lib/storage";
+import { fetchCoachHubUnreadSummary } from "../../services/coachHubService";
+import { AppText } from "../ui/AppText";
 
 export default function MeetCoachWidget() {
   const router = useRouter();
   const { profile, resolvedTrainerAvatarUrl } = useAuth();
   const { colors } = useTheme();
+  const { isActiveTrainerLinked } = useEntitlements();
+
   const rawTrainer = profile?.trainer;
   const trainer = Array.isArray(rawTrainer) ? rawTrainer[0] : rawTrainer;
-  const [avatarUri, setAvatarUri] = useState<string | null>(
-    resolvedTrainerAvatarUrl || trainer?.avatar_url || null
+  const trainerId = trainer?.id || profile?.trainer_id || null;
+  const userId = profile?.id || null;
+
+  const [fetchedAvatarUri, setFetchedAvatarUri] = useState<string | null>(
+    trainer?.avatar_url || null
   );
+  const avatarUri = resolvedTrainerAvatarUrl || fetchedAvatarUri;
+  const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => {
     if (resolvedTrainerAvatarUrl) {
-      setAvatarUri(resolvedTrainerAvatarUrl);
       return;
     }
     let isMounted = true;
@@ -27,40 +37,71 @@ export default function MeetCoachWidget() {
       if (trainer?.avatar_url) {
         try {
           const secure = await getSecureAvatarUrl(trainer.avatar_url);
-          if (isMounted) setAvatarUri(secure || trainer.avatar_url);
+          if (isMounted) setFetchedAvatarUri(secure || trainer.avatar_url);
         } catch {
-          if (isMounted) setAvatarUri(trainer.avatar_url);
+          if (isMounted) setFetchedAvatarUri(trainer.avatar_url);
         }
-      } else {
-        if (isMounted) setAvatarUri(null);
+      } else if (isMounted) {
+        setFetchedAvatarUri(null);
       }
     }
-    resolveAvatar();
+    void resolveAvatar();
     return () => {
       isMounted = false;
     };
   }, [trainer?.avatar_url, resolvedTrainerAvatarUrl]);
 
-  // Only render if a coach is linked
-  if (!profile?.trainer_id && !trainer) {
+  const loadUnread = useCallback(async () => {
+    if (!isActiveTrainerLinked || !userId || !trainerId) {
+      setUnreadCount(0);
+      return;
+    }
+    try {
+      const summary = await fetchCoachHubUnreadSummary(userId, trainerId);
+      setUnreadCount(summary.totalUnread);
+    } catch {
+      // Keep last known count on transient network failure
+    }
+  }, [isActiveTrainerLinked, userId, trainerId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadUnread();
+    }, [loadUnread])
+  );
+
+  if (!isActiveTrainerLinked) {
     return null;
   }
 
-  const coachName = trainer?.full_name || "Your Coach";
-  const coachBio = trainer?.trainer_bio || "Your dedicated fitness & nutrition expert";
+  const coachName = trainer?.full_name?.trim() || "Your Coach";
+  const subtitle =
+    unreadCount > 0
+      ? `${unreadCount} unread ${unreadCount === 1 ? "update" : "updates"} in your Coach Hub`
+      : trainer?.coach_working_hours?.trim() ||
+        "Profile, documents & coach Q&A";
 
   return (
-    <View
-      className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-3xl p-5 shadow-sm"
-      style={styles.card}
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => router.push("/coach-hub" as any)}
+      accessibilityRole="button"
+      accessibilityLabel={`${coachName} · Your PT`}
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.card,
+          borderColor: unreadCount > 0 ? colors.primary : colors.cardBorder,
+        },
+      ]}
     >
-      <View style={styles.headerRow}>
-        <View style={styles.avatarWrapper}>
+      <View style={styles.row}>
+        <View style={styles.avatarWrap}>
           {avatarUri ? (
             <Image
               source={{
                 uri: avatarUri,
-                cacheKey: buildAvatarCacheKey(trainer?.id, trainer?.avatar_url),
+                cacheKey: buildAvatarCacheKey(trainerId, trainer?.avatar_url),
               }}
               style={styles.avatar}
               contentFit="cover"
@@ -69,103 +110,140 @@ export default function MeetCoachWidget() {
             />
           ) : (
             <View
-              className="bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800/50"
-              style={styles.avatarFallback}
+              style={[
+                styles.avatarFallback,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
             >
-              <Ionicons
-                name="person"
-                size={24}
-                color={colors.primaryText}
-              />
+              <Ionicons name="person" size={22} color={colors.primaryText} />
             </View>
           )}
           <View
             style={[
-              styles.onlineBadge,
+              styles.activeDot,
               { backgroundColor: colors.success, borderColor: colors.card },
             ]}
           />
         </View>
 
-        <View style={styles.textContainer}>
-          <View style={styles.tagRow}>
-            <Text className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-              Assigned Coach
-            </Text>
+        <View style={styles.textWrap}>
+          <View style={styles.eyebrowRow}>
+            <AppText
+              style={[styles.eyebrow, { color: colors.primaryText }]}
+              numberOfLines={1}
+            >
+              COACH HUB
+            </AppText>
+            {unreadCount > 0 && (
+              <View
+                style={[styles.unreadPill, { backgroundColor: colors.primary }]}
+              >
+                <AppText
+                  style={[styles.unreadPillText, { color: colors.onPrimary }]}
+                >
+                  {unreadCount > 9 ? "9+" : unreadCount} NEW
+                </AppText>
+              </View>
+            )}
           </View>
-          <Text
-            className="text-lg font-black text-zinc-900 dark:text-zinc-100"
+          <AppText
+            style={[styles.title, { color: colors.text }]}
             numberOfLines={1}
           >
-            {coachName}
-          </Text>
-          <Text
-            className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5"
+            {coachName} · Your PT
+          </AppText>
+          <AppText
+            style={[
+              styles.subtitle,
+              { color: unreadCount > 0 ? colors.text : colors.textSecondary },
+            ]}
             numberOfLines={1}
           >
-            {coachBio}
-          </Text>
+            {subtitle}
+          </AppText>
         </View>
-      </View>
 
-      <TouchableOpacity
-        className="mt-4 bg-zinc-100 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-2xl py-3 px-4 flex-row justify-center items-center active:opacity-75"
-        onPress={() => router.push("/chat")}
-        activeOpacity={0.8}
-      >
         <Ionicons
-          name="chatbubble-ellipses"
-          size={16}
-          color={colors.primaryText}
-          style={{ marginRight: 8 }}
+          name="chevron-forward"
+          size={18}
+          color={unreadCount > 0 ? colors.primaryText : colors.textMuted}
         />
-        <Text className="text-sm font-bold text-zinc-900 dark:text-zinc-100">
-          Message Coach
-        </Text>
-      </TouchableOpacity>
-    </View>
+      </View>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
     width: "100%",
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 16,
   },
-  headerRow: {
+  row: {
     flexDirection: "row",
     alignItems: "center",
+    gap: 12,
   },
-  avatarWrapper: {
+  avatarWrap: {
     position: "relative",
-    marginRight: 14,
   },
   avatar: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
   },
   avatarFallback: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
-  onlineBadge: {
+  activeDot: {
     position: "absolute",
     bottom: 0,
     right: 0,
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
     borderWidth: 2,
   },
-  textContainer: {
+  textWrap: {
     flex: 1,
+    gap: 2,
   },
-  tagRow: {
+  eyebrowRow: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 2,
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  eyebrow: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 10,
+    letterSpacing: 0.9,
+  },
+  unreadPill: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  unreadPillText: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 10,
+    fontVariant: ["tabular-nums"],
+  },
+  title: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 16,
+  },
+  subtitle: {
+    fontFamily: FONT_FAMILY.regular,
+    fontSize: 12,
   },
 });

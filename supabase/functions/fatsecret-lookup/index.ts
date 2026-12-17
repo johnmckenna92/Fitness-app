@@ -3,9 +3,9 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 
 const OFF_USER_AGENT = "MacroStack/1.0 (https://macrostack.co.uk)";
 const OFF_PRODUCT_FIELDS =
-  "code,product_name,brands,quantity,serving_size,serving_quantity,serving_quantity_unit,nutrition_data_per,nutriments,image_front_url,image_url";
+  "code,product_name,product_name_en,generic_name,brands,categories_tags,quantity,serving_size,serving_quantity,serving_quantity_unit,nutrition_data_per,nutriments,image_front_url,image_url";
 const OFF_SEARCH_FIELDS =
-  "code,product_name,brands,quantity,nutrition_data_per,nutriments,image_front_url,image_url";
+  "code,product_name,product_name_en,generic_name,brands,categories_tags,quantity,serving_size,serving_quantity_unit,nutrition_data_per,nutriments,image_front_url,image_url";
 
 function enforceHttps(url: string | null | undefined): string | null {
   if (!url || typeof url !== "string") return null;
@@ -100,6 +100,76 @@ function hasAnyMacroField(nutriments: unknown): boolean {
   });
 }
 
+const BEVERAGE_CATEGORY_SLUGS = new Set([
+  "en:beverages",
+  "en:sodas",
+  "en:diet-sodas",
+  "en:colas",
+  "en:waters",
+  "en:sparkling-waters",
+  "en:juices",
+  "en:fruit-juices",
+  "en:milks",
+  "en:plant-milks",
+  "en:drinks",
+  "en:carbonated-drinks",
+  "en:energy-drinks",
+  "en:teas",
+  "en:coffees",
+  "en:iced-teas",
+]);
+
+const SOLID_FOOD_GUARD_REGEX =
+  /\b(bar|bars|chocolate|biscuit|biscuits|cookie|cookies|cake|cakes|powder|powders|oats|oatmeal|yoghurt|yogurt|cheese|melon|chestnut|sauce|sauces|spread|ice cream|gelato|sorbet|pudding|mousse|sweet|sweets|candy|gummy|gummies|tablet|tablets|capsule|capsules|crisp|crisps)\b/i;
+
+const BEVERAGE_KEYWORD_REGEX =
+  /\b(diet coke|coca[- ]?cola|coke zero|pepsi|fanta|sprite|7up|dr pepper|irn[- ]?bru|lucozade|red bull|monster|cola|lemonade|tonic|squash|cordial|smoothie|espresso|latte|cappuccino|americano|sparkling water|mineral water|spring water|energy drink|protein shake|soft drink|fizzy drink)\b/i;
+
+function isBeverageProduct(p: any): boolean {
+  if (p?.nutrition_data_per === "100ml") return true;
+  if (String(p?.serving_quantity_unit || "").toLowerCase() === "ml") return true;
+
+  const categories: string[] = Array.isArray(p?.categories_tags) ? p.categories_tags : [];
+  if (
+    categories.some((tag) => {
+      const lower = String(tag).toLowerCase();
+      return (
+        BEVERAGE_CATEGORY_SLUGS.has(lower) ||
+        lower.endsWith(":beverages") ||
+        lower.endsWith(":sodas") ||
+        lower.endsWith(":carbonated-drinks") ||
+        lower.endsWith(":waters")
+      );
+    })
+  ) {
+    return true;
+  }
+
+  const qtyOrServing = `${String(p?.quantity || "")} ${String(p?.serving_size || "")}`;
+  if (/\b\d+(?:\.\d+)?\s*(?:ml|cl|l)\b/i.test(qtyOrServing)) {
+    return true;
+  }
+
+  const nameText = `${String(p?.product_name || "")} ${String(p?.product_name_en || "")} ${String(p?.generic_name || "")}`.trim();
+  if (nameText && !SOLID_FOOD_GUARD_REGEX.test(nameText) && BEVERAGE_KEYWORD_REGEX.test(nameText)) {
+    return true;
+  }
+
+  return false;
+}
+
+function buildBarcodeCandidates(rawBarcode: string): string[] {
+  const clean = rawBarcode.replace(/^off:/i, "").replace(/\s+/g, "").trim();
+  if (!clean) return [];
+  const candidates = [clean];
+  if (/^\d{12}$/.test(clean)) {
+    candidates.push(`0${clean}`);
+  } else if (/^0\d{12}$/.test(clean)) {
+    candidates.push(clean.slice(1));
+  }
+  return Array.from(new Set(candidates));
+}
+
 async function searchOffBranded(query: string) {
   const clean = sanitiseSearchTerm(query);
   if (!clean) return [];
@@ -116,16 +186,17 @@ async function searchOffBranded(query: string) {
     const data = await res.json();
     const hits = Array.isArray(data?.hits) ? data.hits : [];
     return hits
-      .filter((h: any) => h?.code && h?.product_name && hasAnyMacroField(h?.nutriments))
+      .filter((h: any) => h?.code && (h?.product_name || h?.product_name_en || h?.generic_name) && hasAnyMacroField(h?.nutriments))
       .slice(0, 10)
       .map((h: any) => {
         const n = h.nutriments || {};
+        const unit = isBeverageProduct(h) ? "ml" : "g";
         return {
           food_id: `off:${String(h.code)}`,
-          food_name: String(h.product_name),
+          food_name: String(h.product_name || h.product_name_en || h.generic_name),
           brand_name: normaliseBrand(h.brands),
           food_type: "Brand",
-          food_description: `Per 100g - Calories: ${Math.round(extractKcal100g(n))}kcal | Fat: ${round1(num(n.fat_100g))}g | Carbs: ${round1(num(n.carbohydrates_100g))}g | Protein: ${round1(num(n.proteins_100g))}g`,
+          food_description: `Per 100${unit} - Calories: ${Math.round(extractKcal100g(n))}kcal | Fat: ${round1(num(n.fat_100g))}g | Carbs: ${round1(num(n.carbohydrates_100g))}g | Protein: ${round1(num(n.proteins_100g))}g`,
           image_url: enforceHttps(h.image_front_url || h.image_url || null),
         };
       });
@@ -180,10 +251,7 @@ function mapCofidRowToFood(row: any) {
 
 function mapOffProductToFood(p: any, fallbackCode: string) {
   const n = p?.nutriments || {};
-  const isLiquid =
-    p?.nutrition_data_per === "100ml" ||
-    String(p?.serving_quantity_unit || "").toLowerCase() === "ml" ||
-    /\b\d+(?:\.\d+)?\s*m?l\b/i.test(String(p?.quantity || p?.serving_size || ""));
+  const isLiquid = isBeverageProduct(p);
   const baseUnit = isLiquid ? "ml" : "g";
 
   const kcal100 = extractKcal100g(n);
@@ -193,6 +261,28 @@ function mapOffProductToFood(p: any, fallbackCode: string) {
   const satFat100 = num(n["saturated-fat_100g"]);
   const sugar100 = num(n.sugars_100g);
   const sodium100 = extractSodiumMg100g(n);
+
+  const buildScaledServing = (
+    servingId: string,
+    description: string,
+    amount: number,
+    unit: "ml" | "g"
+  ) => {
+    const scale = amount / 100;
+    return {
+      serving_id: servingId,
+      serving_description: description,
+      metric_serving_amount: String(amount),
+      metric_serving_unit: unit,
+      calories: String(Math.round(kcal100 * scale)),
+      carbohydrate: String(round1(carbs100 * scale)),
+      protein: String(round1(protein100 * scale)),
+      fat: String(round1(fat100 * scale)),
+      saturated_fat: String(round1(satFat100 * scale)),
+      sugar: String(round1(sugar100 * scale)),
+      sodium: String(Math.round(sodium100 * scale)),
+    };
+  };
 
   const servings: any[] = [
     {
@@ -211,19 +301,32 @@ function mapOffProductToFood(p: any, fallbackCode: string) {
   ];
 
   const qtyAmount = num(p?.serving_quantity);
-  const qtyUnit = String(p?.serving_quantity_unit || "").toLowerCase() === "ml" ? "ml" : baseUnit;
+  const qtyUnit: "ml" | "g" =
+    String(p?.serving_quantity_unit || "").toLowerCase() === "ml" || isLiquid ? "ml" : baseUnit;
   const parsedPack = qtyAmount > 0 ? { amount: qtyAmount, unit: qtyUnit } : parsePackSize(p?.serving_size || p?.quantity);
 
   if (parsedPack && parsedPack.amount > 0 && parsedPack.amount !== 100) {
+    const unitForPack = isLiquid ? "ml" : parsedPack.unit;
     const scale = parsedPack.amount / 100;
-    const hasServingNutriments = num(n["energy-kcal_serving"]) > 0 && qtyAmount > 0;
+    const hasServingNutriments =
+      n["energy-kcal_serving"] !== null &&
+      n["energy-kcal_serving"] !== undefined &&
+      n["energy-kcal_serving"] !== "" &&
+      Number.isFinite(Number(n["energy-kcal_serving"])) &&
+      qtyAmount > 0;
     servings.unshift({
-      serving_id: `pack_${parsedPack.amount}${parsedPack.unit}`,
+      serving_id: `pack_${parsedPack.amount}${unitForPack}`,
       serving_description:
         p?.serving_size?.trim() ||
-        (parsedPack.unit === "ml" ? `1 pack (${parsedPack.amount}ml)` : `1 serving (${parsedPack.amount}g)`),
+        (unitForPack === "ml"
+          ? parsedPack.amount === 330
+            ? "330ml can"
+            : parsedPack.amount === 500
+              ? "500ml bottle"
+              : `${parsedPack.amount}ml`
+          : `1 serving (${parsedPack.amount}g)`),
       metric_serving_amount: String(parsedPack.amount),
-      metric_serving_unit: parsedPack.unit,
+      metric_serving_unit: unitForPack,
       calories: String(Math.round(hasServingNutriments ? num(n["energy-kcal_serving"]) : kcal100 * scale)),
       carbohydrate: String(hasServingNutriments ? num(n.carbohydrates_serving) : round1(carbs100 * scale)),
       protein: String(hasServingNutriments ? num(n.proteins_serving) : round1(protein100 * scale)),
@@ -234,9 +337,27 @@ function mapOffProductToFood(p: any, fallbackCode: string) {
     });
   }
 
+  if (isLiquid) {
+    const existingAmounts = new Set(
+      servings.map((s) => Math.round(Number(s.metric_serving_amount) || 0))
+    );
+    if (!existingAmounts.has(330)) {
+      servings.push(buildScaledServing("330ml_can", "330ml can", 330, "ml"));
+    }
+    if (!existingAmounts.has(500)) {
+      servings.push(buildScaledServing("500ml_bottle", "500ml bottle", 500, "ml"));
+    }
+  }
+
+  const resolvedName =
+    (typeof p?.product_name === "string" && p.product_name.trim()) ||
+    (typeof p?.product_name_en === "string" && p.product_name_en.trim()) ||
+    (typeof p?.generic_name === "string" && p.generic_name.trim()) ||
+    "Unknown Product";
+
   return {
     food_id: `off:${String(p?.code || fallbackCode)}`,
-    food_name: p?.product_name || "Unknown Product",
+    food_name: resolvedName,
     brand_name: normaliseBrand(p?.brands),
     food_type: "Brand",
     image_url: enforceHttps(p?.image_front_url || p?.image_url || null),
@@ -245,28 +366,36 @@ function mapOffProductToFood(p: any, fallbackCode: string) {
 }
 
 async function fetchOffProduct(barcode: string) {
-  const cleanBarcode = barcode.replace(/^off:/i, "").trim();
-  if (!cleanBarcode) return null;
-  const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(cleanBarcode)}.json?fields=${OFF_PRODUCT_FIELDS}`;
+  const candidates = buildBarcodeCandidates(barcode);
+  if (candidates.length === 0) return null;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(8000),
-        headers: { "User-Agent": OFF_USER_AGENT },
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (data?.status === 1 && data?.product) return mapOffProductToFood(data.product, cleanBarcode);
-      return null;
-    } catch (err) {
-      const isTimeout =
-        err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
-      if (isTimeout && attempt === 0) {
-        console.warn("[fatsecret-lookup] OFF barcode fetch timed out; retrying once:", cleanBarcode);
-        continue;
+  for (const code of candidates) {
+    const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_PRODUCT_FIELDS}`;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(url, {
+          signal: AbortSignal.timeout(8000),
+          headers: { "User-Agent": OFF_USER_AGENT },
+        });
+        if (!res.ok) {
+          if (res.status === 404) break;
+          return null;
+        }
+        const data = await res.json();
+        if (data?.status === 1 && data?.product) {
+          return mapOffProductToFood(data.product, code);
+        }
+        break;
+      } catch (err) {
+        const isTimeout =
+          err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
+        if (isTimeout && attempt === 0) {
+          console.warn("[fatsecret-lookup] OFF barcode fetch timed out; retrying once:", code);
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
   }
   return null;
@@ -441,13 +570,16 @@ Deno.serve(async (req: Request) => {
       console.error("[fatsecret-lookup] CoFID search error:", cofidRes.error.message);
     }
 
-    const cofidHits = (Array.isArray(cofidRes.data) ? cofidRes.data : []).map((row: any) => ({
-      food_id: `cofid:${row.food_code}`,
-      food_name: row.food_name,
-      food_type: "Generic",
-      food_description: `Per 100g - Calories: ${Math.round(num(row.calories_kcal))}kcal | Fat: ${round1(num(row.fat_g))}g | Carbs: ${round1(num(row.carbs_g))}g | Protein: ${round1(num(row.protein_g))}g`,
-      image_url: null,
-    }));
+    const cofidHits = (Array.isArray(cofidRes.data) ? cofidRes.data : []).map((row: any) => {
+      const unit = row.is_liquid ? "ml" : "g";
+      return {
+        food_id: `cofid:${row.food_code}`,
+        food_name: row.food_name,
+        food_type: "Generic",
+        food_description: `Per 100${unit} - Calories: ${Math.round(num(row.calories_kcal))}kcal | Fat: ${round1(num(row.fat_g))}g | Carbs: ${round1(num(row.carbs_g))}g | Protein: ${round1(num(row.protein_g))}g`,
+        image_url: null,
+      };
+    });
 
     const merged = [...cofidHits, ...offHits].slice(0, limit);
     return Response.json({ foods: { food: merged } }, { status: 200, headers: corsHeaders });

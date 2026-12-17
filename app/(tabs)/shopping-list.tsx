@@ -13,10 +13,10 @@ import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
 import { useEntitlements } from "../../hooks/useEntitlements";
-import { AisleGroup, optimizeShoppingList } from "../../lib/gemini";
 import { getOrGenerateDailyInstance, SwapCandidate } from "../../services/mealEngineService";
 import {
   aggregatePlannerIngredients,
+  deleteWeeklyPlanTemplate,
   fetchSavedWeeklyPlans,
   formatWeekTitle,
   getWeekStartDate,
@@ -24,6 +24,7 @@ import {
   removeMealFromPlanner,
   reuseWeeklyPlan,
   saveWeeklyMealPlan,
+  saveWeeklyPlanTemplate,
   updatePlannedMealServings,
 } from "../../services/mealPlannerService";
 import {
@@ -34,48 +35,22 @@ import {
   loadManualStaples,
   loadShoppingList,
   saveClearedShopSignature,
-  saveLastOptimizedHash,
   saveManualStaples,
   saveShoppingList,
 } from "../../services/shoppingListService";
 import { ChecklistSection, PlannedMealItem, WeeklyMealPlan } from "../../types/database";
+import { consolidateShoppingList, deriveShoppingItemKey } from "../../utils/ukShoppingConsolidator";
 
-function autoGroupIngredientsByAisle(rawIngredients: string[]): ChecklistSection[] {
-  const buckets: Record<string, string[]> = {
-    "Produce & Fresh": [],
-    "Meat, Fish & Poultry": [],
-    "Dairy & Eggs": [],
-    "Tins, Grains & Pantry": [],
-    "Bakery & Other": [],
-  };
-
-  for (const item of rawIngredients) {
-    const clean = item.trim();
-    if (!clean) continue;
-    const lower = clean.toLowerCase();
-    if (/(chicken|beef|pork|mince|steak|salmon|cod|tuna|prawn|turkey|bacon|sausage|lamb|fish)/.test(lower)) {
-      buckets["Meat, Fish & Poultry"].push(clean);
-    } else if (/(milk|cheese|cheddar|mozzarella|yoghurt|yogurt|butter|cream|egg|skyr|feta|whey)/.test(lower)) {
-      buckets["Dairy & Eggs"].push(clean);
-    } else if (/(apple|banana|onion|garlic|tomato|pepper|spinach|broccoli|carrot|courgette|aubergine|potato|lettuce|berry|berries|lemon|lime|avocado|mushroom|herb|coriander|parsley)/.test(lower)) {
-      buckets["Produce & Fresh"].push(clean);
-    } else if (/(rice|pasta|oat|flour|oil|olive|tin|can|bean|lentil|sauce|spice|salt|pepper|stock|honey|sugar|vinegar|noodle|quinoa|chickpea)/.test(lower)) {
-      buckets["Tins, Grains & Pantry"].push(clean);
-    } else {
-      buckets["Bakery & Other"].push(clean);
+function collectCheckedKeys(sections: ChecklistSection[]): Set<string> {
+  const keys = new Set<string>();
+  for (const sec of sections) {
+    for (const it of sec.data || []) {
+      if (it.checked) {
+        keys.add(it.itemKey || deriveShoppingItemKey(it.text));
+      }
     }
   }
-
-  return Object.entries(buckets)
-    .filter(([, items]) => items.length > 0)
-    .map(([aisle, items], gIdx) => ({
-      aisle,
-      data: items.map((text, idx) => ({
-        id: `auto-${gIdx}-${idx}-${text}`,
-        text,
-        checked: false,
-      })),
-    }));
+  return keys;
 }
 
 export default function PlannerAndShopScreen() {
@@ -117,7 +92,6 @@ export default function PlannerAndShopScreen() {
   const [sections, setSections] = useState<ChecklistSection[]>([]);
   const [staples, setStaples] = useState<string[]>([]);
   const [isLoadingShop, setIsLoadingShop] = useState(false);
-  const [isSyncingShop, setIsSyncingShop] = useState(false);
   const [alert, setAlert] = useState({ visible: false, title: "", message: "" });
 
   const [clearedSignature, setClearedSignature] = useState<string | null>(null);
@@ -139,9 +113,9 @@ export default function PlannerAndShopScreen() {
       setClearedSignature(savedClearedSig);
       setRaw(shopRes.rawIngredients);
       if (shopRes.sections.length === 0 && shopRes.rawIngredients.length > 0) {
-        const auto = autoGroupIngredientsByAisle(shopRes.rawIngredients);
-        setSections(auto);
-        void saveShoppingList(shopRes.rawIngredients, auto, userId);
+        const consolidated = consolidateShoppingList(shopRes.rawIngredients);
+        setSections(consolidated);
+        void saveShoppingList(shopRes.rawIngredients, consolidated, userId);
       } else {
         setSections(shopRes.sections);
       }
@@ -160,55 +134,35 @@ export default function PlannerAndShopScreen() {
     }, [loadAllData])
   );
 
-  const lastAutoHashRef = useRef<string>("");
+  const lastSyncedSigRef = useRef<string>("");
   const sectionsRef = useRef<ChecklistSection[]>(sections);
-  sectionsRef.current = sections;
+  useEffect(() => {
+    sectionsRef.current = sections;
+  }, [sections]);
 
   useEffect(() => {
     if (activeSegment !== "shop" || !userId || isLoadingPlanner || isLoadingShop) return;
     const plannerIngs = aggregatePlannerIngredients(plan.meals);
     const combinedRaw = [...plannerIngs, ...staples];
     if (combinedRaw.length === 0) return;
-    const currentHash = computeIngredientsHash(combinedRaw);
-    if (clearedSignature && clearedSignature === currentHash && sectionsRef.current.length === 0) {
+    const currentSig = computeIngredientsHash(combinedRaw);
+    if (clearedSignature && clearedSignature === currentSig && sectionsRef.current.length === 0) {
       return;
     }
-    if (currentHash === lastAutoHashRef.current && sectionsRef.current.length > 0) return;
-    lastAutoHashRef.current = currentHash;
+    // Rebuild if signature changed OR if cached sections have unconsolidated legacy items without itemKey
+    const hasUnconsolidatedCache =
+      sectionsRef.current.length > 0 &&
+      sectionsRef.current.some((s) => (s.data || []).some((it) => !it.itemKey));
+    if (currentSig === lastSyncedSigRef.current && sectionsRef.current.length > 0 && !hasUnconsolidatedCache) {
+      return;
+    }
+    lastSyncedSigRef.current = currentSig;
 
-    // Immediate deterministic UK aisle grouping, followed by background UK pack optimisation
-    const prevCheckedByText = new Set(
-      sectionsRef.current.flatMap((s) => s.data).filter((it) => it.checked).map((it) => it.text.trim().toLowerCase())
-    );
-    const immediateSections = autoGroupIngredientsByAisle(combinedRaw).map((sec) => ({
-      ...sec,
-      data: sec.data.map((it) => ({ ...it, checked: prevCheckedByText.has(it.text.trim().toLowerCase()) })),
-    }));
+    const prevCheckedKeys = collectCheckedKeys(sectionsRef.current);
+    const consolidatedSections = consolidateShoppingList(combinedRaw, prevCheckedKeys);
     setRaw(combinedRaw);
-    setSections(immediateSections);
-    void saveShoppingList(combinedRaw, immediateSections, userId);
-
-    setIsSyncingShop(true);
-    optimizeShoppingList(combinedRaw)
-      .then((aisleGroups) => {
-        const nextSections: ChecklistSection[] = aisleGroups.map((group, gIdx) => ({
-          aisle: group.aisle,
-          data: group.items.map((item, idx) => ({
-            id: `${gIdx}-${idx}-${item}`,
-            text: item,
-            checked: prevCheckedByText.has(item.trim().toLowerCase()),
-          })),
-        }));
-        setSections(nextSections);
-        void saveShoppingList(combinedRaw, nextSections, userId);
-        void saveLastOptimizedHash(currentHash, userId);
-      })
-      .catch(() => {
-        // Keep immediate deterministic grouping on offline/quota limit
-      })
-      .finally(() => {
-        setIsSyncingShop(false);
-      });
+    setSections(consolidatedSections);
+    void saveShoppingList(combinedRaw, consolidatedSections, userId);
   }, [activeSegment, userId, plan.meals, staples, isLoadingPlanner, isLoadingShop, clearedSignature]);
   const handleUpdateServings = async (mealId: string, nextServings: number) => {
     if (!userId) return;
@@ -227,6 +181,22 @@ export default function PlannerAndShopScreen() {
     const updated = await reuseWeeklyPlan(userId, sourcePlan, weekStartDate);
     setPlan(updated);
     triggerSaveTick();
+  };
+
+  const handleSaveWeekTemplate = async (title: string) => {
+    if (!userId || plan.meals.length === 0) return;
+    await saveWeeklyPlanTemplate(userId, title, plan.meals);
+    const refreshed = await fetchSavedWeeklyPlans(userId, weekStartDate);
+    setSavedPlans(refreshed);
+    triggerSaveTick();
+  };
+
+  const handleDeleteSavedTemplate = async (target: WeeklyMealPlan) => {
+    if (!userId) return;
+    const key = target.id || target.week_start_date;
+    await deleteWeeklyPlanTemplate(userId, key);
+    const refreshed = await fetchSavedWeeklyPlans(userId, weekStartDate);
+    setSavedPlans(refreshed);
   };
 
   const handleAutoFillDay = async (dayIndex: number, dateStr: string) => {
@@ -304,7 +274,7 @@ export default function PlannerAndShopScreen() {
     triggerSaveTick();
   };
 
-  const handleSyncAndOptimiseFromPlanner = async () => {
+  const handleRegenerateFromPlan = async () => {
     if (!userId) return;
     const plannerIngs = aggregatePlannerIngredients(plan.meals);
     const combinedRaw = [...plannerIngs, ...staples];
@@ -320,53 +290,16 @@ export default function PlannerAndShopScreen() {
 
     await clearClearedShopSignature(userId);
     setClearedSignature(null);
-    lastAutoHashRef.current = computeIngredientsHash(combinedRaw);
+    const nextSig = computeIngredientsHash(combinedRaw);
+    lastSyncedSigRef.current = nextSig;
+
+    const prevCheckedKeys = collectCheckedKeys(sectionsRef.current);
+    const consolidatedSections = consolidateShoppingList(combinedRaw, prevCheckedKeys);
     setActiveSegment("shop");
     setRaw(combinedRaw);
-    setIsSyncingShop(true);
-
-    const prevCheckedByText = new Set(
-      sections
-        .flatMap((s) => s.data)
-        .filter((it) => it.checked)
-        .map((it) => it.text.trim().toLowerCase())
-    );
-
-    try {
-      const aisleGroups: AisleGroup[] = await optimizeShoppingList(combinedRaw);
-      const nextSections: ChecklistSection[] = aisleGroups.map((group, gIdx) => ({
-        aisle: group.aisle,
-        data: group.items.map((item, idx) => ({
-          id: `${gIdx}-${idx}-${item}`,
-          text: item,
-          checked: prevCheckedByText.has(item.trim().toLowerCase()),
-        })),
-      }));
-      const nextHash = computeIngredientsHash(combinedRaw);
-      setSections(nextSections);
-      await Promise.all([
-        saveShoppingList(combinedRaw, nextSections, userId),
-        saveLastOptimizedHash(nextHash, userId),
-      ]);
-      triggerSaveTick();
-    } catch {
-      const fallbackSections = autoGroupIngredientsByAisle(combinedRaw).map((sec) => ({
-        ...sec,
-        data: sec.data.map((it) => ({
-          ...it,
-          checked: prevCheckedByText.has(it.text.trim().toLowerCase()),
-        })),
-      }));
-      setSections(fallbackSections);
-      await saveShoppingList(combinedRaw, fallbackSections, userId);
-      Toast.show({
-        type: "info",
-        text1: "Grouped by Aisle",
-        text2: "Synced planner items using local UK aisle grouping.",
-      });
-    } finally {
-      setIsSyncingShop(false);
-    }
+    setSections(consolidatedSections);
+    await saveShoppingList(combinedRaw, consolidatedSections, userId);
+    triggerSaveTick();
   };
   const handleToggleItem = (sectionIndex: number, itemId: string) => {
     const nextSections = sections.map((sec, idx) =>
@@ -390,21 +323,21 @@ export default function PlannerAndShopScreen() {
     setStaples(nextStaples);
     void saveManualStaples(nextStaples, userId);
 
-    const nextRaw = [...raw, text];
-    setRaw(nextRaw);
-    const updatedSections = [...sections];
-    const otherIdx = updatedSections.findIndex((s) => s.aisle === "Bakery & Other");
-    const newItem = { id: `staple-${Date.now()}-${text}`, text, checked: false };
-    if (otherIdx >= 0) {
-      updatedSections[otherIdx] = {
-        ...updatedSections[otherIdx],
-        data: [...updatedSections[otherIdx].data, newItem],
-      };
-    } else {
-      updatedSections.push({ aisle: "Bakery & Other", data: [newItem] });
+    const plannerIngs = aggregatePlannerIngredients(plan.meals);
+    const nextRaw = [...plannerIngs, ...nextStaples];
+    const nextSig = computeIngredientsHash(nextRaw);
+    lastSyncedSigRef.current = nextSig;
+
+    if (clearedSignature) {
+      setClearedSignature(null);
+      void clearClearedShopSignature(userId);
     }
-    setSections(updatedSections);
-    void saveShoppingList(nextRaw, updatedSections, userId);
+
+    const prevCheckedKeys = collectCheckedKeys(sectionsRef.current);
+    const nextSections = consolidateShoppingList(nextRaw, prevCheckedKeys);
+    setRaw(nextRaw);
+    setSections(nextSections);
+    void saveShoppingList(nextRaw, nextSections, userId);
   };
 
   const handleRemoveStaple = (text: string) => {
@@ -412,6 +345,24 @@ export default function PlannerAndShopScreen() {
     const nextStaples = staples.filter((s) => s !== text);
     setStaples(nextStaples);
     void saveManualStaples(nextStaples, userId);
+
+    const plannerIngs = aggregatePlannerIngredients(plan.meals);
+    const nextRaw = [...plannerIngs, ...nextStaples];
+    const nextSig = computeIngredientsHash(nextRaw);
+    lastSyncedSigRef.current = nextSig;
+
+    if (nextRaw.length === 0) {
+      setRaw([]);
+      setSections([]);
+      void saveShoppingList([], [], userId);
+      return;
+    }
+
+    const prevCheckedKeys = collectCheckedKeys(sectionsRef.current);
+    const nextSections = consolidateShoppingList(nextRaw, prevCheckedKeys);
+    setRaw(nextRaw);
+    setSections(nextSections);
+    void saveShoppingList(nextRaw, nextSections, userId);
   };
 
   const handleClearShop = () => {
@@ -424,7 +375,7 @@ export default function PlannerAndShopScreen() {
           const plannerIngs = aggregatePlannerIngredients(plan.meals);
           const sig = computeIngredientsHash([...plannerIngs, ...staples]);
           setClearedSignature(sig);
-          lastAutoHashRef.current = sig;
+          lastSyncedSigRef.current = sig;
           setRaw([]);
           setSections([]);
           await Promise.all([
@@ -442,8 +393,9 @@ export default function PlannerAndShopScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>MEAL PREP</AppText>
-        <AppText style={[styles.headerTitle, { color: colors.text }]}>Planner &amp; Shop</AppText>
+        <AppText style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
+          Planner &amp; Shop
+        </AppText>
 
         <View
           style={[
@@ -464,6 +416,7 @@ export default function PlannerAndShopScreen() {
                 ]}
               >
                 <AppText
+                  numberOfLines={1}
                   style={[
                     styles.segmentBtnText,
                     { color: active ? ctaTextColor : colors.textSecondary },
@@ -482,13 +435,15 @@ export default function PlannerAndShopScreen() {
           plan={plan}
           savedPlans={savedPlans}
           isLoading={isLoadingPlanner}
-          isSyncingToShop={isSyncingShop}
+          isSyncingToShop={false}
           isAutoFilling={isAutoFilling}
           hasMealPlannerAccess={hasMealPlannerAccess}
           onUpdateServings={handleUpdateServings}
           onRemoveMeal={handleRemoveMeal}
           onReuseWeek={handleReuseWeek}
-          onSyncAndOptimiseToShop={handleSyncAndOptimiseFromPlanner}
+          onSaveWeek={handleSaveWeekTemplate}
+          onDeleteSavedPlan={handleDeleteSavedTemplate}
+          onSyncAndOptimiseToShop={handleRegenerateFromPlan}
           onAutoFillDay={handleAutoFillDay}
           onSwapMeal={handleSwapMeal}
         />
@@ -497,12 +452,11 @@ export default function PlannerAndShopScreen() {
           sections={sections}
           staples={staples}
           isLoading={isLoadingShop}
-          isSyncing={isSyncingShop}
           hasPlannedMeals={plan.meals.length > 0}
           onToggleItem={handleToggleItem}
           onAddStaple={handleAddStaple}
           onRemoveStaple={handleRemoveStaple}
-          onSyncFromPlanner={handleSyncAndOptimiseFromPlanner}
+          onRegenerateFromPlan={handleRegenerateFromPlan}
           onClearShop={handleClearShop}
         />
       )}
@@ -521,19 +475,14 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   header: {
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 12,
-    gap: 8,
-  },
-  eyebrow: {
-    fontFamily: FONT_FAMILY.extrabold,
-    fontSize: 11,
-    letterSpacing: 1.2,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 10,
   },
   headerTitle: {
     fontFamily: FONT_FAMILY.extrabold,
-    fontSize: 24,
-    letterSpacing: -0.4,
+    fontSize: 22,
+    letterSpacing: -0.3,
   },
   segmentBar: {
     flexDirection: "row",
@@ -541,14 +490,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 4,
     gap: 4,
-    marginTop: 4,
   },
   segmentBtn: {
     flex: 1,
-    height: 38,
+    minHeight: 40,
     borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
+    paddingHorizontal: 8,
   },
   segmentBtnText: {
     fontFamily: FONT_FAMILY.extrabold,

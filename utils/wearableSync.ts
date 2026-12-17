@@ -577,7 +577,11 @@ export async function fetchHealthConnectStepsBackfill(
         if (Array.isArray(buckets)) {
           for (const bucket of buckets) {
             const rawStart = typeof bucket?.startTime === "string" ? bucket.startTime : "";
-            const dateKey = rawStart.slice(0, 10);
+            const parsedStart = rawStart ? new Date(rawStart) : null;
+            const dateKey =
+              parsedStart && !Number.isNaN(parsedStart.getTime())
+                ? toLocalDateKey(parsedStart)
+                : rawStart.slice(0, 10);
             if (dateKey && Object.prototype.hasOwnProperty.call(result, dateKey)) {
               const count =
                 typeof bucket?.result?.COUNT_TOTAL === "number" ? bucket.result.COUNT_TOTAL : 0;
@@ -742,7 +746,8 @@ export async function syncFullHealthConnectToLocalStore(
 
     const rhrByDate = new Map<string, number>();
     for (const r of rhrRecords) {
-      const d = typeof r?.time === "string" ? r.time.slice(0, 10) : "";
+      const parsed = typeof r?.time === "string" ? new Date(r.time) : null;
+      const d = parsed && !Number.isNaN(parsed.getTime()) ? toLocalDateKey(parsed) : "";
       const bpm = typeof r?.beatsPerMinute === "number" ? Math.round(r.beatsPerMinute) : 0;
       if (d && bpm > 0) rhrByDate.set(d, bpm);
     }
@@ -752,7 +757,7 @@ export async function syncFullHealthConnectToLocalStore(
       const startMs = Date.parse(s?.startTime || "");
       const endMs = Date.parse(s?.endTime || "");
       if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
-        const d = String(s.endTime).slice(0, 10);
+        const d = toLocalDateKey(new Date(endMs));
         sleepByDate.set(d, (sleepByDate.get(d) ?? 0) + Math.round((endMs - startMs) / 60_000));
       }
     }
@@ -761,7 +766,8 @@ export async function syncFullHealthConnectToLocalStore(
     for (const rec of hrRecords) {
       const samples = Array.isArray(rec?.samples) ? rec.samples : [];
       for (const sm of samples) {
-        const d = typeof sm?.time === "string" ? sm.time.slice(0, 10) : "";
+        const parsed = typeof sm?.time === "string" ? new Date(sm.time) : null;
+        const d = parsed && !Number.isNaN(parsed.getTime()) ? toLocalDateKey(parsed) : "";
         const bpm = typeof sm?.beatsPerMinute === "number" ? sm.beatsPerMinute : 0;
         if (d && bpm > 25) {
           const arr = hrByDate.get(d) ?? [];

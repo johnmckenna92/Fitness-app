@@ -42,9 +42,10 @@ Deno.serve(async (req: Request) => {
 
     const userMealContext = trimmed || "the meal or supermarket nutrition label shown in the photo";
     const enhancedBlock = formatTransientEnhancedContext(enhanced_context);
-    const prompt = `You are an elite UK sports nutritionist. The user wants to eat: ${userMealContext}. ${hasImage ? "Use the attached supermarket meal / nutrition label photo to identify the item and its current macros. " : ""}Re-engineer this meal to maximise protein and optimise macros for body recomposition, using UK supermarket ingredients and UK English spelling. Keep prep time under 20 minutes.${enhancedBlock} Output strictly in Markdown with headers: ## The Problem, ## The Fix, ## Upgraded Macros, ## Quick Instructions.`;
+    const prompt = `You are an elite UK sports nutritionist. The user wants to eat: ${userMealContext}. ${hasImage ? "Use the attached supermarket meal / nutrition label photo to identify the item and its current macros. " : ""}Re-engineer this meal to maximise protein and optimise macros for body recomposition, using UK supermarket ingredients and UK English spelling. Keep prep time under 20 minutes and keep the response concise (around 200-250 words total using punchy bullet points).${enhancedBlock} Output strictly in Markdown with headers: ## The Problem, ## The Fix, ## Upgraded Macros, ## Quick Instructions.`;
 
-    const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+    const modelName = hasImage ? "gemini-3.8-flash" : "gemini-3.5-flash-lite";
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`;
 
     const parts: any[] = [{ text: prompt }];
     if (hasImage) {
@@ -57,6 +58,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.5,
+      maxOutputTokens: hasImage ? 750 : 650,
+    };
+
     let response: Response;
     try {
       response = await fetch(geminiUrl, {
@@ -65,6 +71,7 @@ Deno.serve(async (req: Request) => {
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [{ role: "user", parts }],
+          generationConfig,
         }),
       });
     } catch {
@@ -84,7 +91,14 @@ Deno.serve(async (req: Request) => {
     }
 
     const data = await response.json();
-    const output = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    const candidateParts = Array.isArray(data.candidates?.[0]?.content?.parts)
+      ? data.candidates[0].content.parts
+      : [];
+    const output = candidateParts
+      .filter((p: any) => !p.thought && typeof p.text === "string")
+      .map((p: any) => p.text)
+      .join("")
+      .trim();
 
     if (!output) {
       return Response.json(

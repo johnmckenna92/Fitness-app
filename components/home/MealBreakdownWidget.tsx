@@ -12,6 +12,7 @@ import { summarizeDailyLogs } from "../../services/dailyLogsService";
 import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
 import { useAppStore } from "../../store/useAppStore";
 import { DailyLog, MealType, UserMealSlot } from "../../types/database";
+import { formatLoggedPortion } from "../../utils/logServingUnit";
 import { EditFoodLogSheet } from "./EditFoodLogSheet";
 import { triggerSaveTick } from "../ui/SaveTickOverlay";
 
@@ -182,23 +183,29 @@ export default function MealBreakdownWidget({
         </TouchableOpacity>
       </View>
 
-      <View style={styles.groupsContainer}>
-        {slotGroups.map((group) => {
+      <View style={[styles.groupsContainer, { borderColor: colors.borderSubtle }]}>
+        {slotGroups.map((group, groupIdx) => {
           const isExpanded = expandedMeals[group.key] ?? defaultExpanded;
           const mealCalories = Math.round(group.totals.calories);
 
           return (
-            <View key={group.key} style={[styles.mealAccordion, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+            <View
+              key={group.key}
+              style={[
+                styles.mealAccordion,
+                groupIdx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderSubtle },
+              ]}
+            >
               <TouchableOpacity onPress={() => toggleMeal(group.key)} activeOpacity={0.75} style={styles.accordionHeader}>
                 <View style={styles.accordionLeft}>
-                  <Text style={[styles.mealTitle, { color: colors.text }]}>{group.label}</Text>
-                  <Text style={[styles.mealSub, { color: colors.textSecondary }]}>
+                  <Text numberOfLines={1} style={[styles.mealTitle, { color: colors.text }]}>{group.label}</Text>
+                  <Text numberOfLines={1} style={[styles.mealSub, { color: colors.textSecondary }]}>
                     {group.logs.length === 0
                       ? "No items"
                       : `${mealCalories} kcal · ${Math.round(group.totals.protein)}g protein`}
                   </Text>
                 </View>
-                <View style={[styles.accordionRight, { flexDirection: "row", alignItems: "center", gap: 10 }]}>
+                <View style={styles.accordionRight}>
                   <TouchableOpacity
                     onPress={(e) => {
                       e.stopPropagation();
@@ -209,9 +216,9 @@ export default function MealBreakdownWidget({
                     }}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     style={{
-                      width: 28,
-                      height: 28,
-                      borderRadius: 14,
+                      width: 30,
+                      height: 30,
+                      borderRadius: 15,
                       backgroundColor: colors.primarySoft,
                       borderWidth: 1,
                       borderColor: colors.primaryBorder,
@@ -220,7 +227,7 @@ export default function MealBreakdownWidget({
                     }}
                     accessibilityLabel={`Quick add to ${group.label}`}
                   >
-                    <Plus size={14} color={colors.primaryText} />
+                    <Plus size={15} color={colors.primaryText} />
                   </TouchableOpacity>
                   {isExpanded ? <ChevronUp size={18} color={colors.textMuted} /> : <ChevronDown size={18} color={colors.textMuted} />}
                 </View>
@@ -233,16 +240,12 @@ export default function MealBreakdownWidget({
                     </Text>
                   )}
                   {group.logs.length === 0 ? (
-                    <TouchableOpacity onPress={() => router.push("/(tabs)/log-food" as any)} activeOpacity={0.75} style={styles.emptyAddRow}>
-                      <Plus size={14} color={colors.primaryText} />
-                      <Text style={[styles.emptyAddText, { color: colors.primaryText }]}>Add {group.label}</Text>
-                    </TouchableOpacity>
+                    <Text style={[styles.emptySlotNote, { color: colors.textMuted }]}>
+                      No items logged yet. Tap + above to add {group.label.toLowerCase()}.
+                    </Text>
                   ) : (
                     group.logs.map((item) => {
-                      const isServing = item.serving_unit === "serving" || (Number(item.serving_size) > 0 && Number(item.serving_size) <= 10 && !item.barcode);
-                      const portionLabel = isServing
-                        ? `${Number(item.serving_size) || 1} ${Number(item.serving_size) === 1 ? "serving" : "servings"}`
-                        : `${item.serving_size}g`;
+                      const portionLabel = formatLoggedPortion(item);
                       const isItemExpanded = Boolean(expandedItemIds[item.id]);
                       const isConfirming = confirmDeleteId === item.id;
 
@@ -321,33 +324,29 @@ export default function MealBreakdownWidget({
   );
 }
 const styles = StyleSheet.create({
-  card: { borderRadius: 24, borderWidth: 1, padding: 20 },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
+  card: { borderRadius: 20, borderWidth: 1, padding: 16 },
+  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
   titleGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
   eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.8 },
   logBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 12, borderWidth: 1 },
   logBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
-  groupsContainer: { gap: 10 },
-  mealAccordion: { borderRadius: 16, borderWidth: 1, overflow: "hidden" },
-  accordionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingVertical: 14, minHeight: 54 },
+  groupsContainer: { borderTopWidth: StyleSheet.hairlineWidth },
+  mealAccordion: {},
+  accordionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12, minHeight: 52 },
   accordionLeft: { flex: 1, marginRight: 10, gap: 2 },
   mealTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
   mealSub: { fontFamily: FONT_FAMILY.medium, fontSize: 12, fontVariant: ["tabular-nums"] },
-  accordionRight: { flexDirection: "row", alignItems: "center", gap: 8 },
-  ragBadge: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1 },
-  ragDot: { width: 6, height: 6, borderRadius: 3 },
-  ragText: { fontFamily: FONT_FAMILY.bold, fontSize: 10 },
-  accordionBody: { borderTopWidth: 1, paddingHorizontal: 14, paddingVertical: 8 },
-  emptyAddRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 10 },
-  emptyAddText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  accordionRight: { flexDirection: "row", alignItems: "center", gap: 10 },
+  accordionBody: { borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 6, paddingBottom: 10 },
+  emptySlotNote: { fontFamily: FONT_FAMILY.regular, fontSize: 12, paddingVertical: 6 },
   logItemBlock: { borderBottomWidth: StyleSheet.hairlineWidth },
-  logRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 10 },
+  logRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 9 },
   logInfo: { flex: 1, marginRight: 10 },
   foodName: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
   foodMacros: { fontFamily: FONT_FAMILY.medium, fontSize: 11, marginTop: 2, fontVariant: ["tabular-nums"] },
   deleteBtn: { padding: 6 },
   confirmDeleteText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11 },
-  groupDetailLine: { fontFamily: FONT_FAMILY.medium, fontSize: 11, paddingTop: 4, paddingBottom: 6, fontVariant: ["tabular-nums"] },
+  groupDetailLine: { fontFamily: FONT_FAMILY.medium, fontSize: 11, paddingTop: 2, paddingBottom: 6, fontVariant: ["tabular-nums"] },
   itemExpandedRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingBottom: 10, gap: 8 },
   itemExpandedText: { flex: 1, fontFamily: FONT_FAMILY.medium, fontSize: 11, fontVariant: ["tabular-nums"] },
   editItemBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },

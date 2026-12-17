@@ -58,10 +58,7 @@ export function deriveTrainingDayStatus(params: {
     now = new Date(),
   } = params;
 
-  const schedule =
-    Array.isArray(trainingDays) && trainingDays.length > 0
-      ? trainingDays
-      : [1, 3, 5];
+  const schedule = Array.isArray(trainingDays) ? trainingDays : [1, 3, 5];
 
   const todayIso = getIsoWeekday(now);
   if (schedule.includes(todayIso)) {

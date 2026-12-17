@@ -5,6 +5,7 @@ export type AiFeatureKey =
   | "vision_meal"
   | "help_assistant"
   | "shopping_optimiser"
+  | "monthly_review"
   | "moderation";
 
 export type EffectiveTier = "free" | "pro" | "athlete";
@@ -13,10 +14,11 @@ const TIER_DAILY_LIMITS: Record<
   Exclude<AiFeatureKey, "moderation">,
   Record<EffectiveTier, number>
 > = {
-  coach: { free: 3, pro: 30, athlete: 60 },
+  coach: { free: 3, pro: 20, athlete: 60 },
   vision_meal: { free: 2, pro: 10, athlete: 20 },
   help_assistant: { free: 5, pro: 20, athlete: 20 },
   shopping_optimiser: { free: 2, pro: 5, athlete: 10 },
+  monthly_review: { free: 3, pro: 10, athlete: 20 },
 };
 
 export interface AiGuardResult {

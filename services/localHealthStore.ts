@@ -178,6 +178,19 @@ export async function upsertHealthConnectWorkouts(
   }
 }
 
+export function toLocalHealthDateKey(dateOrIso: Date | string = new Date()): string {
+  const d = typeof dateOrIso === "string" ? new Date(dateOrIso) : dateOrIso;
+  if (Number.isNaN(d.getTime())) {
+    const fallback = new Date();
+    return `${fallback.getFullYear()}-${String(fallback.getMonth() + 1).padStart(2, "0")}-${String(
+      fallback.getDate()
+    ).padStart(2, "0")}`;
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate()
+  ).padStart(2, "0")}`;
+}
+
 export async function insertManualWorkout(
   userId: string,
   input: {
@@ -189,11 +202,21 @@ export async function insertManualWorkout(
     max_hr_bpm?: number | null;
     notes?: string | null;
     start_time?: string;
+    dateStr?: string;
   }
 ): Promise<LocalWorkoutRow | null> {
   const db = getDb();
   if (!db || !userId) return null;
-  const start = input.start_time ? new Date(input.start_time) : new Date();
+  let start: Date;
+  if (input.start_time) {
+    start = new Date(input.start_time);
+  } else if (input.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(input.dateStr)) {
+    const [y, m, d] = input.dateStr.split("-").map(Number);
+    const now = new Date();
+    start = new Date(y, m - 1, d, now.getHours(), now.getMinutes(), 0, 0);
+  } else {
+    start = new Date();
+  }
   const durationMins = Math.max(1, Math.round(input.duration_minutes));
   const end = new Date(start.getTime() + durationMins * 60_000);
   const row: LocalWorkoutRow = {
@@ -277,6 +300,128 @@ export async function getWorkoutsRange(userId: string, days: number = 14): Promi
   } catch (err) {
     console.warn("[localHealthStore] getWorkoutsRange warning:", err);
     return [];
+  }
+}
+
+export async function getDailyMetricsByDate(
+  userId: string,
+  dateStr: string
+): Promise<LocalDailyHealthRow | null> {
+  const db = getDb();
+  if (!db || !userId || !dateStr) return null;
+  try {
+    const row = await db.getFirstAsync(
+      `SELECT * FROM hc_daily_metrics WHERE user_id = ? AND date = ? LIMIT 1`,
+      [userId, dateStr]
+    );
+    return row ?? null;
+  } catch (err) {
+    console.warn("[localHealthStore] getDailyMetricsByDate warning:", err);
+    return null;
+  }
+}
+
+export async function getWorkoutsForDate(
+  userId: string,
+  dateStr: string
+): Promise<LocalWorkoutRow[]> {
+  const db = getDb();
+  if (!db || !userId || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return [];
+  try {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const startLocal = new Date(y, m - 1, d, 0, 0, 0, 0);
+    const nextLocal = new Date(y, m - 1, d + 1, 0, 0, 0, 0);
+    const padStart = new Date(startLocal.getTime() - 86_400_000).toISOString();
+    const padEnd = new Date(nextLocal.getTime() + 86_400_000).toISOString();
+    const rows = await db.getAllAsync(
+      `SELECT * FROM hc_workouts WHERE user_id = ? AND start_time >= ? AND start_time <= ? ORDER BY start_time DESC`,
+      [userId, padStart, padEnd]
+    );
+    const list: LocalWorkoutRow[] = Array.isArray(rows) ? rows : [];
+    return list.filter((w) => toLocalHealthDateKey(w.start_time) === dateStr);
+  } catch (err) {
+    console.warn("[localHealthStore] getWorkoutsForDate warning:", err);
+    return [];
+  }
+}
+
+export interface MonthlyLocalActivitySummary {
+  activeDaysWithSteps: number;
+  totalSteps: number;
+  avgStepsPerActiveDay: number;
+  workoutCount: number;
+  workoutMinutes: number;
+}
+
+export async function getMonthlyLocalActivitySummary(
+  userId: string,
+  monthStartDate: string,
+  monthEndDate: string
+): Promise<MonthlyLocalActivitySummary> {
+  const empty: MonthlyLocalActivitySummary = {
+    activeDaysWithSteps: 0,
+    totalSteps: 0,
+    avgStepsPerActiveDay: 0,
+    workoutCount: 0,
+    workoutMinutes: 0,
+  };
+  const db = getDb();
+  if (!db || !userId) return empty;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(monthStartDate) || !/^\d{4}-\d{2}-\d{2}$/.test(monthEndDate)) {
+    return empty;
+  }
+
+  try {
+    const metricRows = await db.getAllAsync(
+      `SELECT date, steps FROM hc_daily_metrics WHERE user_id = ? AND date >= ? AND date <= ?`,
+      [userId, monthStartDate, monthEndDate]
+    );
+    const metrics: { date: string; steps: number }[] = Array.isArray(metricRows) ? metricRows : [];
+
+    let activeDaysWithSteps = 0;
+    let totalSteps = 0;
+    for (const row of metrics) {
+      const s = Number(row.steps) || 0;
+      if (s > 0) {
+        activeDaysWithSteps += 1;
+        totalSteps += s;
+      }
+    }
+
+    const [sy, sm, sd] = monthStartDate.split("-").map(Number);
+    const [ey, em, ed] = monthEndDate.split("-").map(Number);
+    const padStart = new Date(sy, sm - 1, sd - 1, 0, 0, 0, 0).toISOString();
+    const padEnd = new Date(ey, em - 1, ed + 2, 0, 0, 0, 0).toISOString();
+
+    const workoutRows = await db.getAllAsync(
+      `SELECT start_time, duration_minutes FROM hc_workouts WHERE user_id = ? AND start_time >= ? AND start_time <= ?`,
+      [userId, padStart, padEnd]
+    );
+    const workouts: { start_time: string; duration_minutes: number }[] = Array.isArray(workoutRows)
+      ? workoutRows
+      : [];
+
+    let workoutCount = 0;
+    let workoutMinutes = 0;
+    for (const w of workouts) {
+      const key = toLocalHealthDateKey(w.start_time);
+      if (key >= monthStartDate && key <= monthEndDate) {
+        workoutCount += 1;
+        workoutMinutes += Math.max(0, Number(w.duration_minutes) || 0);
+      }
+    }
+
+    return {
+      activeDaysWithSteps,
+      totalSteps,
+      avgStepsPerActiveDay:
+        activeDaysWithSteps > 0 ? Math.round(totalSteps / activeDaysWithSteps) : 0,
+      workoutCount,
+      workoutMinutes,
+    };
+  } catch (err) {
+    console.warn("[localHealthStore] getMonthlyLocalActivitySummary warning:", err);
+    return empty;
   }
 }
 

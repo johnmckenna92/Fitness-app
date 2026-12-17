@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ScrollView,
   StyleSheet,
@@ -10,7 +10,7 @@ import { useScrollToTop } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import { Image } from "expo-image";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import { showAppAlert } from "../../../components/CustomAlert";
 import { AppText } from "../../../components/ui/AppText";
 import { FONT_FAMILY } from "../../../constants/Typography";
@@ -34,20 +34,28 @@ interface SettingsSection {
 
 export default function ProfileMenuScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   try {
     useScrollToTop(scrollRef);
   } catch {
     // Graceful fallback if navigation container is not yet mounted
   }
-  useFocusEffect(
-    useCallback(() => {
-      scrollRef.current?.scrollTo({ y: 0, animated: false });
-    }, [])
-  );
+  useEffect(() => {
+    const parentNav = navigation.getParent();
+    if (!parentNav || typeof parentNav.addListener !== "function") return;
+    const unsub = parentNav.addListener("blur" as any, () => {
+      const state = parentNav.getState?.();
+      const activeRoute = state?.routes?.[state?.index ?? 0]?.name;
+      if (activeRoute && activeRoute !== "profile") {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      }
+    });
+    return unsub;
+  }, [navigation]);
   const { profile, session, signOut, resolvedAvatarUrl } = useAuth();
   const { hasProAccess: isPaidTier, isTrial, isActiveTrainerLinked } = useEntitlements();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [techExpanded, setTechExpanded] = useState(false);
 
   const sections: SettingsSection[] = useMemo(() => {
@@ -97,7 +105,7 @@ export default function ProfileMenuScreen() {
             title: "Dietary & Allergens",
             subtitle: "Dietary preferences & hard ingredient exclusions",
             icon: "leaf-outline",
-            route: "/(tabs)/profile/dietary-allergens",
+            route: "/dietary-allergens",
           },
         ],
       },
@@ -109,11 +117,11 @@ export default function ProfileMenuScreen() {
         title: "APP & PREFERENCES",
         items: [
           {
-            id: "movement-activity",
-            title: "Movement & Health Sync",
-            subtitle: "Health Connect permissions, steps & workouts",
-            icon: "walk-outline",
-            route: "/movement-activity",
+            id: "health-sync",
+            title: "Health Sync & Privacy",
+            subtitle: "Health Connect permissions, Enhanced Context & coach sharing",
+            icon: "shield-checkmark-outline",
+            route: "/health-sync",
           },
           {
             id: "display-accessibility",
@@ -196,13 +204,13 @@ export default function ProfileMenuScreen() {
               <View
                 style={[
                   styles.avatarPlaceholder,
-                  { backgroundColor: isDark ? "#262626" : "#f1f5f9", borderColor: colors.borderSubtle },
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
                 ]}
               >
                 <Ionicons name="person" size={40} color={colors.textSecondary} />
               </View>
             )}
-            {isPaidTier && (
+            {isPaidTier && !isActiveTrainerLinked && (
               <View style={[styles.proBadge, { backgroundColor: colors.primary }]}>
                 <Ionicons name="flash" size={10} color={colors.onPrimary} />
                 <AppText style={[styles.proBadgeText, { color: colors.onPrimary }]}>{userTier}</AppText>
@@ -325,7 +333,7 @@ const styles = StyleSheet.create({
   avatar: { width: 80, height: 80, borderRadius: 40 },
   avatarPlaceholder: { width: 80, height: 80, borderRadius: 40, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   proBadge: { position: "absolute", bottom: -2, right: -4, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 8 },
-  proBadgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 9, color: "#0a0a0a", letterSpacing: 0.5 },
+  proBadgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 9, letterSpacing: 0.5 },
   heroDetails: { flex: 1, gap: 4 },
   userName: { fontFamily: FONT_FAMILY.extrabold, fontSize: 22, letterSpacing: -0.4 },
   userEmail: { fontFamily: FONT_FAMILY.regular, fontSize: 13 },

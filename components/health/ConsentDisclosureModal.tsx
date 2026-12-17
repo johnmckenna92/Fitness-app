@@ -24,7 +24,7 @@ export function ConsentDisclosureModal({
 
   const isEnhanced = mode === "enhanced_context";
   const title = isEnhanced
-    ? "Enable Enhanced Context in Coach Chat?"
+    ? "Enable Enhanced Context in MacroStack Coach?"
     : "Share Daily Activity Summaries with Your Coach?";
 
   const points = isEnhanced
@@ -32,12 +32,12 @@ export function ConsentDisclosureModal({
         "Only a minimised 7-day summary (step average, workout duration/heart-rate summary, active calories, resting heart-rate trend, and sleep duration) is included with your chat request.",
         "Raw Health Connect records stay strictly on your device and are never stored on MacroStack servers.",
         "Guidance is strictly for general fitness and nutrition pacing, never medical diagnosis or clinical advice.",
-        "You can switch this off at any time in Movement & Recovery or Coach Chat.",
+        "You can switch this off at any time in Health Sync & Privacy or MacroStack Coach.",
       ]
     : [
         "Daily rollups (steps, active calories, workout count/minutes, average/max heart rate, resting heart rate, and sleep duration) are synced for your assigned coach.",
         "Granular time-series streams remain strictly on your device.",
-        "You can revoke sharing and delete previously shared cloud summaries at any time in Movement & Recovery.",
+        "You can revoke sharing and delete previously shared cloud summaries at any time in Health Sync & Privacy.",
       ];
 
   return (

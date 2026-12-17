@@ -47,7 +47,7 @@ const SESSIONS_STORAGE_PREFIX = "@ai_coach_sessions_v2_";
 const INITIAL_MESSAGE: Message = {
   id: "1",
   role: "model",
-  text: "Hello! I am your Intelligent Coach. Ready to crush your targets today?",
+  text: "Hello! I am MacroStack Coach. Ready to hit your targets today?",
 };
 
 function createNewSessionObject(): ChatSession {
@@ -422,7 +422,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
     >
       <Stack.Screen
         options={{
-          title: currentSession?.title || "Intelligent Coach",
+          title: currentSession?.title || "MacroStack Coach",
           headerStyle: { backgroundColor: colors.surface },
           headerTintColor: colors.text,
           headerRight: () => (
@@ -549,7 +549,7 @@ Strictly align all advice with the trainer's notes and the athlete's current mac
               >
                 <Ionicons name="chatbubbles-outline" size={32} color={colors.primary} />
               </View>
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>Intelligent Coach</Text>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>MacroStack Coach</Text>
               <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
                 No messages yet. Ask anything about your workouts, nutrition, or targets to get started!
               </Text>

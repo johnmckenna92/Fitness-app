@@ -361,3 +361,20 @@ export async function recordWeightLog(
     // Non-blocking if weight_logs table is not yet provisioned
   }
 }
+
+
+export async function deleteWeightLog(
+  userId: string,
+  logId: string
+): Promise<void> {
+  if (!userId || !logId) return;
+  const { error } = await (supabase as any)
+    .from("weight_logs")
+    .delete()
+    .eq("id", logId)
+    .eq("user_id", userId);
+
+  if (error) {
+    throw error;
+  }
+}

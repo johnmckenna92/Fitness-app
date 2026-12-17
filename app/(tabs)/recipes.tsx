@@ -174,6 +174,9 @@ export default function RecipesCatalogScreen() {
   const isFetchingMoreRef = useRef(false);
   const isLoadingRef = useRef(false);
   const hasAttemptedDeckLoadRef = useRef(false);
+  const refillInFlightRef = useRef(false);
+  const deckExhaustedRef = useRef(false);
+  const sessionSwipedIdsRef = useRef<Set<string>>(new Set());
   const catalogRequestIdRef = useRef(0);
 
   // Subscription & Daily Swipe Limit State
@@ -234,7 +237,7 @@ export default function RecipesCatalogScreen() {
           catalogPoolRef.current = cached;
           setRecipes(cached);
           setPage(0);
-          setHasMore(cached.length >= 20);
+          setHasMore(cached.length >= 150);
           setCatalogError(null);
           setIsLoading(false);
           isLoadingRef.current = false;
@@ -263,7 +266,7 @@ export default function RecipesCatalogScreen() {
           protein: currentFilters.protein,
           sortBy: currentFilters.sortBy,
           page: targetPage,
-          pageSize: 30,
+          pageSize: 150,
           sortOptions,
         });
 
@@ -330,7 +333,7 @@ export default function RecipesCatalogScreen() {
         }
       }
     },
-    [buildSortOptions, profile?.id]
+    [buildSortOptions, profile]
   );
 
   const handleRefresh = useCallback(async () => {
@@ -344,9 +347,9 @@ export default function RecipesCatalogScreen() {
 
   // Debounced catalog refresh on filter changes (prevents network flooding)
   useEffect(() => {
-    setPage(0);
     const handler = setTimeout(() => {
-      loadCatalog(0, filters);
+      setPage(0);
+      void loadCatalog(0, filters);
     }, 250);
     return () => clearTimeout(handler);
   }, [filters, loadCatalog]);
@@ -373,13 +376,15 @@ export default function RecipesCatalogScreen() {
 
   const loadDeck = useCallback(async () => {
     setIsDeckLoading(true);
+    deckExhaustedRef.current = false;
     try {
       const prefs = await getUserPreferences(profile?.id);
       setUserPrefs(prefs);
       const sortOptions = buildSortOptions(prefs);
+      const excludeIds = Array.from(sessionSwipedIdsRef.current);
 
       const fetchedDeck = await fetchSwipeDeck(
-        15,
+        30,
         {
           targetCalories: dailyTargets.calories,
           targetProtein: dailyTargets.protein,
@@ -387,9 +392,16 @@ export default function RecipesCatalogScreen() {
           targetFats: dailyTargets.fats,
           mealsPerDay: profile?.meals_per_day || 3,
         },
-        sortOptions
+        sortOptions,
+        excludeIds
       );
-      setDeck(filterUniqueDeck(fetchedDeck, prefs));
+      const filtered = filterUniqueDeck(fetchedDeck, prefs).filter(
+        (r) => !sessionSwipedIdsRef.current.has(String(r.id))
+      );
+      if (filtered.length === 0) {
+        deckExhaustedRef.current = true;
+      }
+      setDeck(filtered);
     } catch (error) {
       console.error('[Profile Fetch Error]:', error);
       setIsLoading(false);
@@ -471,11 +483,12 @@ export default function RecipesCatalogScreen() {
       return;
     }
 
-    setDeck((prev) => prev.filter((r) => r.id !== recipe.id));
+    sessionSwipedIdsRef.current.add(String(recipe.id));
+    setDeck((prev) => prev.filter((r) => String(r.id) !== String(recipe.id)));
     const updated = await recordRecipeSwipe(recipe, action);
     setUserPrefs(updated);
 
-      if (status.swipesToday === 5 && profile?.id) {
+    if (status.swipesToday === 5 && profile?.id) {
       await invalidateRecipeCache(profile.id);
       void warmRecipeCache(profile.id, buildSortOptions(updated)).then((fresh) => {
         if (fresh.length > 0 && !filters.mealType && !filters.protein && filters.sortBy === "recommended") {
@@ -486,25 +499,43 @@ export default function RecipesCatalogScreen() {
 
     if (status.remaining <= 0) {
       setIsLimitReached(true);
-    } else if (deck.length <= 3) {
-      const more = await fetchSwipeDeck(
-        10,
-        {
-          targetCalories: dailyTargets.calories,
-          targetProtein: dailyTargets.protein,
-          targetCarbs: dailyTargets.carbs,
-          targetFats: dailyTargets.fats,
-          mealsPerDay: profile?.meals_per_day || 3,
-        },
-        buildSortOptions(updated)
-      );
-      setDeck((prev) => {
-        const existingIds = new Set(prev.map((p) => String(p.id)));
-        const freshUnique = filterUniqueDeck(more, updated).filter(
-          (item) => !existingIds.has(String(item.id))
+    } else if (deck.length <= 5 && !refillInFlightRef.current && !deckExhaustedRef.current) {
+      refillInFlightRef.current = true;
+      try {
+        const excludeIds = Array.from(
+          new Set([
+            ...deck.map((r) => String(r.id)),
+            ...Array.from(sessionSwipedIdsRef.current),
+          ])
         );
-        return [...prev, ...freshUnique];
-      });
+        const more = await fetchSwipeDeck(
+          25,
+          {
+            targetCalories: dailyTargets.calories,
+            targetProtein: dailyTargets.protein,
+            targetCarbs: dailyTargets.carbs,
+            targetFats: dailyTargets.fats,
+            mealsPerDay: profile?.meals_per_day || 3,
+          },
+          buildSortOptions(updated),
+          excludeIds
+        );
+        const freshCandidates = filterUniqueDeck(more, updated).filter(
+          (item) => !sessionSwipedIdsRef.current.has(String(item.id))
+        );
+        if (freshCandidates.length === 0) {
+          deckExhaustedRef.current = true;
+        }
+        setDeck((prev) => {
+          const existingIds = new Set(prev.map((p) => String(p.id)));
+          const freshUnique = freshCandidates.filter(
+            (item) => !existingIds.has(String(item.id))
+          );
+          return [...prev, ...freshUnique];
+        });
+      } finally {
+        refillInFlightRef.current = false;
+      }
     }
   };
 
@@ -525,10 +556,14 @@ export default function RecipesCatalogScreen() {
   const handleConfirmAddToPlanner = async ({
     dayIndices,
     mealType,
+    slotId,
+    slotLabel,
     servings,
   }: {
     dayIndices: number[];
     mealType: MealType;
+    slotId?: string | null;
+    slotLabel?: string | null;
     servings: number;
   }) => {
     const recipe = plannerTargetRecipe;
@@ -555,6 +590,8 @@ export default function RecipesCatalogScreen() {
           title,
           dayIndex,
           mealType,
+          slotId: slotId ?? null,
+          slotLabel: slotLabel ?? null,
           servings,
           calories: macros.calories,
           protein: macros.protein,
@@ -618,7 +655,7 @@ export default function RecipesCatalogScreen() {
         <View style={[s.headerActions, { marginLeft: 8 }]}>
           <TouchableOpacity
             style={[s.btn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
-            onPress={() => router.push("/(tabs)/profile/dietary-allergens" as any)}
+            onPress={() => router.push("/dietary-allergens" as any)}
             accessibilityLabel="Dietary Preferences"
             accessibilityRole="button"
           >
@@ -802,9 +839,9 @@ export default function RecipesCatalogScreen() {
             >
               <EmptyState
                 icon="SearchX"
-                title="Discovery Horizon Reached"
-                subtext="Your culinary preferences have been mapped. Pull down to refresh or check back soon."
-                buttonText="RELOAD DISCOVERY DECK"
+                title="You're all caught up"
+                subtext="You've reviewed all available recipes for now. Refresh to check for more."
+                buttonText="Refresh Recipes"
                 onRetry={loadDeck}
               />
             </ScrollView>
@@ -1029,10 +1066,9 @@ const s = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: "#262626",
   },
   sub: { fontSize: 10, fontWeight: "700", letterSpacing: 1 },
-  t: { fontSize: 20, fontWeight: "800", color: "#f8fafc" },
+  t: { fontSize: 20, fontWeight: "800" },
   headerActions: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 8 },
   modalOverlay: {
     flex: 1,
@@ -1085,10 +1121,8 @@ const s = StyleSheet.create({
   },
   modeToggle: {
     flexDirection: "row",
-    backgroundColor: "#171717",
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#262626",
     padding: 2,
   },
   modeBtn: {

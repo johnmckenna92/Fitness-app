@@ -1,44 +1,76 @@
-import { BarChart3, ChevronRight } from "lucide-react-native";
+import { BarChart3, CalendarRange, ChevronRight } from "lucide-react-native";
 import { router } from "expo-router";
-import React from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { useMemo } from "react";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
+import { getWeekStartDate } from "../../services/mealPlannerService";
+import { formatUkMonthLabel, getMonthStartDate } from "../../services/monthlyReviewService";
+import { formatUkWeekRange } from "../../services/weeklyReportService";
+import { AppText } from "../ui/AppText";
 
 export default function WeeklyReviewWidget() {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
+  const weekRangeLabel = useMemo(() => formatUkWeekRange(getWeekStartDate()), []);
+  const monthLabel = useMemo(() => formatUkMonthLabel(getMonthStartDate()), []);
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.85}
-      onPress={() => router.push("/weekly-report" as any)}
+    <View
       style={[
         styles.card,
         { backgroundColor: colors.card, borderColor: colors.cardBorder },
       ]}
     >
-      <View style={styles.left}>
-        <View
-          style={[
-            styles.iconCircle,
-            {
-              backgroundColor: colors.primarySoft,
-            },
-          ]}
-        >
-          <BarChart3 size={18} color={colors.primaryText} />
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => router.push("/weekly-report" as any)}
+        style={styles.row}
+      >
+        <View style={styles.left}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.primarySoft }]}>
+            <BarChart3 size={18} color={colors.primaryText} />
+          </View>
+          <View style={styles.textGroup}>
+            <AppText numberOfLines={1} style={[styles.eyebrow, { color: colors.primaryText }]}>
+              WEEKLY REVIEW
+            </AppText>
+            <AppText numberOfLines={1} style={[styles.title, { color: colors.text }]}>
+              Summary &amp; Trends
+            </AppText>
+            <AppText numberOfLines={1} style={[styles.dateRange, { color: colors.textSecondary }]}>
+              {weekRangeLabel}
+            </AppText>
+          </View>
         </View>
-        <View style={styles.textGroup}>
-          <Text style={[styles.eyebrow, { color: colors.primaryText }]}>
-            WEEKLY REVIEW
-          </Text>
-          <Text style={[styles.title, { color: colors.text }]}>
-            View Weekly Summary & Trends
-          </Text>
+        <ChevronRight size={18} color={colors.textMuted} />
+      </TouchableOpacity>
+
+      <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
+
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => router.push("/monthly-review" as any)}
+        style={styles.row}
+      >
+        <View style={styles.left}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+            <CalendarRange size={18} color={colors.primaryText} />
+          </View>
+          <View style={styles.textGroup}>
+            <AppText numberOfLines={1} style={[styles.eyebrow, { color: colors.primaryText }]}>
+              MONTHLY REVIEW
+            </AppText>
+            <AppText numberOfLines={1} style={[styles.title, { color: colors.text }]}>
+              MacroStack Statement
+            </AppText>
+            <AppText numberOfLines={1} style={[styles.dateRange, { color: colors.textSecondary }]}>
+              {monthLabel}
+            </AppText>
+          </View>
         </View>
-      </View>
-      <ChevronRight size={18} color={colors.textMuted} />
-    </TouchableOpacity>
+        <ChevronRight size={18} color={colors.textMuted} />
+      </TouchableOpacity>
+    </View>
   );
 }
 
@@ -46,11 +78,21 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 20,
     borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  row: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: 8,
+    paddingVertical: 4,
+  },
+  divider: {
+    height: 1,
+    width: "100%",
   },
   left: {
     flexDirection: "row",
@@ -77,5 +119,10 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: FONT_FAMILY.bold,
     fontSize: 14,
+  },
+  dateRange: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
   },
 });

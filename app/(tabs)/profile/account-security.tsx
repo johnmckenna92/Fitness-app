@@ -15,7 +15,7 @@ import { useAuth } from "../../../ctx/AuthContext";
 import { useTheme } from "../../../ctx/ThemeContext";
 import { showAppAlert } from "../../../components/CustomAlert";
 import { AppText } from "../../../components/ui/AppText";
-import { FONT_FAMILY } from "../../../constants/Typography";
+import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { supabase } from "../../../lib/supabase";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 
@@ -90,6 +90,10 @@ export default function AccountSecurityScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="Account & Security"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* BIOMETRICS & APP LOCK */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>

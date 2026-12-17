@@ -6,6 +6,7 @@ import { router } from "expo-router";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { Profile } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useEntitlements } from "../../hooks/useEntitlements";
 import { supabase } from "../../lib/supabase";
 import { loadWeeklyMealPlan, getWeekStartDate } from "../../services/mealPlannerService";
 import { getUserPreferences } from "../../services/recipeService";
@@ -67,6 +68,8 @@ interface QuickStartCardProps {
 
 export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardProps) {
   const { colors, isDark } = useTheme();
+  const { isActiveTrainerLinked, hasFeature } = useEntitlements();
+  const canImportPtPlan = !isActiveTrainerLinked && hasFeature("smart_label_scanner");
   const userId = profile?.id;
   const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
 
@@ -186,7 +189,7 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
       key: "dietary",
       label: "Set dietary filters & exclusions",
       done: stepsDone[0],
-      onPress: () => router.push("/(tabs)/profile/dietary-allergens" as any),
+      onPress: () => router.push("/dietary-allergens" as any),
     },
     {
       key: "log-food",
@@ -289,6 +292,31 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
               />
             </TouchableOpacity>
           ))}
+
+          {canImportPtPlan && (
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => router.push("/(tabs)/profile/macros-targets?action=import-pt-plan" as any)}
+              style={[
+                styles.actionRow,
+                { borderTopWidth: 1, borderTopColor: colors.borderSubtle },
+              ]}
+              accessibilityRole="button"
+            >
+              <Ionicons name="document-text-outline" size={18} color={colors.primaryText} />
+              <Text
+                numberOfLines={1}
+                style={[styles.rowText, { color: colors.text }]}
+              >
+                Import your PT nutrition plan
+              </Text>
+              <Ionicons
+                name="chevron-forward"
+                size={16}
+                color={isDark ? colors.textMuted : colors.textSecondary}
+              />
+            </TouchableOpacity>
+          )}
 
           <View style={[styles.footerRow, { borderTopColor: colors.borderSubtle }]}>
             <TouchableOpacity

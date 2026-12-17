@@ -16,6 +16,7 @@ import Toast from "react-native-toast-message";
 import { FormattedMarkdown } from "../../../components/FormattedMarkdown";
 import { resetQuickStartState } from "../../../components/home/QuickStartCard";
 import { AppText } from "../../../components/ui/AppText";
+import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { useAuth } from "../../../ctx/AuthContext";
@@ -120,28 +121,22 @@ export default function HelpSupportScreen() {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
     >
+      <ScreenHeader
+        title="Help & Support"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.headerRow}>
-            <View
-              style={[
-                styles.iconCircle,
-                { backgroundColor: colors.primarySoft },
-              ]}
-            >
-              <Ionicons name="help-circle-outline" size={20} color={colors.primaryText} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={[styles.cardTitle, { color: colors.text }]}>Ask MacroStack Support</AppText>
-              <AppText style={[styles.cardSub, { color: colors.textSecondary }]}>
-                App-usage guidance &amp; quick troubleshooting (non-medical)
-              </AppText>
-            </View>
-          </View>
+          <AppText style={[styles.sectionLabel, { color: colors.primaryText, marginTop: 0 }]}>
+            ASK MACROSTACK SUPPORT
+          </AppText>
+          <AppText style={[styles.cardSub, { color: colors.textSecondary }]}>
+            App-usage guidance &amp; quick troubleshooting (non-medical)
+          </AppText>
 
           <TextInput
             style={[

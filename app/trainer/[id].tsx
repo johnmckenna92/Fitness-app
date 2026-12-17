@@ -6,25 +6,33 @@ import {
   ActivityIndicator,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Profile, useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useEntitlements } from "../../hooks/useEntitlements";
 import { getSecureAvatarUrl } from "../../lib/storage";
 import { supabase } from "../../lib/supabase";
 
 export default function TrainerBioScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const { profile: authProfile, refreshProfile } = useAuth();
+  const { isActiveTrainerLinked } = useEntitlements();
   const router = useRouter();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [trainer, setTrainer] = useState<Profile | null>(null);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const hasRefreshedRef = useRef(false);
+
+  useEffect(() => {
+    if (isActiveTrainerLinked) {
+      router.replace("/coach-hub" as any);
+    }
+  }, [isActiveTrainerLinked, router]);
 
   // 1. FIX THE ROUTING & ID RESOLUTION
   // Extract and strictly sanitize trainer ID parameter (handling arrays and stringified undefined/null)
@@ -282,16 +290,16 @@ export default function TrainerBioScreen() {
 
           <TouchableOpacity
             style={[styles.chatBtn, { backgroundColor: colors.primary }]}
-            onPress={() => router.push("/chat")}
+            onPress={() => router.replace("/(tabs)/profile/my-coach" as any)}
             activeOpacity={0.8}
           >
             <Ionicons
-              name="chatbubble-ellipses-outline"
+              name="person-outline"
               size={18}
-              color="#ffffff"
+              color={colors.onPrimary}
               style={{ marginRight: 8 }}
             />
-            <Text style={styles.chatBtnText}>Message Intelligent Coach</Text>
+            <Text style={[styles.chatBtnText, { color: colors.onPrimary }]}>View Coach Details</Text>
           </TouchableOpacity>
         </ScrollView>
       )}
@@ -351,5 +359,5 @@ const styles = StyleSheet.create({
     marginTop: 4,
     marginBottom: 32,
   },
-  chatBtnText: { color: "#ffffff", fontSize: 15, fontWeight: "700" },
+  chatBtnText: { fontSize: 15, fontWeight: "700" },
 });

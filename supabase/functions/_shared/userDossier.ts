@@ -2,14 +2,28 @@ import { SupabaseClient } from "jsr:@supabase/supabase-js@^2";
 
 export async function buildUserDossier(
   supabase: SupabaseClient,
-  userId: string
+  userId: string,
+  options?: {
+    localDate?: string;
+    timezoneOffsetMinutes?: number;
+  }
 ): Promise<{
   dossierText: string;
   profile: Record<string, any> | null;
 }> {
+  const offsetMin =
+    typeof options?.timezoneOffsetMinutes === "number" && Number.isFinite(options.timezoneOffsetMinutes)
+      ? options.timezoneOffsetMinutes
+      : 0;
   const now = new Date();
-  const startOfToday = new Date(now);
-  startOfToday.setHours(0, 0, 0, 0);
+  let startOfToday: Date;
+  if (options?.localDate && /^\d{4}-\d{2}-\d{2}$/.test(options.localDate)) {
+    const [y, m, d] = options.localDate.split("-").map(Number);
+    startOfToday = new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0) + offsetMin * 60_000);
+  } else {
+    startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+  }
 
   const sevenDaysAgo = new Date(startOfToday);
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
@@ -69,7 +83,8 @@ export async function buildUserDossier(
       todayConsumed.fats += fat;
     }
 
-    const dayKey = new Date(log.logged_at).toISOString().slice(0, 10);
+    const localLoggedMs = loggedMs - offsetMin * 60_000;
+    const dayKey = new Date(localLoggedMs).toISOString().slice(0, 10);
     const cur = byDay.get(dayKey) || { calories: 0, protein: 0 };
     cur.calories += cal;
     cur.protein += pro;
@@ -82,6 +97,8 @@ export async function buildUserDossier(
   const avgPro = loggedDays.length
     ? Math.round(loggedDays.reduce((s, d) => s + d.protein, 0) / loggedDays.length)
     : 0;
+  const proteinDipThreshold = Math.round(targetPro * 0.8);
+  const proteinDipDays = loggedDays.filter((d) => d.protein < proteinDipThreshold).length;
 
   let weightTrendStr = "No recent trend";
   if (weightLogs.length >= 2) {
@@ -122,7 +139,7 @@ export async function buildUserDossier(
     `Daily Targets: ${targetCal} kcal | ${targetPro}g Protein | ${targetCarb}g Carbs | ${targetFat}g Fat`,
     `Today Consumed: ${Math.round(todayConsumed.calories)} kcal | ${Math.round(todayConsumed.protein)}g Pro | ${Math.round(todayConsumed.carbs)}g Carb | ${Math.round(todayConsumed.fats)}g Fat`,
     `Today Remaining: ${remCal} kcal | ${remPro}g Pro | ${remCarb}g Carb | ${remFat}g Fat`,
-    `7-Day Rolling Adherence (${loggedDays.length}/7 days logged): Avg ${avgCal} kcal/day, Avg ${avgPro}g protein/day`,
+    `7-Day Rolling Adherence (${loggedDays.length}/7 days logged): Avg ${avgCal} kcal/day, Avg ${avgPro}g protein/day${loggedDays.length > 0 ? `, Protein dips (<80% target): ${proteinDipDays} of ${loggedDays.length} days` : ""}`,
     `Taste Profile: Likes [${likedTags || likedIng || "balanced"}] | Dislikes [${dislikedTags || dislikedIng || "none"}]`,
   ];
 

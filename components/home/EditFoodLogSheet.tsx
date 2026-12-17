@@ -13,6 +13,7 @@ import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 import { MEAL_CATEGORIES } from "../../services/dailyLogsService";
 import { DailyLog, MealType } from "../../types/database";
+import { resolveDisplayServingUnit } from "../../utils/logServingUnit";
 import { BottomSheetModal } from "../BottomSheetModal";
 
 interface EditFoodLogSheetProps {
@@ -46,9 +47,9 @@ export function EditFoodLogSheet({
   const [portionInput, setPortionInput] = useState("1");
   const [isSaving, setIsSaving] = useState(false);
 
-  const isServingMode =
-    entry?.serving_unit === "serving" ||
-    (Number(entry?.serving_size) > 0 && Number(entry?.serving_size) <= 10 && !entry?.barcode);
+  const displayUnit = resolveDisplayServingUnit(entry);
+  const isServingMode = displayUnit === "serving";
+  const isMlMode = displayUnit === "ml";
 
   useEffect(() => {
     /* eslint-disable react-hooks/set-state-in-effect */
@@ -77,7 +78,11 @@ export function EditFoodLogSheet({
   const livePro = Math.round((Number(entry.protein) || 0) * ratio);
   const liveCarb = Math.round((Number(entry.carbs) || 0) * ratio);
   const liveFat = Math.round((Number(entry.fats) || 0) * ratio);
-  const presets = isServingMode ? [0.5, 1, 1.5, 2] : [50, 100, 150, 200];
+  const presets = isServingMode
+    ? [0.5, 1, 1.5, 2]
+    : isMlMode
+      ? [100, 250, 330, 500]
+      : [50, 100, 150, 200];
 
   const handleSave = async () => {
     if (!Number.isFinite(parsedPortion) || parsedPortion <= 0) return;
@@ -149,7 +154,7 @@ export function EditFoodLogSheet({
         </View>
 
         <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
-          {isServingMode ? "SERVINGS" : "PORTION (GRAMS)"}
+          {isServingMode ? "SERVINGS" : isMlMode ? "PORTION (ML)" : "PORTION (GRAMS)"}
         </Text>
         <View style={styles.portionRow}>
           <TextInput
@@ -171,7 +176,7 @@ export function EditFoodLogSheet({
                   activeOpacity={0.75}
                 >
                   <Text style={[styles.presetText, { color: active ? "#0a0a0a" : colors.textSecondary }]}>
-                    {isServingMode ? `${p}` : `${p}g`}
+                    {isServingMode ? `${p}` : isMlMode ? `${p}ml` : `${p}g`}
                   </Text>
                 </TouchableOpacity>
               );

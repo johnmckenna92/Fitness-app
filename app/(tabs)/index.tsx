@@ -213,7 +213,7 @@ export default function CommandCenterScreen() {
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={() => router.push("/coach/chat" as any)}
-            accessibilityLabel="Coach Chat"
+            accessibilityLabel="MacroStack Coach"
             accessibilityRole="button"
             style={[
               styles.headerIconBtn,

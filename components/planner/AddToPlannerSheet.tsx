@@ -1,23 +1,26 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FONT_FAMILY } from "../../constants/Typography";
+import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { WEEKDAY_LABELS } from "../../services/mealPlannerService";
 import {
-  PLANNER_MEAL_SLOTS,
-  WEEKDAY_LABELS,
-} from "../../services/mealPlannerService";
-import { MealType, Recipe } from "../../types/database";
+  capitalizeBaseCategory,
+  DEFAULT_USER_MEAL_SLOTS,
+} from "../../services/mealSlotsService";
+import { useAppStore } from "../../store/useAppStore";
+import { MealType, Recipe, UserMealSlot } from "../../types/database";
 import { getMacrosPerServing } from "../../utils/formatters";
 import { BottomSheetModal } from "../BottomSheetModal";
+import { AppText as Text } from "../ui/AppText";
 
 interface AddToPlannerSheetProps {
   visible: boolean;
@@ -26,11 +29,63 @@ interface AddToPlannerSheetProps {
   onConfirm: (selection: {
     dayIndices: number[];
     mealType: MealType;
+    slotId?: string | null;
+    slotLabel?: string | null;
     servings: number;
   }) => Promise<void> | void;
 }
 
 const SERVING_PRESETS = [0.5, 1, 1.5, 2, 3];
+
+function normaliseCategoryToken(raw: string): "breakfast" | "lunch" | "dinner" | "snack" | null {
+  const clean = raw.toLowerCase().trim().replace(/s$/, "");
+  if (clean === "breakfast" || clean.includes("breakfast")) return "breakfast";
+  if (clean === "lunch" || clean.includes("lunch")) return "lunch";
+  if (clean === "dinner" || clean.includes("dinner")) return "dinner";
+  if (clean === "snack" || clean.includes("snack")) return "snack";
+  return null;
+}
+
+function getTimeOfDayCategory(): "breakfast" | "lunch" | "dinner" | "snack" {
+  const hour = new Date().getHours();
+  if (hour < 11) return "breakfast";
+  if (hour < 15) return "lunch";
+  if (hour < 18) return "snack";
+  return "dinner";
+}
+
+function resolveDefaultSlotForRecipe(
+  recipe: Recipe | null,
+  slots: UserMealSlot[]
+): UserMealSlot | null {
+  if (slots.length === 0) return null;
+
+  if (recipe) {
+    const mealTypes = Array.isArray(recipe.meal_types) ? recipe.meal_types : [];
+    for (const mt of mealTypes) {
+      const cat = normaliseCategoryToken(String(mt));
+      if (cat) {
+        const match = slots.find((s) => s.base_category === cat);
+        if (match) return match;
+      }
+    }
+
+    const tagAndTitleTokens = [
+      ...(Array.isArray(recipe.tags) ? recipe.tags : []),
+      recipe.title || recipe.name || "",
+    ];
+    for (const token of tagAndTitleTokens) {
+      const cat = normaliseCategoryToken(String(token));
+      if (cat) {
+        const match = slots.find((s) => s.base_category === cat);
+        if (match) return match;
+      }
+    }
+  }
+
+  const timeCat = getTimeOfDayCategory();
+  return slots.find((s) => s.base_category === timeCat) || slots[0];
+}
 
 export function AddToPlannerSheet({
   visible,
@@ -40,20 +95,49 @@ export function AddToPlannerSheet({
 }: AddToPlannerSheetProps) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
+  const { profile } = useAuth();
+  const userMealSlots = useAppStore((s) => s.userMealSlots);
+  const loadUserMealSlots = useAppStore((s) => s.loadUserMealSlots);
   const todayMonIndex = (new Date().getDay() + 6) % 7;
+
+  const activeSlots = useMemo<UserMealSlot[]>(() => {
+    const filtered = userMealSlots
+      .filter((s) => s.is_active !== false)
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+    if (filtered.length > 0) return filtered;
+    return DEFAULT_USER_MEAL_SLOTS.map((s) => ({ ...s, user_id: profile?.id || "" }));
+  }, [userMealSlots, profile?.id]);
+
+  useEffect(() => {
+    if (visible && profile?.id && userMealSlots.length === 0) {
+      void loadUserMealSlots(profile.id);
+    }
+  }, [visible, profile?.id, userMealSlots.length, loadUserMealSlots]);
 
   const [selectedDays, setSelectedDays] = useState<number[]>([todayMonIndex]);
   const [prevVisible, setPrevVisible] = useState(visible);
-  const [mealType, setMealType] = useState<MealType>("Dinner");
+  const [prevRecipeId, setPrevRecipeId] = useState<string | number | null>(recipe?.id ?? null);
+  const [selectedSlotId, setSelectedSlotId] = useState<string>(
+    () => resolveDefaultSlotForRecipe(recipe, activeSlots)?.id || activeSlots[0]?.id || "default-dinner"
+  );
   const [servings, setServings] = useState<number>(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  if (visible !== prevVisible) {
+  const currentRecipeId = recipe?.id ?? null;
+  if (visible !== prevVisible || (visible && currentRecipeId !== prevRecipeId)) {
     setPrevVisible(visible);
+    setPrevRecipeId(currentRecipeId);
     if (visible) {
       setSelectedDays([todayMonIndex]);
+      const matched = resolveDefaultSlotForRecipe(recipe, activeSlots);
+      if (matched) setSelectedSlotId(matched.id);
     }
   }
+
+  const selectedSlot = useMemo(
+    () => activeSlots.find((s) => s.id === selectedSlotId) || activeSlots[0],
+    [activeSlots, selectedSlotId]
+  );
 
   const toggleDay = (idx: number) => {
     setSelectedDays((prev) => {
@@ -69,10 +153,18 @@ export function AddToPlannerSheet({
   const ctaTextColor = colors.onPrimary;
 
   const handleConfirm = async () => {
-    if (!recipe || isSubmitting || selectedDays.length === 0) return;
+    if (!recipe || isSubmitting || selectedDays.length === 0 || !selectedSlot) return;
     setIsSubmitting(true);
     try {
-      await onConfirm({ dayIndices: selectedDays, mealType, servings });
+      const mealType = capitalizeBaseCategory(selectedSlot.base_category);
+      const slotId = selectedSlot.id.startsWith("default-") ? null : selectedSlot.id;
+      await onConfirm({
+        dayIndices: selectedDays,
+        mealType,
+        slotId,
+        slotLabel: selectedSlot.name,
+        servings,
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -137,24 +229,24 @@ export function AddToPlannerSheet({
         </View>
         <View style={styles.section}>
           <Text style={[styles.label, { color: colors.textSecondary }]}>MEAL SLOT</Text>
-          <View style={styles.slotRow}>
-            {PLANNER_MEAL_SLOTS.map((slot) => {
-              const active = mealType === slot;
+          <View style={styles.slotWrap}>
+            {activeSlots.map((slot) => {
+              const active = selectedSlot?.id === slot.id;
               return (
                 <TouchableOpacity
-                  key={slot}
-                  onPress={() => setMealType(slot)}
+                  key={slot.id}
+                  onPress={() => setSelectedSlotId(slot.id)}
                   activeOpacity={0.8}
                   style={[
-                    styles.slotChip,
+                    styles.slotPill,
                     {
                       backgroundColor: active ? colors.primary : colors.surfaceSubtle,
                       borderColor: active ? colors.primary : colors.borderSubtle,
                     },
                   ]}
                 >
-                  <Text style={[styles.slotChipText, { color: active ? ctaTextColor : colors.text }]}>
-                    {slot}
+                  <Text style={[styles.slotChipText, { color: active ? ctaTextColor : colors.text }]} numberOfLines={1}>
+                    {slot.name}
                   </Text>
                 </TouchableOpacity>
               );
@@ -236,6 +328,8 @@ const styles = StyleSheet.create({
   dayChip: { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   dayChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   slotRow: { flexDirection: "row", gap: 8 },
+  slotWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  slotPill: { minHeight: 40, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   slotChip: { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   slotChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   confirmBtn: { height: 50, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },

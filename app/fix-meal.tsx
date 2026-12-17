@@ -23,6 +23,8 @@ import { useEntitlements } from "../hooks/useEntitlements";
 import { fixMyMeal } from "../lib/gemini";
 import { buildLocalHealthRagSnapshot } from "../services/localHealthRagService";
 import { FormattedMarkdown } from "../components/FormattedMarkdown";
+import { AppText as AppTextComp } from "../components/ui/AppText";
+import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { prepareImageForUpload } from "../utils/mediaUpload";
 import { setIsIntentionalBackground } from "./_layout";
 
@@ -37,7 +39,7 @@ export default function FixMealScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { suppressLockForPicker, profile } = useAuth();
-  const { hasProAccess: isProUser } = useEntitlements();
+  const { hasProAccess: isProUser, isActiveTrainerLinked } = useEntitlements();
   const { colors } = useTheme();
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
@@ -166,7 +168,40 @@ export default function FixMealScreen() {
   };
 
   const canSubmit = !isLoading && (input.trim().length > 0 || Boolean(photoBase64));
-  const ctaTextColor = "#ffffff";
+  const ctaTextColor = colors.onPrimary;
+  const submitBgColor = isLoading
+    ? colors.surfaceSubtle
+    : canSubmit
+    ? colors.primary
+    : colors.surfaceSubtle;
+  const submitBorderColor = isLoading
+    ? colors.primaryBorder
+    : canSubmit
+    ? colors.primary
+    : colors.borderSubtle;
+  const submitLabelColor = isLoading
+    ? colors.primaryText
+    : canSubmit
+    ? colors.onPrimary
+    : colors.textMuted;
+
+  const headerPill = isActiveTrainerLinked ? undefined : isProUser ? (
+    <View style={[styles.proActivePill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary }]}>
+      <AppTextComp style={[styles.proActivePillText, { color: colors.primaryText }]}>PRO</AppTextComp>
+    </View>
+  ) : (
+    <TouchableOpacity
+      style={[
+        styles.proLockedPill,
+        { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary },
+      ]}
+      onPress={() => router.push("/subscription" as any)}
+      activeOpacity={0.7}
+    >
+      <Ionicons name="lock-closed" size={11} color={colors.primaryText} />
+      <AppTextComp style={[styles.proLockedPillText, { color: colors.primaryText }]}>PRO</AppTextComp>
+    </TouchableOpacity>
+  );
 
   return (
     <KeyboardAvoidingView
@@ -174,6 +209,7 @@ export default function FixMealScreen() {
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
     >
+      <ScreenHeader title="Fix My Meal" rightElement={headerPill} />
       <ScrollView
         ref={scrollViewRef}
         style={[styles.container, { backgroundColor: colors.background }]}
@@ -184,36 +220,10 @@ export default function FixMealScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        {/* Header Hero */}
-        <View style={styles.headerSection}>
-          <View style={styles.titleRow}>
-            <View style={[styles.iconBadge, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
-              <Ionicons name="restaurant" size={20} color={colors.primary} />
-            </View>
-            <Text style={[styles.title, { color: colors.text }]}>Fix My Meal</Text>
-            {isProUser ? (
-              <View style={[styles.proActivePill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary }]}>
-                <Text style={[styles.proActivePillText, { color: colors.primaryText }]}>PRO</Text>
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={[
-                  styles.proLockedPill,
-                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary },
-                ]}
-                onPress={() => router.push("/subscription" as any)}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="lock-closed" size={12} color={colors.primaryText} />
-                <Text style={[styles.proLockedPillText, { color: colors.primaryText }]}>PRO ONLY</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Craving something high-calorie? Re-engineer it for maximum protein,
-            ideal macros, and under 20 mins prep.
-          </Text>
-        </View>
+        <Text style={[styles.subtitle, { color: colors.textSecondary, marginBottom: 14 }]}>
+          Craving something high-calorie? Re-engineer it for maximum protein,
+          ideal macros, and under 20 mins prep.
+        </Text>
 
         {/* Input Card */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -247,7 +257,7 @@ export default function FixMealScreen() {
                   <Text
                     style={[
                       styles.chipText,
-                      { color: isSelected ? "#ffffff" : colors.textSecondary },
+                      { color: isSelected ? colors.onPrimary : colors.textSecondary },
                     ]}
                   >
                     {sample}
@@ -272,7 +282,7 @@ export default function FixMealScreen() {
               multiline
               numberOfLines={4}
               textAlignVertical="top"
-              placeholder="e.g. 2 slices of pepperoni pizza with garlic dip and a sugary soda..."
+              placeholder="e.g. 2 slices of pepperoni pizza with garlic dip and a sugary fizzy drink..."
               placeholderTextColor={colors.textMuted}
               value={input}
               onChangeText={setInput}
@@ -334,8 +344,11 @@ export default function FixMealScreen() {
             <TouchableOpacity
               style={[
                 styles.submitButton,
-                { backgroundColor: colors.primary },
-                !canSubmit && styles.submitButtonDisabled,
+                {
+                  backgroundColor: submitBgColor,
+                  borderWidth: 1,
+                  borderColor: submitBorderColor,
+                },
               ]}
               onPress={handleSubmit}
               disabled={!canSubmit}
@@ -343,15 +356,15 @@ export default function FixMealScreen() {
             >
               {isLoading ? (
                 <>
-                  <ActivityIndicator size="small" color={ctaTextColor} />
-                  <Text style={[styles.submitButtonText, { color: ctaTextColor }]}>
+                  <ActivityIndicator size="small" color={submitLabelColor} />
+                  <Text style={[styles.submitButtonText, { color: submitLabelColor }]}>
                     Re-Engineering Meal...
                   </Text>
                 </>
               ) : (
                 <>
-                  <Ionicons name="restaurant" size={18} color={ctaTextColor} />
-                  <Text style={[styles.submitButtonText, { color: ctaTextColor }]}>Fix My Meal</Text>
+                  <Ionicons name="restaurant" size={18} color={submitLabelColor} />
+                  <Text style={[styles.submitButtonText, { color: submitLabelColor }]}>Fix My Meal</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -393,7 +406,7 @@ export default function FixMealScreen() {
             <ActivityIndicator size="large" color={colors.primary} />
             <Text style={[styles.loadingTitle, { color: colors.text }]}>Re-engineering Your Meal</Text>
             <Text style={[styles.loadingSubtitle, { color: colors.textSecondary }]}>
-              Maximising protein &amp; dialing in macros under 20 mins prep...
+              Maximising protein &amp; dialling in macros under 20 mins prep...
             </Text>
           </View>
         )}

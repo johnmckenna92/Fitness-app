@@ -54,7 +54,7 @@ const CANONICAL_TIERS: TierPlan[] = [
       "Dynamic Activity Level (7-Day Rolling Scaling)",
       "Smart Label & Plan Scanner",
       "Web Recipe URL Importer",
-      "Hands-Free Cooking Mode & Intelligent Coach Chat",
+      "Hands-Free Cooking Mode & MacroStack Coach",
       "Full Weight Trends & Weekly Review Graphs",
     ],
     highlight: true,

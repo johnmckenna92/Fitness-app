@@ -2,8 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
@@ -12,15 +12,39 @@ import Toast from "react-native-toast-message";
 import { useTheme } from "../../ctx/ThemeContext";
 import {
   buildBalancedShares,
-  capitalizeBaseCategory,
   fetchUserMealSlots,
   saveMealSlotsBatch,
 } from "../../services/mealSlotsService";
 import { useAppStore } from "../../store/useAppStore";
 import { BaseMealCategory, UserMealSlot } from "../../types/database";
+import { BottomSheetModal } from "../BottomSheetModal";
+import { AppText as Text } from "../ui/AppText";
 import { triggerSaveTick } from "../ui/SaveTickOverlay";
 
 const BASE_CATEGORIES: BaseMealCategory[] = ["breakfast", "lunch", "dinner", "snack"];
+
+const BASE_CATEGORY_LABELS: Record<BaseMealCategory, string> = {
+  breakfast: "Breakfast",
+  lunch: "Lunch",
+  dinner: "Dinner",
+  snack: "Snacks",
+};
+
+interface QuickSlotPreset {
+  key: string;
+  label: string;
+  name: string;
+  baseCategory: BaseMealCategory;
+  sharePct: string;
+}
+
+const QUICK_SLOT_PRESETS: QuickSlotPreset[] = [
+  { key: "pre-workout", label: "Pre-Workout", name: "Pre-Workout", baseCategory: "snack", sharePct: "10" },
+  { key: "post-workout", label: "Post-Workout", name: "Post-Workout", baseCategory: "lunch", sharePct: "15" },
+  { key: "mid-morning", label: "Mid-Morning", name: "Mid-Morning", baseCategory: "snack", sharePct: "10" },
+  { key: "supper", label: "Supper", name: "Supper", baseCategory: "dinner", sharePct: "15" },
+  { key: "custom", label: "Custom", name: "", baseCategory: "snack", sharePct: "15" },
+];
 
 interface MealSlotsCardProps {
   userId?: string | null;
@@ -28,19 +52,23 @@ interface MealSlotsCardProps {
 }
 
 export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const userMealSlots = useAppStore((s) => s.userMealSlots);
   const setUserMealSlots = useAppStore((s) => s.setUserMealSlots);
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(userId) && userMealSlots.length === 0);
   const [saving, setSaving] = useState(false);
-  const [draftSlots, setDraftSlots] = useState<UserMealSlot[]>([]);
+  const [draftSlots, setDraftSlots] = useState<UserMealSlot[]>(() =>
+    userMealSlots.map((s) => ({ ...s }))
+  );
   const [removedIds, setRemovedIds] = useState<string[]>([]);
   const [isDirty, setIsDirty] = useState(false);
 
-  const [newName, setNewName] = useState("");
-  const [newCategory, setNewCategory] = useState<BaseMealCategory>("breakfast");
-  const [newSharePct, setNewSharePct] = useState("20");
+  const [addSheetVisible, setAddSheetVisible] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<string>("pre-workout");
+  const [newName, setNewName] = useState("Pre-Workout");
+  const [newCategory, setNewCategory] = useState<BaseMealCategory>("snack");
+  const [newSharePct, setNewSharePct] = useState("10");
 
   const markDirty = useCallback(
     (dirty: boolean) => {
@@ -50,29 +78,21 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
     [onDirtyChange]
   );
 
-  const reload = useCallback(async () => {
+  useEffect(() => {
     if (!userId) return;
-    setLoading(true);
-    try {
-      const next = await fetchUserMealSlots(userId);
+    let active = true;
+    void fetchUserMealSlots(userId).then((next) => {
+      if (!active) return;
       setUserMealSlots(next);
       setDraftSlots(next.map((s) => ({ ...s })));
       setRemovedIds([]);
       markDirty(false);
-    } finally {
       setLoading(false);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [userId, setUserMealSlots, markDirty]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  useEffect(() => {
-    if (!isDirty && userMealSlots.length > 0 && draftSlots.length === 0) {
-      setDraftSlots(userMealSlots.map((s) => ({ ...s })));
-    }
-  }, [userMealSlots, isDirty, draftSlots.length]);
 
   const totalPct = useMemo(
     () => Math.round(draftSlots.reduce((sum, s) => sum + (Number(s.calorie_share_pct) || 0), 0)),
@@ -97,6 +117,22 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
     markDirty(true);
   };
 
+  const handleSelectPreset = (preset: QuickSlotPreset) => {
+    setSelectedPreset(preset.key);
+    setNewName(preset.name);
+    setNewCategory(preset.baseCategory);
+    setNewSharePct(preset.sharePct);
+  };
+
+  const handleOpenAddSheet = () => {
+    const first = QUICK_SLOT_PRESETS[0];
+    setSelectedPreset(first.key);
+    setNewName(first.name);
+    setNewCategory(first.baseCategory);
+    setNewSharePct(first.sharePct);
+    setAddSheetVisible(true);
+  };
+
   const handleAddDraftSlot = () => {
     if (!userId) return;
     const trimmed = newName.trim();
@@ -117,7 +153,7 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
         is_active: true,
       },
     ]);
-    setNewName("");
+    setAddSheetVisible(false);
     markDirty(true);
   };
 
@@ -174,16 +210,11 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
       <View style={styles.headerRow}>
-        <View style={styles.titleRow}>
-          <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
-            <Ionicons name="restaurant-outline" size={18} color={colors.primary} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Custom Meal Slots</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              Map custom meals to core categories and calorie shares
-            </Text>
-          </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.eyebrow, { color: colors.primaryText }]}>CUSTOM MEAL SLOTS</Text>
+          <Text style={[styles.subtitle, { color: colors.textSecondary, marginTop: 2 }]}>
+            Customise your daily meal slots and calorie shares
+          </Text>
         </View>
         <View
           style={[
@@ -276,7 +307,10 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
                 </View>
               </View>
 
-              <View style={[styles.catChipRow, { marginTop: 4 }]}>
+              <Text style={[styles.suggestLabel, { color: colors.textMuted }]}>
+                Suggest recipes from
+              </Text>
+              <View style={styles.catChipRow}>
                 {BASE_CATEGORIES.map((cat) => {
                   const active = slot.base_category === cat;
                   return (
@@ -292,7 +326,7 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
                       ]}
                     >
                       <Text style={[styles.catChipText, { color: active ? colors.primaryText : colors.textSecondary }]}>
-                        {capitalizeBaseCategory(cat)}
+                        {BASE_CATEGORY_LABELS[cat]}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -303,61 +337,27 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
         </View>
       )}
       <View style={[styles.addBox, { borderTopColor: colors.borderSubtle }]}>
-        <Text style={[styles.addLabel, { color: colors.textSecondary }]}>ADD CUSTOM SLOT</Text>
-        <View style={styles.addInputRow}>
-          <TextInput
-            value={newName}
-            onChangeText={setNewName}
-            placeholder="e.g. Brunch, Pre-Workout"
-            placeholderTextColor={colors.textMuted}
-            style={[styles.nameInput, { color: colors.text, backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-            maxLength={40}
-          />
-          <TextInput
-            value={newSharePct}
-            onChangeText={setNewSharePct}
-            keyboardType="numeric"
-            placeholder="%"
-            placeholderTextColor={colors.textMuted}
-            style={[styles.pctInput, { color: colors.text, backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-            maxLength={3}
-          />
-        </View>
-        <View style={styles.catChipRow}>
-          {BASE_CATEGORIES.map((cat) => {
-            const active = newCategory === cat;
-            return (
-              <TouchableOpacity
-                key={cat}
-                onPress={() => setNewCategory(cat)}
-                style={[
-                  styles.catChip,
-                  {
-                    backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
-                    borderColor: active ? colors.primary : colors.borderSubtle,
-                  },
-                ]}
-              >
-                <Text style={[styles.catChipText, { color: active ? colors.primaryText : colors.textSecondary }]}>
-                  {capitalizeBaseCategory(cat)}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
         <View style={styles.addFooterRow}>
           <TouchableOpacity
-            onPress={handleAddDraftSlot}
-            disabled={saving || !newName.trim()}
+            onPress={handleOpenAddSheet}
+            disabled={saving}
             activeOpacity={0.85}
             style={[
               styles.secondaryBtn,
-              { borderColor: colors.primaryBorder, backgroundColor: colors.primarySoft, flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 10 },
-              (saving || !newName.trim()) && { opacity: 0.5 },
+              {
+                borderColor: colors.primaryBorder,
+                backgroundColor: colors.primarySoft,
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 4,
+              },
+              saving && { opacity: 0.5 },
             ]}
           >
             <Ionicons name="add" size={16} color={colors.primaryText} />
-            <Text style={[styles.secondaryBtnText, { color: colors.primaryText }]}>Add to Draft</Text>
+            <Text style={[styles.secondaryBtnText, { color: colors.primaryText }]}>Add Slot</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={handleAutoBalanceDraft}
@@ -399,6 +399,103 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
           </Text>
         )}
       </TouchableOpacity>
+
+      <BottomSheetModal visible={addSheetVisible} onClose={() => setAddSheetVisible(false)}>
+        <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetScroll}>
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Add Meal Slot</Text>
+              <TouchableOpacity
+                onPress={() => setAddSheetVisible(false)}
+                style={[styles.sheetCloseBtn, { backgroundColor: colors.surfaceSubtle }]}
+              >
+                <Ionicons name="close" size={18} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={[styles.suggestLabel, { color: colors.textMuted }]}>QUICK PRESETS</Text>
+            <View style={styles.catChipRow}>
+              {QUICK_SLOT_PRESETS.map((preset) => {
+                const active = selectedPreset === preset.key;
+                return (
+                  <TouchableOpacity
+                    key={preset.key}
+                    onPress={() => handleSelectPreset(preset)}
+                    style={[
+                      styles.catChip,
+                      {
+                        backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+                        borderColor: active ? colors.primary : colors.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.catChipText, { color: active ? colors.primaryText : colors.textSecondary }]}>
+                      {preset.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.addInputRow}>
+              <TextInput
+                value={newName}
+                onChangeText={setNewName}
+                placeholder="e.g. Pre-Workout, Supper"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.nameInput, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+                maxLength={40}
+              />
+              <TextInput
+                value={newSharePct}
+                onChangeText={(val) => setNewSharePct(val.replace(/[^0-9]/g, ""))}
+                keyboardType="numeric"
+                placeholder="%"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.pctInput, { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
+                maxLength={3}
+              />
+            </View>
+
+            <Text style={[styles.suggestLabel, { color: colors.textMuted }]}>Suggest recipes from</Text>
+            <View style={styles.catChipRow}>
+              {BASE_CATEGORIES.map((cat) => {
+                const active = newCategory === cat;
+                return (
+                  <TouchableOpacity
+                    key={cat}
+                    onPress={() => setNewCategory(cat)}
+                    style={[
+                      styles.catChip,
+                      {
+                        backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+                        borderColor: active ? colors.primary : colors.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.catChipText, { color: active ? colors.primaryText : colors.textSecondary }]}>
+                      {BASE_CATEGORY_LABELS[cat]}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity
+              onPress={handleAddDraftSlot}
+              disabled={saving || !newName.trim()}
+              activeOpacity={0.85}
+              style={[
+                styles.sheetSaveBtn,
+                { backgroundColor: colors.primary },
+                (saving || !newName.trim()) && { opacity: 0.5 },
+              ]}
+            >
+              <Text style={[styles.sheetSaveBtnText, { color: colors.onPrimary }]}>Add to Draft</Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </BottomSheetModal>
     </View>
   );
 }
@@ -406,6 +503,7 @@ export function MealSlotsCard({ userId, onDirtyChange }: MealSlotsCardProps) {
 const styles = StyleSheet.create({
   card: { borderRadius: 18, borderWidth: 1, padding: 16, marginBottom: 16, gap: 12 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 0.7 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
   iconCircle: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
   cardTitle: { fontSize: 15, fontWeight: "700" },
@@ -423,19 +521,26 @@ const styles = StyleSheet.create({
   actionsRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   iconBtn: { padding: 5 },
   inlineEditRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  inlineInput: { flex: 1, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, fontSize: 13 },
+  inlineInput: { flex: 1, minWidth: 100, borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, fontSize: 13 },
   smallBtn: { borderRadius: 8, padding: 6 },
   addBox: { borderTopWidth: 1, paddingTop: 12, gap: 8 },
-  addLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 0.6 },
   addInputRow: { flexDirection: "row", gap: 8 },
-  nameInput: { flex: 1, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13 },
-  pctInput: { width: 62, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, textAlign: "center" },
+  nameInput: { flex: 1, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
+  pctInput: { width: 54, borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 8, fontSize: 13, textAlign: "center", fontVariant: ["tabular-nums"] },
+  suggestLabel: { fontSize: 11, fontWeight: "700", letterSpacing: 0.4, marginTop: 2 },
   catChipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  catChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  catChip: { borderWidth: 1, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6 },
   catChipText: { fontSize: 11, fontWeight: "600" },
-  addFooterRow: { flexDirection: "row", gap: 8, marginTop: 2 },
+  addFooterRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
   addBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, borderRadius: 10, paddingVertical: 10 },
   addBtnText: { fontSize: 13, fontWeight: "700" },
-  secondaryBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, justifyContent: "center" },
+  secondaryBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, justifyContent: "center" },
   secondaryBtnText: { fontSize: 12, fontWeight: "600" },
+  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderBottomWidth: 0, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 28 },
+  sheetScroll: { gap: 10 },
+  sheetHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  sheetTitle: { fontSize: 17, fontWeight: "800" },
+  sheetCloseBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  sheetSaveBtn: { minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 6 },
+  sheetSaveBtnText: { fontSize: 14, fontWeight: "800" },
 });

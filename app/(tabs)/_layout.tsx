@@ -1,11 +1,61 @@
 import { Ionicons } from "@expo/vector-icons";
+import type { BottomTabBarButtonProps } from "@react-navigation/bottom-tabs";
+import * as Haptics from "expo-haptics";
 import { Tabs, router } from "expo-router";
-import { Text, TouchableOpacity, View } from "react-native";
+import { Pressable, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { getProfileDirtyState, resetProfileDirtyState } from "../../utils/profileDirtyState";
+
+type CustomTabBarButtonProps = Omit<
+  BottomTabBarButtonProps,
+  "pressColor" | "pressOpacity" | "hoverEffect" | "href"
+> & {
+  pressColor?: unknown;
+  pressOpacity?: unknown;
+  hoverEffect?: unknown;
+  href?: string;
+};
+
+function TabBarButton({
+  ref: _ref,
+  delayLongPress,
+  href: _href,
+  pressColor: _pressColor,
+  pressOpacity: _pressOpacity,
+  hoverEffect: _hoverEffect,
+  style,
+  onPress,
+  children,
+  ...rest
+}: CustomTabBarButtonProps) {
+  return (
+    <Pressable
+      {...rest}
+      delayLongPress={delayLongPress ?? undefined}
+      android_ripple={undefined}
+      onPress={(e) => {
+        void Haptics.selectionAsync().catch(() => {});
+        onPress?.(e);
+      }}
+      style={({ pressed }) => [
+        style,
+        {
+          flex: 1,
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          opacity: pressed ? 0.72 : 1,
+          transform: [{ scale: pressed ? 0.96 : 1 }],
+        },
+      ]}
+    >
+      {children}
+    </Pressable>
+  );
+}
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
@@ -19,14 +69,14 @@ export default function TabLayout() {
         <Text style={{ fontSize: 20, fontWeight: "bold", color: colors.text, textAlign: "center", marginBottom: 12 }}>
           Trainer Web Portal Access
         </Text>
-        <Text style={{ fontSize: 14, color: colors.textSecondary ?? "#94a3b8", textAlign: "center", lineHeight: 20, marginBottom: 24 }}>
+        <Text style={{ fontSize: 14, color: colors.textSecondary, textAlign: "center", lineHeight: 20, marginBottom: 24 }}>
           Trainers must access the MacroStack Web Admin Dashboard to manage clients and configure home layouts. The mobile dashboard is reserved for client accounts.
         </Text>
         <TouchableOpacity
           onPress={() => signOut()}
           style={{ backgroundColor: colors.primary, paddingVertical: 12, paddingHorizontal: 24, borderRadius: 12 }}
         >
-          <Text style={{ color: "#000", fontWeight: "bold" }}>Sign Out</Text>
+          <Text style={{ color: colors.onPrimary, fontWeight: "bold" }}>Sign Out</Text>
         </TouchableOpacity>
       </View>
     );
@@ -91,20 +141,39 @@ export default function TabLayout() {
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: colors.background },
+        tabBarButton: (props) => <TabBarButton {...props} />,
         tabBarStyle: {
-          backgroundColor: colors?.tabBar ?? "#0a0a0a",
-          borderTopColor: colors?.tabBarBorder ?? "#262626",
+          backgroundColor: colors.tabBar,
+          borderTopColor: colors.tabBarBorder,
           borderTopWidth: 1,
-          height: 60 + insets.bottom,
+          height: 64 + insets.bottom,
           paddingBottom: Math.max(insets.bottom, 8),
-          paddingTop: 8,
+          paddingTop: 6,
         },
+        tabBarItemStyle: {
+          flex: 1,
+          flexDirection: "column",
+          alignItems: "center",
+          justifyContent: "center",
+          paddingVertical: 2,
+        },
+        tabBarIconStyle: {
+          alignItems: "center",
+          justifyContent: "center",
+          marginBottom: 0,
+        },
+        tabBarLabelPosition: "below-icon",
+        tabBarAllowFontScaling: false,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: {
           fontSize: 10,
           fontWeight: "700",
-          letterSpacing: 0.3,
+          letterSpacing: 0.2,
+          marginTop: 2,
+          marginLeft: 0,
+          textAlign: "center",
+          alignSelf: "center",
         },
       }}
     >
@@ -143,24 +212,17 @@ export default function TabLayout() {
           tabBarIcon: () => (
             <View
               style={{
-                position: "absolute",
-                top: -22,
                 backgroundColor: colors.primary,
-                width: 54,
-                height: 54,
-                borderRadius: 27,
+                width: 44,
+                height: 44,
+                borderRadius: 22,
                 justifyContent: "center",
                 alignItems: "center",
-                shadowColor: colors.primary,
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.35,
-                shadowRadius: 8,
-                elevation: 6,
-                borderWidth: 3,
-                borderColor: colors.tabBar,
+                borderWidth: 1,
+                borderColor: colors.primaryBorder,
               }}
             >
-              <Ionicons name="add" size={30} color="#ffffff" />
+              <Ionicons name="add" size={26} color={colors.onPrimary} />
             </View>
           ),
         }}

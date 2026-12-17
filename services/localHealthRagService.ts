@@ -1,8 +1,9 @@
-import { getDailyMetricsRange, getWorkoutsRange } from "./localHealthStore";
+import { getDailyMetricsRange, getWorkoutsRange, toLocalHealthDateKey } from "./localHealthStore";
 import { getLocalDateString } from "./dailyLogsService";
 
 export interface EnhancedActivitySnapshot {
   window_days: number;
+  local_date?: string;
   today_steps: number;
   avg_daily_steps: number;
   step_goal: number;
@@ -11,6 +12,13 @@ export interface EnhancedActivitySnapshot {
   resting_hr_7d_avg_bpm: number | null;
   sleep_last_night_hours: number | null;
   sleep_7d_avg_hours: number | null;
+  today_workouts?: {
+    type: string;
+    duration_min: number;
+    active_kcal: number | null;
+    avg_hr: number | null;
+    max_hr: number | null;
+  }[];
   workouts_7d: {
     date: string;
     type: string;
@@ -23,7 +31,11 @@ export interface EnhancedActivitySnapshot {
 
 export async function buildLocalHealthRagSnapshot(
   userId: string,
-  stepGoal: number = 10000
+  stepGoal: number = 10000,
+  liveOverrides?: {
+    todaySteps?: number;
+    dailyStepsByDate?: Record<string, number>;
+  }
 ): Promise<EnhancedActivitySnapshot | null> {
   if (!userId) return null;
   const [dailyRows, workouts] = await Promise.all([
@@ -31,16 +43,32 @@ export async function buildLocalHealthRagSnapshot(
     getWorkoutsRange(userId, 7),
   ]);
 
-  if (dailyRows.length === 0 && workouts.length === 0) {
+  const todayStr = getLocalDateString();
+  const liveTodaySteps = Math.max(0, Math.round(liveOverrides?.todaySteps ?? 0));
+  const dailyMap = liveOverrides?.dailyStepsByDate ?? {};
+  const hasLiveHistory = Object.values(dailyMap).some((v) => v > 0);
+
+  if (dailyRows.length === 0 && workouts.length === 0 && liveTodaySteps === 0 && !hasLiveHistory) {
     return null;
   }
 
-  const todayStr = getLocalDateString();
   const todayRow = dailyRows.find((r) => r.date === todayStr);
-  const stepDays = dailyRows.filter((r) => r.steps > 0);
+  const resolvedTodaySteps = Math.max(todayRow?.steps ?? 0, liveTodaySteps, dailyMap[todayStr] ?? 0);
+
+  const stepsByDayMap = new Map<string, number>();
+  for (const r of dailyRows) {
+    if (r.steps > 0) stepsByDayMap.set(r.date, r.steps);
+  }
+  for (const [d, s] of Object.entries(dailyMap)) {
+    if (s > 0) stepsByDayMap.set(d, Math.max(stepsByDayMap.get(d) ?? 0, s));
+  }
+  if (resolvedTodaySteps > 0) {
+    stepsByDayMap.set(todayStr, resolvedTodaySteps);
+  }
+  const stepValues = Array.from(stepsByDayMap.values());
   const avgDailySteps =
-    stepDays.length > 0
-      ? Math.round(stepDays.reduce((s, r) => s + r.steps, 0) / stepDays.length)
+    stepValues.length > 0
+      ? Math.round(stepValues.reduce((s, v) => s + v, 0) / stepValues.length)
       : 0;
 
   const activeKcalDays = dailyRows.filter((r) => r.active_kcal > 0);
@@ -72,9 +100,23 @@ export async function buildLocalHealthRagSnapshot(
         )
       : null;
 
+  const mappedWorkouts = workouts.slice(0, 10).map((w) => ({
+    date: toLocalHealthDateKey(w.start_time),
+    type: w.exercise_type,
+    duration_min: w.duration_minutes,
+    active_kcal: w.active_kcal,
+    avg_hr: w.avg_hr_bpm,
+    max_hr: w.max_hr_bpm,
+  }));
+
+  const todayWorkouts = mappedWorkouts
+    .filter((w) => w.date === todayStr)
+    .map(({ date: _d, ...rest }) => rest);
+
   return {
     window_days: 7,
-    today_steps: todayRow?.steps ?? 0,
+    local_date: todayStr,
+    today_steps: resolvedTodaySteps,
     avg_daily_steps: avgDailySteps,
     step_goal: stepGoal,
     avg_active_kcal: avgActiveKcal,
@@ -82,13 +124,7 @@ export async function buildLocalHealthRagSnapshot(
     resting_hr_7d_avg_bpm: restingHrAvg,
     sleep_last_night_hours: sleepLastNight,
     sleep_7d_avg_hours: sleepAvg,
-    workouts_7d: workouts.slice(0, 10).map((w) => ({
-      date: w.start_time.slice(0, 10),
-      type: w.exercise_type,
-      duration_min: w.duration_minutes,
-      active_kcal: w.active_kcal,
-      avg_hr: w.avg_hr_bpm,
-      max_hr: w.max_hr_bpm,
-    })),
+    today_workouts: todayWorkouts,
+    workouts_7d: mappedWorkouts,
   };
 }

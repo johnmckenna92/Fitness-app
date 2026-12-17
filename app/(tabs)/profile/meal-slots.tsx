@@ -5,7 +5,9 @@ import { ActivityIndicator, ScrollView, StyleSheet, Switch, TouchableOpacity, Vi
 import Toast from "react-native-toast-message";
 import { showAppAlert } from "../../../components/CustomAlert";
 import { MealSlotsCard } from "../../../components/profile/MealSlotsCard";
+import { WeekdayPillSelector } from "../../../components/training/WeekdayPillSelector";
 import { AppText } from "../../../components/ui/AppText";
+import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { useAuth } from "../../../ctx/AuthContext";
@@ -14,16 +16,6 @@ import { useEntitlements } from "../../../hooks/useEntitlements";
 import { supabase } from "../../../lib/supabase";
 import { setProfileDirtyState } from "../../../utils/profileDirtyState";
 
-const WEEKDAY_OPTIONS = [
-  { id: 1, label: "Mon" },
-  { id: 2, label: "Tue" },
-  { id: 3, label: "Wed" },
-  { id: 4, label: "Thu" },
-  { id: 5, label: "Fri" },
-  { id: 6, label: "Sat" },
-  { id: 7, label: "Sun" },
-];
-
 export default function MealSlotsAndTrainingScreen() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -31,9 +23,14 @@ export default function MealSlotsAndTrainingScreen() {
   const { colors, isDark } = useTheme();
   const { hasFeature, isActiveTrainerLinked } = useEntitlements();
 
+  const [prevProfile, setPrevProfile] = useState(profile);
   const [slotsDirty, setSlotsDirty] = useState(false);
-  const [trainingDays, setTrainingDays] = useState<number[]>([1, 3, 5]);
-  const [trainingDayMode, setTrainingDayMode] = useState<"manual" | "adaptive">("manual");
+  const [trainingDays, setTrainingDays] = useState<number[]>(() =>
+    Array.isArray(profile?.training_days) ? profile.training_days : [1, 3, 5]
+  );
+  const [trainingDayMode, setTrainingDayMode] = useState<"manual" | "adaptive">(() =>
+    profile?.training_day_mode === "adaptive" ? "adaptive" : "manual"
+  );
   const [isSavingTraining, setIsSavingTraining] = useState(false);
 
   const isCoachLocked = Boolean(
@@ -43,24 +40,21 @@ export default function MealSlotsAndTrainingScreen() {
 
   const resetTrainingToProfile = useCallback(() => {
     if (!profile) return;
-    setTrainingDays(
-      Array.isArray(profile.training_days) && profile.training_days.length > 0
-        ? profile.training_days
-        : [1, 3, 5]
-    );
+    setTrainingDays(Array.isArray(profile.training_days) ? profile.training_days : [1, 3, 5]);
     setTrainingDayMode(profile.training_day_mode === "adaptive" ? "adaptive" : "manual");
   }, [profile]);
 
-  useEffect(() => {
-    resetTrainingToProfile();
-  }, [resetTrainingToProfile]);
+  if (profile !== prevProfile) {
+    setPrevProfile(profile);
+    if (profile) {
+      setTrainingDays(Array.isArray(profile.training_days) ? profile.training_days : [1, 3, 5]);
+      setTrainingDayMode(profile.training_day_mode === "adaptive" ? "adaptive" : "manual");
+    }
+  }
 
   const trainingDirty = useMemo(() => {
     if (!profile || isCoachLocked) return false;
-    const baseDays =
-      Array.isArray(profile.training_days) && profile.training_days.length > 0
-        ? profile.training_days
-        : [1, 3, 5];
+    const baseDays = Array.isArray(profile.training_days) ? profile.training_days : [1, 3, 5];
     const baseMode = profile.training_day_mode === "adaptive" ? "adaptive" : "manual";
     return (
       trainingDayMode !== baseMode ||
@@ -130,6 +124,9 @@ export default function MealSlotsAndTrainingScreen() {
         } as any)
         .eq("id", session.user.id);
       if (error) throw error;
+      if (!slotsDirty) {
+        setProfileDirtyState(false);
+      }
       await refreshProfile();
       triggerSaveTick();
     } catch (err: any) {
@@ -141,17 +138,16 @@ export default function MealSlotsAndTrainingScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="Meal Slots & Schedule"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <MealSlotsCard userId={session?.user?.id} onDirtyChange={setSlotsDirty} />
 
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.headerRow}>
-            <View style={styles.titleGroup}>
-              <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
-                <Ionicons name="barbell-outline" size={18} color={colors.primary} />
-              </View>
-              <AppText style={[styles.cardTitle, { color: colors.text }]}>Weekly Training Schedule</AppText>
-            </View>
+            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>WEEKLY TRAINING SCHEDULE</AppText>
             {isCoachLocked && (
               <View style={[styles.badge, { backgroundColor: colors.primaryMuted }]}>
                 <Ionicons name="lock-closed" size={10} color={colors.success} style={{ marginRight: 4 }} />
@@ -162,22 +158,11 @@ export default function MealSlotsAndTrainingScreen() {
           <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>
             Select your scheduled training days to drive your Daily Blueprint calorie and carb shifts.
           </AppText>
-          <View style={[styles.weekdayRow, isCoachLocked && { opacity: 0.55 }]} pointerEvents={isCoachLocked ? "none" : "auto"}>
-            {WEEKDAY_OPTIONS.map((day) => {
-              const isSelected = trainingDays.includes(day.id);
-              return (
-                <TouchableOpacity
-                  key={day.id}
-                  onPress={() => toggleTrainingDay(day.id)}
-                  disabled={isCoachLocked}
-                  activeOpacity={0.75}
-                  style={[styles.weekdayPill, { backgroundColor: isSelected ? colors.primary : colors.surfaceSubtle, borderColor: isSelected ? colors.primary : colors.borderSubtle }]}
-                >
-                  <AppText style={[styles.weekdayText, { color: isSelected ? colors.onPrimary : colors.textSecondary }]}>{day.label}</AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          <WeekdayPillSelector
+            selectedDays={trainingDays}
+            onToggleDay={toggleTrainingDay}
+            disabled={isCoachLocked}
+          />
           <View style={[styles.adaptiveRow, { borderTopColor: colors.borderSubtle, opacity: isCoachLocked ? 0.55 : 1 }]}>
             <View style={{ flex: 1, marginRight: 12 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -196,8 +181,14 @@ export default function MealSlotsAndTrainingScreen() {
               value={canUseAdaptive && trainingDayMode === "adaptive"}
               onValueChange={handleToggleAdaptiveMode}
               disabled={isCoachLocked}
-              trackColor={{ false: isDark ? "#262626" : "#cbd5e1", true: colors.primary }}
-              thumbColor={canUseAdaptive && trainingDayMode === "adaptive" ? "#ffffff" : "#64748b"}
+              trackColor={{ false: colors.surfaceSubtle, true: colors.primary }}
+              thumbColor={
+                canUseAdaptive && trainingDayMode === "adaptive"
+                  ? isDark
+                    ? colors.text
+                    : colors.onPrimary
+                  : colors.textMuted
+              }
             />
           </View>
           {!isCoachLocked && (
@@ -227,6 +218,7 @@ const styles = StyleSheet.create({
   content: { padding: 20, paddingBottom: 40, gap: 16 },
   card: { borderRadius: 20, borderWidth: 1, padding: 18, gap: 12 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7 },
   titleGroup: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
   iconCircle: { width: 34, height: 34, borderRadius: 17, justifyContent: "center", alignItems: "center" },
   cardTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 16 },

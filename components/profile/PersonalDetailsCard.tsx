@@ -29,6 +29,7 @@ interface PersonalDetailsCardProps {
   rawAvatarPath?: string | null;
   avatarUrl: string | null;
   subscriptionTier: "Athlete" | "Pro" | "Free";
+  isActiveTrainerLinked?: boolean;
   isUpdatingAvatar: boolean;
   onEditAvatar: () => void;
   fullName: string;
@@ -51,6 +52,7 @@ export function PersonalDetailsCard({
   rawAvatarPath,
   avatarUrl,
   subscriptionTier,
+  isActiveTrainerLinked = false,
   isUpdatingAvatar,
   onEditAvatar,
   fullName,
@@ -177,18 +179,15 @@ export function PersonalDetailsCard({
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-      <View style={styles.headerRow}>
-        <View style={styles.titleGroup}>
-          <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
-            <Ionicons name="person-outline" size={18} color={colors.primary} />
-          </View>
-          <Text style={[styles.title, { color: colors.text }]}>Personal Details</Text>
-        </View>
+      <View style={[styles.headerRow, { justifyContent: "space-between" }]}>
+        <Text style={[styles.eyebrow, { color: colors.primaryText }]}>PROFILE &amp; METRICS</Text>
 
-        <View style={[styles.tierPill, { backgroundColor: isPaidTier ? colors.primaryMuted : (isDark ? "#262626" : "#f1f5f9"), borderColor: isPaidTier ? colors.primary : colors.borderSubtle }]}>
-          <Ionicons name={subscriptionTier === "Athlete" ? "flash" : isPaidTier ? "star" : "shield-checkmark-outline"} size={11} color={isPaidTier ? colors.primaryText : colors.textSecondary} style={{ marginRight: 4 }} />
-          <Text style={[styles.tierPillText, { color: isPaidTier ? colors.primaryText : colors.textSecondary }]}>{tierLabel}</Text>
-        </View>
+        {!isActiveTrainerLinked && (
+          <View style={[styles.tierPill, { backgroundColor: isPaidTier ? colors.primaryMuted : colors.surfaceSubtle, borderColor: isPaidTier ? colors.primary : colors.borderSubtle }]}>
+            <Ionicons name={isPaidTier ? "flash" : "shield-checkmark-outline"} size={11} color={isPaidTier ? colors.primaryText : colors.textSecondary} style={{ marginRight: 4 }} />
+            <Text style={[styles.tierPillText, { color: isPaidTier ? colors.primaryText : colors.textSecondary }]}>{tierLabel}</Text>
+          </View>
+        )}
       </View>
 
       <View style={styles.identityRow}>
@@ -365,7 +364,8 @@ export function PersonalDetailsCard({
 
 const styles = StyleSheet.create({
   card: { borderRadius: 24, borderWidth: 1, padding: 22, elevation: 3 },
-  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 14 },
+  eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7 },
   titleGroup: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1 },
   iconCircle: { width: 36, height: 36, borderRadius: 18, justifyContent: "center", alignItems: "center" },
   title: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17, letterSpacing: -0.2, flexShrink: 1 },

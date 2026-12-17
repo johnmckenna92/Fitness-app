@@ -1,5 +1,7 @@
-import React from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import React from "react";
+import { StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
+import { AppText } from "./ui/AppText";
+import { FONT_FAMILY } from "../constants/Typography";
 import {
   cmToFeetInches,
   feetInchesToCm,
@@ -117,54 +119,54 @@ export function HybridMetricInput({
       {/* Height Section */}
       <View style={[styles.sectionCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Height</Text>
+          <AppText style={[styles.sectionTitle, { color: colors.text }]}>Height</AppText>
           <View style={[styles.toggleContainer, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <TouchableOpacity
               activeOpacity={0.7}
-              style={[styles.toggleBtn, heightState.unit === 'ft' && [styles.toggleBtnActive, { backgroundColor: colors.primary }]]}
-              onPress={() => handleHeightUnitToggle('ft')}
+              style={[styles.toggleBtn, heightState.unit === "ft" && { backgroundColor: colors.primary }]}
+              onPress={() => handleHeightUnitToggle("ft")}
             >
-              <Text style={[styles.toggleBtnText, { color: colors.textSecondary }, heightState.unit === 'ft' && styles.toggleBtnTextActive]}>
+              <AppText style={[styles.toggleBtnText, { color: heightState.unit === "ft" ? colors.onPrimary : colors.textSecondary }]}>
                 ft / in
-              </Text>
+              </AppText>
             </TouchableOpacity>
             <TouchableOpacity
               activeOpacity={0.7}
-              style={[styles.toggleBtn, heightState.unit === 'cm' && [styles.toggleBtnActive, { backgroundColor: colors.primary }]]}
-              onPress={() => handleHeightUnitToggle('cm')}
+              style={[styles.toggleBtn, heightState.unit === "cm" && { backgroundColor: colors.primary }]}
+              onPress={() => handleHeightUnitToggle("cm")}
             >
-              <Text style={[styles.toggleBtnText, { color: colors.textSecondary }, heightState.unit === 'cm' && styles.toggleBtnTextActive]}>
+              <AppText style={[styles.toggleBtnText, { color: heightState.unit === "cm" ? colors.onPrimary : colors.textSecondary }]}>
                 cm
-              </Text>
+              </AppText>
             </TouchableOpacity>
           </View>
         </View>
 
-        {heightState.unit === 'ft' ? (
+        {heightState.unit === "ft" ? (
           <View style={styles.rowInputs}>
             <View style={styles.splitInputContainer}>
               <TextInput
                 style={inputStyle}
                 value={heightState.feet}
-                onChangeText={(text) => setHeightState((p) => ({ ...p, feet: text.replace(/[^0-9]/g, '') }))}
+                onChangeText={(text) => setHeightState((p) => ({ ...p, feet: text.replace(/[^0-9]/g, "") }))}
                 placeholder="5"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="numeric"
                 maxLength={2}
               />
-              <Text style={[styles.unitSuffix, { color: colors.textMuted }]}>ft</Text>
+              <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>ft</AppText>
             </View>
             <View style={styles.splitInputContainer}>
               <TextInput
                 style={inputStyle}
                 value={heightState.inches}
-                onChangeText={(text) => setHeightState((p) => ({ ...p, inches: text.replace(/[^0-9.]/g, '') }))}
+                onChangeText={(text) => setHeightState((p) => ({ ...p, inches: text.replace(/[^0-9.]/g, "") }))}
                 placeholder="10"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="decimal-pad"
                 maxLength={4}
               />
-              <Text style={[styles.unitSuffix, { color: colors.textMuted }]}>in</Text>
+              <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>in</AppText>
             </View>
           </View>
         ) : (
@@ -172,13 +174,13 @@ export function HybridMetricInput({
             <TextInput
               style={inputStyle}
               value={heightState.cm}
-              onChangeText={(text) => setHeightState((p) => ({ ...p, cm: text.replace(/[^0-9.]/g, '') }))}
+              onChangeText={(text) => setHeightState((p) => ({ ...p, cm: text.replace(/[^0-9.]/g, "") }))}
               placeholder="178"
               placeholderTextColor={colors.textMuted}
               keyboardType="decimal-pad"
               maxLength={5}
             />
-            <Text style={[styles.unitSuffix, { color: colors.textMuted }]}>cm</Text>
+            <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>cm</AppText>
           </View>
         )}
       </View>
@@ -186,63 +188,63 @@ export function HybridMetricInput({
       {/* Weight Section */}
       <View style={[styles.sectionCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.sectionHeader}>
-          <Text style={[styles.sectionTitle, { color: colors.text }]}>Weight</Text>
+          <AppText style={[styles.sectionTitle, { color: colors.text }]}>Weight</AppText>
           <View style={[styles.toggleContainer, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <TouchableOpacity
               activeOpacity={0.7}
-              style={[styles.toggleBtn, weightState.unit === 'st' && [styles.toggleBtnActive, { backgroundColor: colors.primary }]]}
-              onPress={() => handleWeightUnitToggle('st')}
+              style={[styles.toggleBtn, weightState.unit === "st" && { backgroundColor: colors.primary }]}
+              onPress={() => handleWeightUnitToggle("st")}
             >
-              <Text style={[styles.toggleBtnText, { color: colors.textSecondary }, weightState.unit === 'st' && styles.toggleBtnTextActive]}>
+              <AppText style={[styles.toggleBtnText, { color: weightState.unit === "st" ? colors.onPrimary : colors.textSecondary }]}>
                 st / lbs
-              </Text>
+              </AppText>
             </TouchableOpacity>
             <TouchableOpacity
               activeOpacity={0.7}
-              style={[styles.toggleBtn, weightState.unit === 'kg' && [styles.toggleBtnActive, { backgroundColor: colors.primary }]]}
-              onPress={() => handleWeightUnitToggle('kg')}
+              style={[styles.toggleBtn, weightState.unit === "kg" && { backgroundColor: colors.primary }]}
+              onPress={() => handleWeightUnitToggle("kg")}
             >
-              <Text style={[styles.toggleBtnText, { color: colors.textSecondary }, weightState.unit === 'kg' && styles.toggleBtnTextActive]}>
+              <AppText style={[styles.toggleBtnText, { color: weightState.unit === "kg" ? colors.onPrimary : colors.textSecondary }]}>
                 kg
-              </Text>
+              </AppText>
             </TouchableOpacity>
             <TouchableOpacity
               activeOpacity={0.7}
-              style={[styles.toggleBtn, weightState.unit === 'lbs' && [styles.toggleBtnActive, { backgroundColor: colors.primary }]]}
-              onPress={() => handleWeightUnitToggle('lbs')}
+              style={[styles.toggleBtn, weightState.unit === "lbs" && { backgroundColor: colors.primary }]}
+              onPress={() => handleWeightUnitToggle("lbs")}
             >
-              <Text style={[styles.toggleBtnText, { color: colors.textSecondary }, weightState.unit === 'lbs' && styles.toggleBtnTextActive]}>
+              <AppText style={[styles.toggleBtnText, { color: weightState.unit === "lbs" ? colors.onPrimary : colors.textSecondary }]}>
                 lbs
-              </Text>
+              </AppText>
             </TouchableOpacity>
           </View>
         </View>
 
-        {weightState.unit === 'st' ? (
+        {weightState.unit === "st" ? (
           <View style={styles.rowInputs}>
             <View style={styles.splitInputContainer}>
               <TextInput
                 style={inputStyle}
-                value={weightState.stone || ''}
-                onChangeText={(text) => setWeightState((p) => ({ ...p, stone: text.replace(/[^0-9]/g, '') }))}
+                value={weightState.stone || ""}
+                onChangeText={(text) => setWeightState((p) => ({ ...p, stone: text.replace(/[^0-9]/g, "") }))}
                 placeholder="11"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="numeric"
                 maxLength={3}
               />
-              <Text style={[styles.unitSuffix, { color: colors.textMuted }]}>st</Text>
+              <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>st</AppText>
             </View>
             <View style={styles.splitInputContainer}>
               <TextInput
                 style={inputStyle}
-                value={weightState.pounds || ''}
-                onChangeText={(text) => setWeightState((p) => ({ ...p, pounds: text.replace(/[^0-9.]/g, '') }))}
+                value={weightState.pounds || ""}
+                onChangeText={(text) => setWeightState((p) => ({ ...p, pounds: text.replace(/[^0-9.]/g, "") }))}
                 placeholder="4"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="decimal-pad"
                 maxLength={4}
               />
-              <Text style={[styles.unitSuffix, { color: colors.textMuted }]}>lbs</Text>
+              <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>lbs</AppText>
             </View>
           </View>
         ) : (
@@ -250,13 +252,13 @@ export function HybridMetricInput({
             <TextInput
               style={inputStyle}
               value={weightState.value}
-              onChangeText={(text) => setWeightState((p) => ({ ...p, value: text.replace(/[^0-9.]/g, '') }))}
-              placeholder={weightState.unit === 'kg' ? '70.0' : '155.0'}
+              onChangeText={(text) => setWeightState((p) => ({ ...p, value: text.replace(/[^0-9.]/g, "") }))}
+              placeholder={weightState.unit === "kg" ? "70.0" : "155.0"}
               placeholderTextColor={colors.textMuted}
               keyboardType="decimal-pad"
               maxLength={6}
             />
-            <Text style={[styles.unitSuffix, { color: colors.textMuted }]}>{weightState.unit}</Text>
+            <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>{weightState.unit}</AppText>
           </View>
         )}
       </View>
@@ -265,44 +267,24 @@ export function HybridMetricInput({
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 16, width: '100%' },
-  sectionCard: {
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 16,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  sectionTitle: { fontSize: 16, fontWeight: '700' },
-  toggleContainer: {
-    flexDirection: 'row',
-    borderRadius: 8,
-    padding: 3,
-    borderWidth: 1,
-  },
-  toggleBtn: { paddingVertical: 5, paddingHorizontal: 10, borderRadius: 6 },
-  toggleBtnActive: {},
-  toggleBtnText: { fontSize: 12, fontWeight: '600' },
-  toggleBtnTextActive: { color: '#0a0a0a', fontWeight: '700' },
-  rowInputs: { flexDirection: 'row', gap: 12 },
-  splitInputContainer: { flex: 1, position: 'relative', justifyContent: 'center' },
-  singleInputContainer: { position: 'relative', justifyContent: 'center' },
+  container: { gap: 16, width: "100%" },
+  sectionCard: { borderWidth: 1, borderRadius: 16, padding: 16 },
+  sectionHeader: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 14 },
+  sectionTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 16 },
+  toggleContainer: { flexDirection: "row", borderRadius: 8, padding: 3, borderWidth: 1 },
+  toggleBtn: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 6, minHeight: 32, justifyContent: "center" },
+  toggleBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+  rowInputs: { flexDirection: "row", gap: 12 },
+  splitInputContainer: { flex: 1, position: "relative", justifyContent: "center" },
+  singleInputContainer: { position: "relative", justifyContent: "center" },
   input: {
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
+    fontFamily: FONT_FAMILY.semibold,
     fontSize: 18,
-    fontWeight: '600',
+    fontVariant: ["tabular-nums"],
   },
-  unitSuffix: {
-    position: 'absolute',
-    right: 14,
-    fontSize: 14,
-    fontWeight: '600',
-  },
+  unitSuffix: { position: "absolute", right: 14, fontFamily: FONT_FAMILY.semibold, fontSize: 14 },
 });

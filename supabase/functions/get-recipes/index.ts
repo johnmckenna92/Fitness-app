@@ -69,6 +69,7 @@ export interface RequestPayload {
   under30Mins?: boolean;
   sortByProtein?: boolean;
   simplicitySort?: boolean;
+  excludeIds?: (string | number)[];
 }
 
 /**
@@ -236,6 +237,15 @@ const EDGE_PROTEIN_SYNONYMS: Record<string, string[]> = {
   "plant-based": ["plant-based", "plant based", "vegan", "vegetarian", "tofu", "tempeh", "lentil", "chickpea", "black bean", "kidney bean", "edamame", "seitan"],
 };
 
+function normalizeMealTypeToken(val: string): string {
+  const clean = val.toLowerCase().trim();
+  if (clean === "snacks") return "snack";
+  if (clean === "breakfasts") return "breakfast";
+  if (clean === "lunches") return "lunch";
+  if (clean === "dinners") return "dinner";
+  return clean;
+}
+
 function matchesCatalogFilters(r: UnifiedRecipe, targets: RequestPayload): boolean {
   const tags = (Array.isArray(r.tags) ? r.tags : []).map((t) => String(t).toLowerCase());
   const mealTypes = (Array.isArray(r.meal_types) ? r.meal_types : []).map((m) => String(m).toLowerCase());
@@ -244,10 +254,13 @@ function matchesCatalogFilters(r: UnifiedRecipe, targets: RequestPayload): boole
   const ings = (Array.isArray(r.ingredients) ? r.ingredients : []).map((i) => String(i).toLowerCase());
 
   if (targets.mealType && targets.mealType.trim() !== "") {
-    const mt = targets.mealType.trim().toLowerCase();
+    const mt = normalizeMealTypeToken(targets.mealType);
     const hasMealType =
-      mealTypes.some((m) => m === mt || m.includes(mt)) ||
-      tags.some((t) => t.includes(mt)) ||
+      mealTypes.some((m) => {
+        const nm = normalizeMealTypeToken(m);
+        return nm === mt || nm.includes(mt) || mt.includes(nm);
+      }) ||
+      tags.some((t) => normalizeMealTypeToken(t) === mt || t.includes(mt)) ||
       title.includes(mt);
     if (!hasMealType) return false;
   }
@@ -313,7 +326,7 @@ export async function fetchLocalUnifiedRecipes(
   userId?: string | null,
   dietaryContext?: ProfileDietaryContext
 ): Promise<UnifiedRecipe[]> {
-  const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 100);
+  const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 200);
   const page = Math.max(targets.page ?? 1, 1);
   const offset = (page - 1) * limit;
   const hasSearch = Boolean((targets.query || targets.search || "").trim());
@@ -334,10 +347,11 @@ export async function fetchLocalUnifiedRecipes(
     .from("recipes")
     .select(RECIPE_SELECT_COLUMNS)
     .neq("source", "fatsecret_cache")
-    .or(visibilityFilter);
+    .or(visibilityFilter)
+    .order("id", { ascending: true });
 
-  // Expand fetch window whenever searching, filtering, or applying server-side dietary exclusions
-  query = (hasSearch || hasFilters || hasExclusions)
+  // Expand fetch window whenever searching, filtering, applying exclusions, requesting full catalogue, or fetching swipe deck
+  query = (hasSearch || hasFilters || hasExclusions || limit > 40 || targets.action === "fetch_deck")
     ? query.range(0, 499)
     : query.range(offset, offset + limit - 1);
 
@@ -390,7 +404,7 @@ export async function fetchPersonalizedCatalog(
   userId?: string | null,
   dietaryContext?: ProfileDietaryContext
 ): Promise<UnifiedRecipe[]> {
-  const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 100);
+  const limit = Math.min(Math.max(targets.limit ?? targets.pageSize ?? 20, 1), 200);
   const page = Math.max(targets.page ?? 1, 1);
   const offset = (page - 1) * limit;
   const hasSearch = Boolean((targets.query || targets.search || "").trim());
@@ -403,7 +417,7 @@ export async function fetchPersonalizedCatalog(
     try {
       const { data, error } = await supabase.rpc("match_recipes_vector", {
         p_user_id: userId,
-        p_limit: hasFilters ? Math.max(offset + limit * 4, 200) : Math.min(200, offset + limit + 20),
+        p_limit: Math.max(offset + limit, 200),
         p_threshold: 0.0,
       });
 
@@ -421,8 +435,10 @@ export async function fetchPersonalizedCatalog(
           results.push(unified);
         }
 
-        if (hasFilters) {
-          results = results.filter((r) => matchesCatalogFilters(r, targets));
+        if (hasFilters || limit > 40) {
+          if (hasFilters) {
+            results = results.filter((r) => matchesCatalogFilters(r, targets));
+          }
           if (results.length < offset + limit) {
             const dbFallback = await fetchLocalUnifiedRecipes(
               supabase,
@@ -437,7 +453,9 @@ export async function fetchPersonalizedCatalog(
               }
             }
           }
-          results = applyCatalogSort(results, targets);
+          if (hasFilters) {
+            results = applyCatalogSort(results, targets);
+          }
         }
 
         if (results.length > offset) {
@@ -785,6 +803,9 @@ Deno.serve(async (req: Request) => {
       for (const s of swipesRes.data || []) swipedSet.add(String(s.recipe_id));
       for (const id of prefsRes.data?.liked_recipe_ids || []) swipedSet.add(String(id));
       for (const id of prefsRes.data?.disliked_recipe_ids || []) swipedSet.add(String(id));
+      if (Array.isArray(body.excludeIds)) {
+        for (const id of body.excludeIds) swipedSet.add(String(id));
+      }
 
       const seen = new Set<string>();
       combined = combined.filter((r: any) => {
@@ -797,7 +818,10 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const mergedRecipes = shuffleArray(combined);
+    const mergedRecipes =
+      body.action === "fetch_deck"
+        ? shuffleArray(combined).slice(0, Math.min(Math.max(body.limit ?? 30, 1), 150))
+        : shuffleArray(combined);
 
     return new Response(
       JSON.stringify({

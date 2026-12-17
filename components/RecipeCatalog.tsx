@@ -9,13 +9,13 @@ import {
   Platform,
   RefreshControl,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useTheme } from "../ctx/ThemeContext";
 import { Recipe } from "../types/database";
 import { getCombinedTotalTime, getMacrosPerServing } from "../utils/formatters";
+import { AppText } from "./ui/AppText";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TOTAL_PADDING = 32;
@@ -52,6 +52,7 @@ const RecipeGridItem = memo(function RecipeGridItem({
   const timeFormatted = getCombinedTotalTime(recipe.prep_time, recipe.cook_time, recipe.total_time);
   const { calories, protein } = getMacrosPerServing(recipe);
   const actionTextColor = colors.onPrimary;
+  const scrimForeground = isDark ? colors.text : colors.onPrimary;
 
   return (
     <View
@@ -95,15 +96,15 @@ const RecipeGridItem = memo(function RecipeGridItem({
               <Ionicons
                 name={isBookmarked ? "bookmark" : "bookmark-outline"}
                 size={18}
-                color={isBookmarked ? colors.primary : "#ffffff"}
+                color={isBookmarked ? colors.primary : scrimForeground}
               />
             </TouchableOpacity>
           )}
 
           {Boolean(timeFormatted) && (
             <View style={styles.cookTimeTag}>
-              <Ionicons name="time-outline" size={12} color="#ffffff" />
-              <Text style={[styles.cookTimeTagText, { color: "#ffffff" }]}>{timeFormatted}</Text>
+              <Ionicons name="time-outline" size={12} color={scrimForeground} />
+              <AppText style={[styles.cookTimeTagText, { color: scrimForeground }]}>{timeFormatted}</AppText>
             </View>
           )}
 
@@ -116,10 +117,10 @@ const RecipeGridItem = memo(function RecipeGridItem({
                 : 0;
             return displayMatchPct > 0 ? (
               <View style={[styles.cookTimeTag, { right: 8, left: undefined, backgroundColor: colors.primary }]}>
-                <Ionicons name="checkmark-circle-outline" size={11} color="#ffffff" />
-                <Text style={[styles.cookTimeTagText, { color: "#ffffff", fontWeight: "800", marginLeft: 3 }]}>
+                <Ionicons name="checkmark-circle-outline" size={11} color={colors.onPrimary} />
+                <AppText style={[styles.cookTimeTagText, { color: colors.onPrimary, fontWeight: "800", marginLeft: 3 }]}>
                   {displayMatchPct}% Match
-                </Text>
+                </AppText>
               </View>
             ) : null;
           })()}
@@ -128,12 +129,12 @@ const RecipeGridItem = memo(function RecipeGridItem({
         <View style={styles.cardContent}>
           {recipe.is_coach_curated ? (
             <View style={{ alignSelf: "flex-start", backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder, borderWidth: 1, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, marginBottom: 4 }}>
-              <Text style={{ fontSize: 10, fontWeight: "700", color: colors.primaryText }}>Coach Pick</Text>
+              <AppText style={{ fontSize: 10, fontWeight: "700", color: colors.primaryText }}>Coach Pick</AppText>
             </View>
           ) : null}
-          <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+          <AppText style={[styles.title, { color: colors.text }]} numberOfLines={2}>
             {recipe.title}
-          </Text>
+          </AppText>
 
           <View style={styles.bottomRow}>
             <View style={styles.macroRow}>
@@ -146,8 +147,8 @@ const RecipeGridItem = memo(function RecipeGridItem({
                   },
                 ]}
               >
-                <Text style={[styles.macroVal, { color: colors.text }]}>{calories}</Text>
-                <Text style={[styles.macroLbl, { color: colors.textMuted }]}>CAL / SERV</Text>
+                <AppText style={[styles.macroVal, { color: colors.text }]} numberOfLines={1}>{calories}</AppText>
+                <AppText style={[styles.macroLbl, { color: colors.textMuted }]} numberOfLines={1}>CAL / SERV</AppText>
               </View>
               <View
                 style={[
@@ -159,8 +160,8 @@ const RecipeGridItem = memo(function RecipeGridItem({
                   },
                 ]}
               >
-                <Text style={[styles.macroVal, { color: colors.primaryText }]}>{protein}g</Text>
-                <Text style={[styles.macroLbl, { color: colors.primaryText }]}>PRO</Text>
+                <AppText style={[styles.macroVal, { color: colors.primaryText }]} numberOfLines={1}>{protein}g</AppText>
+                <AppText style={[styles.macroLbl, { color: colors.primaryText }]} numberOfLines={1}>PRO</AppText>
               </View>
             </View>
 
@@ -170,7 +171,9 @@ const RecipeGridItem = memo(function RecipeGridItem({
               onPress={() => onAddToProtocol(recipe)}
             >
               <Ionicons name="calendar-outline" size={15} color={actionTextColor} />
-              <Text style={[styles.actionBtnText, { color: actionTextColor }]}>Add to Planner</Text>
+              <AppText style={[styles.actionBtnText, { color: actionTextColor }]} numberOfLines={1}>
+                Add to Planner
+              </AppText>
             </TouchableOpacity>
           </View>
         </View>
@@ -300,11 +303,12 @@ const styles = StyleSheet.create({
   },
   bottomRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    gap: 10,
   },
-  macroRow: { flexDirection: "row", gap: 8, flex: 1 },
+  macroRow: { flexDirection: "row", gap: 8, flex: 1, minWidth: 160 },
   macroPill: {
     paddingVertical: 6,
     paddingHorizontal: 10,
@@ -314,16 +318,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   macroVal: { fontSize: 13, fontWeight: "800" },
-  macroLbl: { fontSize: 8, fontWeight: "700", marginTop: 2, letterSpacing: 0.3 },
+  macroLbl: { fontSize: 8.5, fontWeight: "700", marginTop: 2, letterSpacing: 0.3 },
   proteinPill: {},
   actionBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+    minHeight: 40,
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: 10,
+    flexShrink: 0,
   },
   actionBtnText: { fontSize: 12, fontWeight: "800", letterSpacing: 0.3 },
   footerLoader: { paddingVertical: 20, alignItems: "center" },

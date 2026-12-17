@@ -1,12 +1,19 @@
-import React, { useState } from "react";
+import React from "react";
 import {
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { GoalSelectorSection } from "./GoalSelectorSection";
+import { AppText } from "../ui/AppText";
+import {
+  FocusAreaOption,
+  parseProfileGoals,
+  PrimaryNutritionGoal,
+  serializeProfileGoals,
+} from "../../constants/goalsAndActivity";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 
@@ -22,20 +29,6 @@ export const DIETARY_PREFERENCE_OPTIONS = [
   "Soy-Free",
 ] as const;
 
-const GOAL_OPTIONS = [
-  "Build Muscle",
-  "Lose Fat",
-  "Recomp",
-  "Increase Strength",
-  "Improve Endurance",
-  "Maintenance",
-  "Postpartum Recovery",
-  "Event Prep",
-  "General Health",
-  "Injury Recovery",
-  "Athletic Performance",
-];
-
 interface NutritionTargetsCardProps {
   calories: string;
   onCaloriesChange: (val: string) => void;
@@ -48,6 +41,7 @@ interface NutritionTargetsCardProps {
   stepGoal: string;
   onStepGoalChange: (val: string) => void;
   goals: string[];
+  onChangeGoals?: (nextGoals: string[]) => void;
   onToggleGoal: (goal: string) => void;
   macroVariance: number;
   onSelectVariance: (val: number) => void;
@@ -68,58 +62,56 @@ export function NutritionTargetsCard({
   stepGoal,
   onStepGoalChange,
   goals,
+  onChangeGoals,
   onToggleGoal,
   macroVariance,
   onSelectVariance,
-  isProUser,
   isTrainerLinked = false,
 }: NutritionTargetsCardProps) {
   const { colors, isDark } = useTheme();
+  const parsedGoals = parseProfileGoals(goals);
+
+  const handleSelectPrimaryGoal = (nextPrimary: PrimaryNutritionGoal) => {
+    if (onChangeGoals) {
+      onChangeGoals(serializeProfileGoals(nextPrimary, parsedGoals.focusAreas));
+    } else {
+      onToggleGoal(nextPrimary);
+    }
+  };
+
+  const handleToggleFocusArea = (area: FocusAreaOption) => {
+    const nextFocus = parsedGoals.focusAreas.includes(area)
+      ? parsedGoals.focusAreas.filter((f) => f !== area)
+      : [...parsedGoals.focusAreas, area];
+    if (onChangeGoals) {
+      onChangeGoals(serializeProfileGoals(parsedGoals.primaryGoal, nextFocus));
+    } else {
+      onToggleGoal(area);
+    }
+  };
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
       <View style={styles.headerRow}>
-        <View style={styles.titleGroup}>
-          <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
-            <Ionicons name="nutrition-outline" size={18} color={colors.primary} />
-          </View>
-          <Text style={[styles.title, { color: colors.text }]}>Nutritional Targets & Preferences</Text>
-        </View>
+        <AppText style={[styles.sectionSubtitle, { color: colors.textSecondary, flex: 1, marginBottom: 0 }]}>
+          Daily caloric and macronutrient targets
+        </AppText>
 
         {isTrainerLinked && (
-          <View
-            style={[
-              styles.managedBadge,
-              {
-                backgroundColor: colors.primaryMuted,
-              },
-            ]}
-          >
+          <View style={[styles.managedBadge, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="lock-closed" size={10} color={colors.success} style={{ marginRight: 4 }} />
-            <Text style={[styles.managedBadgeText, { color: colors.success }]}>MANAGED BY COACH</Text>
+            <AppText style={[styles.managedBadgeText, { color: colors.success }]}>MANAGED BY COACH</AppText>
           </View>
         )}
       </View>
-
-      <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
-        Daily caloric and macronutrient targets
-      </Text>
 
       {/* Macros 2x2 Grid */}
       <View style={styles.macroGrid}>
         <View style={styles.macroRow}>
           <View style={styles.macroCol}>
-            <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>CALORIES (KCAL)</Text>
+            <AppText style={[styles.macroLabel, { color: colors.textSecondary }]}>CALORIES (KCAL)</AppText>
             <TextInput
-              style={[
-                styles.macroInput,
-                {
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.borderSubtle,
-                  color: colors.text,
-                  opacity: isTrainerLinked ? 0.65 : 1,
-                },
-              ]}
+              style={[styles.macroInput, { backgroundColor: colors.inputBg, borderColor: colors.borderSubtle, color: colors.text, opacity: isTrainerLinked ? 0.65 : 1 }]}
               value={calories}
               onChangeText={onCaloriesChange}
               keyboardType="numeric"
@@ -130,17 +122,9 @@ export function NutritionTargetsCard({
           </View>
 
           <View style={styles.macroCol}>
-            <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>PROTEIN (G)</Text>
+            <AppText style={[styles.macroLabel, { color: colors.textSecondary }]}>PROTEIN (G)</AppText>
             <TextInput
-              style={[
-                styles.macroInput,
-                {
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.borderSubtle,
-                  color: colors.text,
-                  opacity: isTrainerLinked ? 0.65 : 1,
-                },
-              ]}
+              style={[styles.macroInput, { backgroundColor: colors.inputBg, borderColor: colors.borderSubtle, color: colors.text, opacity: isTrainerLinked ? 0.65 : 1 }]}
               value={protein}
               onChangeText={onProteinChange}
               keyboardType="numeric"
@@ -153,17 +137,9 @@ export function NutritionTargetsCard({
 
         <View style={styles.macroRow}>
           <View style={styles.macroCol}>
-            <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>CARBS (G)</Text>
+            <AppText style={[styles.macroLabel, { color: colors.textSecondary }]}>CARBS (G)</AppText>
             <TextInput
-              style={[
-                styles.macroInput,
-                {
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.borderSubtle,
-                  color: colors.text,
-                  opacity: isTrainerLinked ? 0.65 : 1,
-                },
-              ]}
+              style={[styles.macroInput, { backgroundColor: colors.inputBg, borderColor: colors.borderSubtle, color: colors.text, opacity: isTrainerLinked ? 0.65 : 1 }]}
               value={carbs}
               onChangeText={onCarbsChange}
               keyboardType="numeric"
@@ -174,17 +150,9 @@ export function NutritionTargetsCard({
           </View>
 
           <View style={styles.macroCol}>
-            <Text style={[styles.macroLabel, { color: colors.textSecondary }]}>FATS (G)</Text>
+            <AppText style={[styles.macroLabel, { color: colors.textSecondary }]}>FATS (G)</AppText>
             <TextInput
-              style={[
-                styles.macroInput,
-                {
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.borderSubtle,
-                  color: colors.text,
-                  opacity: isTrainerLinked ? 0.65 : 1,
-                },
-              ]}
+              style={[styles.macroInput, { backgroundColor: colors.inputBg, borderColor: colors.borderSubtle, color: colors.text, opacity: isTrainerLinked ? 0.65 : 1 }]}
               value={fats}
               onChangeText={onFatsChange}
               keyboardType="numeric"
@@ -201,29 +169,22 @@ export function NutritionTargetsCard({
       <View style={styles.varianceHeader}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Ionicons name="footsteps-outline" size={15} color={colors.primary} />
-          <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>
+          <AppText style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>
             DAILY STEP GOAL
-          </Text>
+          </AppText>
         </View>
         {isTrainerLinked && (
-          <View
-            style={[
-              styles.managedBadge,
-              {
-                backgroundColor: colors.primaryMuted,
-              },
-            ]}
-          >
+          <View style={[styles.managedBadge, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="lock-closed" size={10} color={colors.success} style={{ marginRight: 4 }} />
-            <Text style={[styles.managedBadgeText, { color: colors.success }]}>COACH MANAGED</Text>
+            <AppText style={[styles.managedBadgeText, { color: colors.success }]}>COACH MANAGED</AppText>
           </View>
         )}
       </View>
-      <Text style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 10 }]}>
+      <AppText style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 10 }]}>
         {isTrainerLinked
           ? "Daily movement target calibrated by your coach (1,000 – 100,000 steps)."
           : "Set your daily step target for on-device compliance pacing (1,000 – 100,000)."}
-      </Text>
+      </AppText>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <TextInput
           style={[
@@ -244,77 +205,21 @@ export function NutritionTargetsCard({
           editable={!isTrainerLinked}
           maxLength={6}
         />
-        <Text style={[styles.macroUnit, { color: colors.textMuted, marginTop: 0, fontSize: 12 }]}>
+        <AppText style={[styles.macroUnit, { color: colors.textMuted, marginTop: 0, fontSize: 12 }]}>
           steps / day
-        </Text>
+        </AppText>
       </View>
       <View style={styles.divider} />
 
       {/* Fitness Goals */}
-      <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>FITNESS GOALS</Text>
-      <View
-        style={[
-          styles.goalsStack,
-          isTrainerLinked && { opacity: 0.5 },
-        ]}
-        className={isTrainerLinked ? "opacity-50" : undefined}
-        pointerEvents={isTrainerLinked ? "none" : "auto"}
-      >
-        {GOAL_OPTIONS.map((goal) => {
-          const isSelected = goals.includes(goal);
-          return (
-            <TouchableOpacity
-              key={goal}
-              disabled={isTrainerLinked}
-              {...({ editable: !isTrainerLinked } as any)}
-              accessibilityState={{ disabled: isTrainerLinked }}
-              style={[
-                styles.goalRow,
-                {
-                  backgroundColor: isSelected
-                    ? isDark
-                      ? colors.primaryMuted
-                      : colors.primary
-                    : isDark
-                      ? colors.background
-                      : "#f1f5f9",
-                  borderColor: isSelected ? colors.primary : colors.borderSubtle,
-                },
-              ]}
-              onPress={() => onToggleGoal(goal)}
-              activeOpacity={0.7}
-            >
-              <Text
-                style={[
-                  styles.chipText,
-                  {
-                    color: isSelected
-                      ? isDark
-                        ? colors.primaryText
-                        : colors.onPrimary
-                      : colors.textSecondary,
-                  },
-                ]}
-              >
-                {goal}
-              </Text>
-              {isSelected ? (
-                <Ionicons
-                  name="checkmark-circle"
-                  size={18}
-                  color={isDark ? colors.primaryText : colors.onPrimary}
-                />
-              ) : (
-                <Ionicons
-                  name="ellipse-outline"
-                  size={18}
-                  color={colors.textMuted}
-                />
-              )}
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      <GoalSelectorSection
+        primaryGoal={parsedGoals.primaryGoal}
+        onSelectPrimaryGoal={handleSelectPrimaryGoal}
+        focusAreas={parsedGoals.focusAreas}
+        onToggleFocusArea={handleToggleFocusArea}
+        disabled={isTrainerLinked}
+        compact
+      />
 
       <View style={styles.divider} />
 
@@ -322,54 +227,45 @@ export function NutritionTargetsCard({
       <View style={styles.varianceHeader}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Ionicons name="speedometer-outline" size={15} color={colors.primaryText} />
-          <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>
+          <AppText style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>
             MACRO FLEXIBILITY WINDOW
-          </Text>
+          </AppText>
         </View>
         {isTrainerLinked ? (
-          <View
-            style={[
-              styles.managedBadge,
-              {
-                backgroundColor: colors.primaryMuted,
-              },
-            ]}
-          >
+          <View style={[styles.managedBadge, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="lock-closed" size={10} color={colors.success} style={{ marginRight: 4 }} />
-            <Text style={[styles.managedBadgeText, { color: colors.success }]}>COACH MANAGED</Text>
+            <AppText style={[styles.managedBadgeText, { color: colors.success }]}>COACH MANAGED</AppText>
           </View>
         ) : (
           <View style={[styles.proBadge, { backgroundColor: colors.primaryMuted }]}>
-            <Text style={[styles.proText, { color: colors.primary }]}>± {macroVariance}%</Text>
+            <AppText style={[styles.proText, { color: colors.primary }]}>± {macroVariance}%</AppText>
           </View>
         )}
       </View>
-      <Text style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 12 }]}>
+      <AppText style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 12 }]}>
         {isTrainerLinked
           ? "Target tolerance before nutrition check alerts flag a discrepancy. Calibrated by your coach."
           : "Allowed macro variance tolerance before compliance warnings trigger."}
-      </Text>
+      </AppText>
 
       {isTrainerLinked ? (
-        <View
-          style={[styles.varianceBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
-        >
+        <View style={[styles.varianceBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
             <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="analytics" size={18} color={colors.success} />
             </View>
             <View>
-              <Text style={{ fontSize: 10, fontWeight: "800", color: colors.textSecondary, textTransform: "uppercase" }}>
+              <AppText style={{ fontSize: 10, fontWeight: "800", color: colors.textSecondary, textTransform: "uppercase" }}>
                 Allowed Tolerance
-              </Text>
-              <Text style={{ fontSize: 15, fontWeight: "800", color: colors.success }}>
+              </AppText>
+              <AppText style={{ fontSize: 15, fontWeight: "800", color: colors.success }}>
                 ± {macroVariance}% Variance
-              </Text>
+              </AppText>
             </View>
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: isDark ? "#27272a" : "#e4e4e7" }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: isDark ? colors.surface : colors.surfaceSubtle }}>
             <Ionicons name="shield-checkmark" size={12} color={colors.success} />
-            <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>Read-Only</Text>
+            <AppText style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>Read-Only</AppText>
           </View>
         </View>
       ) : (
@@ -393,7 +289,7 @@ export function NutritionTargetsCard({
                 onPress={() => onSelectVariance(v)}
                 activeOpacity={0.7}
               >
-                <Text
+                <AppText
                   style={[
                     styles.varianceText,
                     {
@@ -406,7 +302,7 @@ export function NutritionTargetsCard({
                   ]}
                 >
                   ±{v}%
-                </Text>
+                </AppText>
               </TouchableOpacity>
             );
           })}

@@ -40,6 +40,69 @@ function getMondayOfWeek(dateInput?: string): string {
   return base.toISOString().slice(0, 10);
 }
 
+function getCurrentUkMonthStart(): string {
+  const ukDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return `${ukDate.slice(0, 7)}-01`;
+}
+
+function resolveMonthStartDate(
+  raw: unknown
+): { ok: true; monthStart: string } | { ok: false; error: string } {
+  const currentUkMonth = getCurrentUkMonthStart();
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return { ok: true, monthStart: currentUkMonth };
+  }
+  const s = String(raw).trim();
+  if (!/^\d{4}-\d{2}-01$/.test(s)) {
+    return { ok: false, error: "Invalid month_start_date. Expected YYYY-MM-01." };
+  }
+  const [y, m] = s.split("-").map(Number);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) {
+    return { ok: false, error: "Invalid calendar month in month_start_date." };
+  }
+  if (s > currentUkMonth) {
+    return { ok: false, error: "Future months cannot be processed." };
+  }
+  return { ok: true, monthStart: s };
+}
+
+function shiftCalendarMonth(monthStart: string, deltaMonths: number): string {
+  const [y, m] = monthStart.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatUkMonthLabel(monthStart: string): string {
+  const dt = new Date(`${monthStart}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return monthStart;
+  return dt.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+async function deriveDeterministicUuid(seed: string): Promise<string> {
+  const encoded = new TextEncoder().encode(seed);
+  const digest = await crypto.subtle.digest("SHA-256", encoded);
+  const bytes = new Uint8Array(digest).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+const QA_WEIGHT_SLOTS = ["m0_d01", "m0_d06", "m0_d12", "m2_d10"] as const;
+
+async function deriveQaWeightIds(targetUserId: string, monthStart: string): Promise<string[]> {
+  return Promise.all(
+    QA_WEIGHT_SLOTS.map((slot) =>
+      deriveDeterministicUuid(`macrostack-qa-weight:${targetUserId}:${monthStart}:${slot}`)
+    )
+  );
+}
+
 function addDaysUtc(dateStr: string, days: number): string {
   const d = new Date(`${dateStr}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + days);
@@ -154,7 +217,7 @@ Deno.serve(async (req: Request) => {
       }
 
       const [profilesRes, tokensRes] = await Promise.all([
-        admin.from("profiles").select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at").order("updated_at", { ascending: false, nullsFirst: false }),
+        admin.from("profiles").select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, beta_tester").order("updated_at", { ascending: false, nullsFirst: false }),
         admin.from("push_tokens").select("user_id"),
       ]);
       if (profilesRes.error) return jsonResponse({ error: "Failed to lookup users." }, 500);
@@ -179,6 +242,7 @@ Deno.serve(async (req: Request) => {
           trial_tier: p.trial_tier ?? null,
           trial_ends_at: p.trial_ends_at ?? null,
           push_token_count: tokenCountMap.get(p.id) ?? 0,
+          beta_tester: Boolean(p.beta_tester),
         }))
         .filter((u) => !query || u.id.toLowerCase().includes(query) || (u.email ?? "").toLowerCase().includes(query) || (u.full_name ?? "").toLowerCase().includes(query))
         .slice(0, limit);
@@ -186,12 +250,12 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ users: results });
     }
 
-    const targetUserId = String(payload?.target_user_id || "").trim();
+    const targetUserId = String(payload?.target_user_id ?? payload?.targetUserId ?? "").trim();
     if (!targetUserId) return jsonResponse({ error: "target_user_id is required." }, 400);
 
     if (action === "get_user_ops_info") {
       const [profileRes, authRes, tokensRes] = await Promise.all([
-        admin.from("profiles").select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at").eq("id", targetUserId).maybeSingle(),
+        admin.from("profiles").select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, beta_tester").eq("id", targetUserId).maybeSingle(),
         admin.auth.admin.getUserById(targetUserId),
         admin.from("push_tokens").select("token").eq("user_id", targetUserId),
       ]);
@@ -208,6 +272,7 @@ Deno.serve(async (req: Request) => {
           effective_tier: normalizeDisplayTier(p.subscription_tier, p.trial_tier, p.trial_ends_at),
           trial_tier: p.trial_tier ?? null, trial_ends_at: p.trial_ends_at ?? null,
           push_token_count: (tokensRes.data ?? []).length,
+          beta_tester: Boolean(p.beta_tester),
         },
       });
     }
@@ -340,6 +405,356 @@ Deno.serve(async (req: Request) => {
       if (tierErr) return jsonResponse({ error: "Failed to update user tier." }, 400);
       await writeAuditLog("set_user_tier", targetUserId, { requested_tier: requestedTier, subscription_tier: dbTier });
       return jsonResponse({ success: true, target_user_id: targetUserId, subscription_tier: dbTier, effective_tier: displayTier, profile: updated });
+    }
+
+    if (action === "trigger_monthly_review") {
+      const monthRes = resolveMonthStartDate(payload?.month_start_date ?? payload?.monthStartDate);
+      if (!monthRes.ok) return jsonResponse({ error: monthRes.error }, 400);
+      const monthStartDate = monthRes.monthStart;
+
+      const { data: rpcData, error: rpcErr } = await admin.rpc("compute_monthly_review_for_user", {
+        p_user_id: targetUserId,
+        p_month_start: monthStartDate,
+      });
+
+      if (rpcErr || !rpcData) {
+        console.error("[admin-ops-trigger] compute_monthly_review_for_user failed:", rpcErr);
+        return jsonResponse({ error: "Failed to compute monthly review." }, 500);
+      }
+
+      const unlocked = Boolean((rpcData as Record<string, unknown>).unlocked);
+      const daysLogged = Number((rpcData as Record<string, unknown>).days_logged ?? 0);
+      const review = ((rpcData as Record<string, unknown>).review ?? null) as Record<string, unknown> | null;
+
+      let notificationSent = false;
+      if (unlocked && review) {
+        const consistencyPct = Number(review.consistency_pct ?? 0);
+        const onTrackDays = Number(review.on_track_days ?? 0);
+        const monthLabel = formatUkMonthLabel(monthStartDate);
+        const message = `Your ${monthLabel} statement is ready: ${consistencyPct}% Consistency with ${onTrackDays} On-Track Days across ${daysLogged} logged days.`;
+
+        const { error: notifErr } = await admin.from("notifications").insert({
+          user_id: targetUserId,
+          type: "monthly_review",
+          title: "Monthly MacroStack Review Ready",
+          message,
+          deep_link: `/monthly-review?month=${monthStartDate}`,
+          action_payload: { route: "/monthly-review", month: monthStartDate },
+          is_read: false,
+        });
+        notificationSent = !notifErr;
+      }
+
+      await writeAuditLog("trigger_monthly_review", targetUserId, {
+        month_start_date: monthStartDate,
+        unlocked,
+        days_logged: daysLogged,
+        notification_sent: notificationSent,
+      });
+
+      return jsonResponse({
+        unlocked,
+        days_logged: daysLogged,
+        month_start_date: monthStartDate,
+        review,
+        notification_sent: notificationSent,
+      });
+    }
+
+    if (action === "clear_monthly_review_qa") {
+      const monthRes = resolveMonthStartDate(payload?.month_start_date ?? payload?.monthStartDate);
+      if (!monthRes.ok) return jsonResponse({ error: monthRes.error }, 400);
+      const monthStartDate = monthRes.monthStart;
+
+      const { data: targetProfile, error: profErr } = await admin
+        .from("profiles")
+        .select("id, beta_tester")
+        .eq("id", targetUserId)
+        .maybeSingle();
+
+      if (profErr || !targetProfile) {
+        return jsonResponse({ error: "Target user profile not found." }, 404);
+      }
+      if (targetProfile.beta_tester !== true) {
+        return jsonResponse(
+          { error: "Forbidden: QA data cleanup is restricted to beta tester accounts." },
+          403
+        );
+      }
+
+      const { data: deletedDaily } = await admin
+        .from("daily_logs")
+        .delete()
+        .eq("user_id", targetUserId)
+        .like("food_name", "[QA]%")
+        .select("id");
+
+      const qaWeightIdSet = new Set<string>(await deriveQaWeightIds(targetUserId, monthStartDate));
+      const { data: auditRows } = await admin
+        .from("admin_audit_logs")
+        .select("details")
+        .eq("action", "seed_monthly_review_qa")
+        .eq("target_user_id", targetUserId);
+
+      for (const row of auditRows ?? []) {
+        const ids = (row as { details?: { qa_weight_log_ids?: unknown } })?.details?.qa_weight_log_ids;
+        if (Array.isArray(ids)) {
+          for (const id of ids) {
+            if (typeof id === "string" && id.trim()) qaWeightIdSet.add(id.trim());
+          }
+        }
+      }
+
+      const qaWeightIds = Array.from(qaWeightIdSet);
+      let clearedWeightLogs = 0;
+      if (qaWeightIds.length > 0) {
+        const { data: deletedWeights } = await admin
+          .from("weight_logs")
+          .delete()
+          .eq("user_id", targetUserId)
+          .in("id", qaWeightIds)
+          .select("id");
+        clearedWeightLogs = deletedWeights?.length ?? 0;
+      }
+
+      const { data: deletedReviews } = await admin
+        .from("monthly_reviews")
+        .delete()
+        .eq("user_id", targetUserId)
+        .eq("month_start_date", monthStartDate)
+        .select("id");
+
+      const { data: deletedNotifs } = await admin
+        .from("notifications")
+        .delete()
+        .eq("user_id", targetUserId)
+        .eq("type", "monthly_review")
+        .or(`deep_link.eq./monthly-review?month=${monthStartDate},action_payload->>qa_seed.eq.true`)
+        .select("id");
+
+      const clearedDailyLogs = deletedDaily?.length ?? 0;
+      const clearedReviews = deletedReviews?.length ?? 0;
+      const clearedNotifications = deletedNotifs?.length ?? 0;
+
+      await writeAuditLog("clear_monthly_review_qa", targetUserId, {
+        month_start_date: monthStartDate,
+        cleared_daily_logs: clearedDailyLogs,
+        cleared_weight_logs: clearedWeightLogs,
+        cleared_reviews: clearedReviews,
+        cleared_notifications: clearedNotifications,
+      });
+
+      return jsonResponse({
+        cleared_daily_logs: clearedDailyLogs,
+        cleared_weight_logs: clearedWeightLogs,
+        cleared_reviews: clearedReviews,
+        cleared_notifications: clearedNotifications,
+        month_start_date: monthStartDate,
+      });
+    }
+
+    if (action === "seed_monthly_review_qa") {
+      const monthRes = resolveMonthStartDate(payload?.month_start_date ?? payload?.monthStartDate);
+      if (!monthRes.ok) return jsonResponse({ error: monthRes.error }, 400);
+      const monthStartDate = monthRes.monthStart;
+
+      const { data: targetProfile, error: profErr } = await admin
+        .from("profiles")
+        .select("id, beta_tester, target_calories, target_protein, weight")
+        .eq("id", targetUserId)
+        .maybeSingle();
+
+      if (profErr || !targetProfile) {
+        return jsonResponse({ error: "Target user profile not found." }, 404);
+      }
+      if (targetProfile.beta_tester !== true) {
+        return jsonResponse(
+          { error: "Forbidden: Synthetic QA seeding is restricted to beta tester accounts." },
+          403
+        );
+      }
+
+      await admin.from("daily_logs").delete().eq("user_id", targetUserId).like("food_name", "[QA]%");
+      await admin
+        .from("notifications")
+        .delete()
+        .eq("user_id", targetUserId)
+        .eq("type", "monthly_review")
+        .eq("deep_link", `/monthly-review?month=${monthStartDate}`);
+
+      const targetCal = Math.max(1200, Number(targetProfile.target_calories) || 2000);
+      const targetProt = Math.max(60, Number(targetProfile.target_protein) || 150);
+      const monthPrefix = monthStartDate.slice(0, 7);
+
+      const qaDailyRows: Array<Record<string, unknown>> = [];
+      for (let day = 1; day <= 12; day++) {
+        const dayStr = `${monthPrefix}-${String(day).padStart(2, "0")}`;
+        const isOnTrackDay = day <= 9;
+        const scale = isOnTrackDay ? 1.0 : day === 10 ? 0.62 : 1.38;
+        const dayCal = Math.round(targetCal * scale);
+        const dayProt = Math.round(targetProt * (isOnTrackDay ? 1.02 : 0.72));
+        const bCal = Math.round(dayCal * 0.28);
+        const lCal = Math.round(dayCal * 0.36);
+        const dCal = Math.max(100, dayCal - bCal - lCal);
+        const bProt = Math.round(dayProt * 0.26);
+        const lProt = Math.round(dayProt * 0.38);
+        const dProt = Math.max(10, dayProt - bProt - lProt);
+
+        qaDailyRows.push(
+          {
+            user_id: targetUserId,
+            meal_type: "Breakfast",
+            food_name: "[QA] Porridge with Whey & Berries",
+            calories: bCal,
+            protein: bProt,
+            carbs: Math.round((bCal * 0.52) / 4),
+            fats: Math.round((bCal * 0.22) / 9),
+            serving_size: 1,
+            serving_unit: "serving",
+            logged_at: `${dayStr}T08:30:00Z`,
+          },
+          {
+            user_id: targetUserId,
+            meal_type: "Lunch",
+            food_name: "[QA] Chicken Breast, Rice & Greens",
+            calories: lCal,
+            protein: lProt,
+            carbs: Math.round((lCal * 0.48) / 4),
+            fats: Math.round((lCal * 0.2) / 9),
+            serving_size: 1,
+            serving_unit: "serving",
+            logged_at: `${dayStr}T13:00:00Z`,
+          },
+          {
+            user_id: targetUserId,
+            meal_type: "Dinner",
+            food_name: "[QA] Salmon, New Potatoes & Courgette",
+            calories: dCal,
+            protein: dProt,
+            carbs: Math.round((dCal * 0.4) / 4),
+            fats: Math.round((dCal * 0.32) / 9),
+            serving_size: 1,
+            serving_unit: "serving",
+            logged_at: `${dayStr}T19:15:00Z`,
+          }
+        );
+
+        if (day % 2 === 1) {
+          qaDailyRows.push({
+            user_id: targetUserId,
+            meal_type: "Snack",
+            food_name: "[QA] Greek Yoghurt & Almonds",
+            calories: 180,
+            protein: 18,
+            carbs: 10,
+            fats: 7,
+            serving_size: 1,
+            serving_unit: "serving",
+            logged_at: `${dayStr}T16:00:00Z`,
+          });
+        }
+      }
+      const prevMonth1 = shiftCalendarMonth(monthStartDate, -1).slice(0, 7);
+      const prevMonth2 = shiftCalendarMonth(monthStartDate, -2).slice(0, 7);
+      qaDailyRows.push(
+        {
+          user_id: targetUserId,
+          meal_type: "Lunch",
+          food_name: "[QA] Prior Month Baseline Meal",
+          calories: Math.round(targetCal * 0.35),
+          protein: Math.round(targetProt * 0.35),
+          carbs: 55,
+          fats: 16,
+          serving_size: 1,
+          serving_unit: "serving",
+          logged_at: `${prevMonth1}-10T12:30:00Z`,
+        },
+        {
+          user_id: targetUserId,
+          meal_type: "Lunch",
+          food_name: "[QA] Starting Month Baseline Meal",
+          calories: Math.round(targetCal * 0.35),
+          protein: Math.round(targetProt * 0.35),
+          carbs: 55,
+          fats: 16,
+          serving_size: 1,
+          serving_unit: "serving",
+          logged_at: `${prevMonth2}-10T12:30:00Z`,
+        }
+      );
+
+      const { error: dlInsertErr } = await admin.from("daily_logs").insert(qaDailyRows);
+      if (dlInsertErr) {
+        console.error("[admin-ops-trigger] QA daily_logs insert failed:", dlInsertErr);
+        return jsonResponse({ error: "Failed to seed QA daily logs." }, 500);
+      }
+
+      const qaWeightIds = await deriveQaWeightIds(targetUserId, monthStartDate);
+      const baseWeight = Math.min(290, Math.max(35, Number(targetProfile.weight) || 80));
+      const qaWeightRows = [
+        { id: qaWeightIds[0], user_id: targetUserId, weight_kg: Number((baseWeight + 0.5).toFixed(2)), logged_at: `${monthPrefix}-01T08:00:00Z` },
+        { id: qaWeightIds[1], user_id: targetUserId, weight_kg: Number((baseWeight + 0.2).toFixed(2)), logged_at: `${monthPrefix}-06T08:00:00Z` },
+        { id: qaWeightIds[2], user_id: targetUserId, weight_kg: Number((baseWeight - 0.3).toFixed(2)), logged_at: `${monthPrefix}-12T08:00:00Z` },
+        { id: qaWeightIds[3], user_id: targetUserId, weight_kg: Number((baseWeight + 1.4).toFixed(2)), logged_at: `${prevMonth2}-10T08:00:00Z` },
+      ];
+
+      const { error: wlUpsertErr } = await admin.from("weight_logs").upsert(qaWeightRows, { onConflict: "id" });
+      if (wlUpsertErr) {
+        console.error("[admin-ops-trigger] QA weight_logs upsert failed:", wlUpsertErr);
+        return jsonResponse({ error: "Failed to seed QA weight logs." }, 500);
+      }
+
+      const { data: rpcData, error: rpcErr } = await admin.rpc("compute_monthly_review_for_user", {
+        p_user_id: targetUserId,
+        p_month_start: monthStartDate,
+      });
+      if (rpcErr || !rpcData) {
+        console.error("[admin-ops-trigger] QA compute_monthly_review_for_user failed:", rpcErr);
+        return jsonResponse({ error: "Failed to compute seeded monthly review." }, 500);
+      }
+
+      const unlocked = Boolean((rpcData as Record<string, unknown>).unlocked);
+      const daysLogged = Number((rpcData as Record<string, unknown>).days_logged ?? 0);
+      const review = ((rpcData as Record<string, unknown>).review ?? null) as Record<string, unknown> | null;
+
+      let notificationSent = false;
+      if (unlocked && review) {
+        const consistencyPct = Number(review.consistency_pct ?? 0);
+        const onTrackDays = Number(review.on_track_days ?? 0);
+        const monthLabel = formatUkMonthLabel(monthStartDate);
+        const message = `Your ${monthLabel} statement is ready: ${consistencyPct}% Consistency with ${onTrackDays} On-Track Days across ${daysLogged} logged days.`;
+
+        const { error: notifErr } = await admin.from("notifications").insert({
+          user_id: targetUserId,
+          type: "monthly_review",
+          title: "Monthly MacroStack Review Ready",
+          message,
+          deep_link: `/monthly-review?month=${monthStartDate}`,
+          action_payload: { route: "/monthly-review", month: monthStartDate, qa_seed: true },
+          is_read: false,
+        });
+        notificationSent = !notifErr;
+      }
+
+      await writeAuditLog("seed_monthly_review_qa", targetUserId, {
+        month_start_date: monthStartDate,
+        seeded_daily_logs: qaDailyRows.length,
+        seeded_weight_logs: qaWeightRows.length,
+        qa_weight_log_ids: qaWeightIds,
+        unlocked,
+        days_logged: daysLogged,
+        notification_sent: notificationSent,
+      });
+
+      return jsonResponse({
+        unlocked,
+        days_logged: daysLogged,
+        month_start_date: monthStartDate,
+        seeded_daily_logs: qaDailyRows.length,
+        seeded_weight_logs: qaWeightRows.length,
+        review,
+        notification_sent: notificationSent,
+      });
     }
 
     return jsonResponse({ error: `Unsupported action: ${action}` }, 400);

@@ -145,9 +145,28 @@ export default function WidgetRenderer() {
     );
   }
 
-  const visibleWidgets = (homeLayout || [])
+  const rawLayout = homeLayout || [];
+  const hasExplicitMeetCoach = rawLayout.some((w: UIWidgetConfig) => w.type === "MeetCoachWidget");
+  const baseLayout: UIWidgetConfig[] =
+    isActiveTrainerLinked && !hasExplicitMeetCoach
+      ? [
+          ...rawLayout,
+          {
+            id: "meet_coach",
+            type: "MeetCoachWidget",
+            order: 0.5,
+            visible: true,
+            props: {},
+          },
+        ]
+      : rawLayout;
+
+  const visibleWidgets = baseLayout
     .filter((w: UIWidgetConfig) => {
       if (!w.visible) return false;
+      if (w.type === "MeetCoachWidget" || w.type === "NotesFromCoachWidget") {
+        return isActiveTrainerLinked;
+      }
       if (w.type === "CookingModeBanner") return true;
       if (w.requiredAddon === "bespoke_tile_editor") return true;
       if (w.requiredAddon) {

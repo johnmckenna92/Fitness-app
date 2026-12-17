@@ -2,10 +2,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import React, { useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { useTheme } from "../ctx/ThemeContext";
 import { Recipe } from "../types/database";
 import { getCombinedTotalTime, getMacrosPerServing } from "../utils/formatters";
+import { AppText } from "./ui/AppText";
 
 interface RecipeCardProps {
   recipe: Recipe;
@@ -51,14 +52,19 @@ export function RecipeCard({
 
   return (
     <View
-      style={styles.card}
-      className="w-full rounded-2xl border bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 overflow-hidden mb-4 shadow-sm"
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.card,
+          borderColor: colors.cardBorder,
+        },
+      ]}
     >
       <TouchableOpacity
         activeOpacity={0.85}
         onPress={() => router.push(`/recipe/${recipe.id}` as any)}
       >
-        <View style={styles.imageContainer} className="bg-zinc-100 dark:bg-zinc-800 w-full h-[190px] relative">
+        <View style={[styles.imageContainer, { backgroundColor: colors.surfaceSubtle }]}>
           {coverImage && !hasImageError ? (
             <Image
               source={{ uri: coverImage }}
@@ -71,7 +77,7 @@ export function RecipeCard({
               }}
             />
           ) : (
-            <View style={styles.fallbackThumb} className="w-full h-full items-center justify-center bg-zinc-100 dark:bg-zinc-800">
+            <View style={[styles.fallbackThumb, { backgroundColor: colors.surfaceSubtle }]}>
               <Ionicons name="fast-food-outline" size={40} color={colors.textMuted} />
             </View>
           )}
@@ -89,48 +95,59 @@ export function RecipeCard({
               <Ionicons
                 name={isBookmarked ? "bookmark" : "bookmark-outline"}
                 size={18}
-                color={isBookmarked ? colors.primary : "#ffffff"}
+                color={isBookmarked ? colors.primary : colors.onPrimary}
               />
             </TouchableOpacity>
           )}
 
           {Boolean(timeFormatted) && (
-            <View style={styles.cookTimeTag} className="absolute bottom-2.5 left-2.5 flex-row items-center gap-1 bg-black/75 py-1 px-2 rounded-lg">
-              <Ionicons name="time-outline" size={12} color="#ffffff" />
-              <Text style={styles.cookTimeTagText} className="text-white text-[11px] font-bold">{timeFormatted}</Text>
+            <View style={styles.cookTimeTag}>
+              <Ionicons name="time-outline" size={12} color={colors.onPrimary} />
+              <AppText style={[styles.cookTimeTagText, { color: colors.onPrimary }]}>{timeFormatted}</AppText>
             </View>
           )}
 
           {typeof recipe.similarity === "number" && recipe.similarity > 0 && (
-            <View style={[styles.cookTimeTag, { right: 10, left: undefined }]} className="absolute bottom-2.5 right-2.5 flex-row items-center gap-1 bg-emerald-600/90 py-1 px-2 rounded-lg">
-              <Ionicons name="checkmark-circle-outline" size={11} color="#ffffff" />
-              <Text style={styles.cookTimeTagText} className="text-white text-[11px] font-bold">
+            <View style={[styles.cookTimeTag, { right: 10, left: undefined, backgroundColor: colors.primary }]}>
+              <Ionicons name="checkmark-circle-outline" size={11} color={colors.onPrimary} />
+              <AppText style={[styles.cookTimeTagText, { color: colors.onPrimary }]}>
                 {Math.round(recipe.similarity * 100)}% Match
-              </Text>
+              </AppText>
             </View>
           )}
         </View>
 
-        <View style={styles.cardContent} className="p-4">
-          <Text style={styles.title} className="text-base font-extrabold text-zinc-900 dark:text-white leading-snug mb-3" numberOfLines={2}>
+        <View style={styles.cardContent}>
+          <AppText style={[styles.title, { color: colors.text }]} numberOfLines={2}>
             {recipe.title}
-          </Text>
+          </AppText>
 
-          <View style={styles.bottomRow} className="flex-row items-center justify-between gap-3">
-            <View style={styles.macroRow} className="flex-row gap-2 flex-1">
+          <View style={styles.bottomRow}>
+            <View style={styles.macroRow}>
               <View
-                style={styles.macroPill}
-                className="bg-zinc-100 dark:bg-zinc-800/80 border border-zinc-200 dark:border-zinc-700/60 rounded-lg py-1.5 px-2.5 items-center flex-1"
+                style={[
+                  styles.macroPill,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderColor: colors.borderSubtle,
+                  },
+                ]}
               >
-                <Text style={styles.macroVal} className="text-xs font-extrabold text-zinc-900 dark:text-zinc-100">{calories}</Text>
-                <Text style={styles.macroLbl} className="text-[8px] font-bold text-zinc-500 dark:text-zinc-400 mt-0.5 tracking-wider">CAL / SERV</Text>
+                <AppText style={[styles.macroVal, { color: colors.text }]} numberOfLines={1}>{calories}</AppText>
+                <AppText style={[styles.macroLbl, { color: colors.textMuted }]} numberOfLines={1}>CAL / SERV</AppText>
               </View>
               <View
-                style={[styles.macroPill, styles.proteinPill]}
-                className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/50 rounded-lg py-1.5 px-2.5 items-center flex-1"
+                style={[
+                  styles.macroPill,
+                  styles.proteinPill,
+                  {
+                    backgroundColor: colors.primarySoft,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}
               >
-                <Text style={styles.macroVal} className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400">{protein}g</Text>
-                <Text style={styles.macroLbl} className="text-[8px] font-bold text-emerald-700 dark:text-emerald-400 mt-0.5 tracking-wider">PRO</Text>
+                <AppText style={[styles.macroVal, { color: colors.primaryText }]} numberOfLines={1}>{protein}g</AppText>
+                <AppText style={[styles.macroLbl, { color: colors.primaryText }]} numberOfLines={1}>PRO</AppText>
               </View>
             </View>
 
@@ -139,7 +156,9 @@ export function RecipeCard({
               activeOpacity={0.8}
               onPress={() => onAddToProtocol(recipe)}
             >
-              <Text style={[styles.actionBtnText, { color: "#ffffff" }]}>Add to List</Text>
+              <AppText style={[styles.actionBtnText, { color: colors.onPrimary }]} numberOfLines={1}>
+                Add to List
+              </AppText>
             </TouchableOpacity>
           </View>
         </View>
@@ -200,7 +219,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   cookTimeTagText: {
-    color: "#ffffff",
     fontSize: 11,
     fontWeight: "700",
   },
@@ -215,14 +233,16 @@ const styles = StyleSheet.create({
   },
   bottomRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    gap: 10,
   },
   macroRow: {
     flexDirection: "row",
     gap: 8,
     flex: 1,
+    minWidth: 160,
   },
   macroPill: {
     paddingVertical: 6,
@@ -237,7 +257,7 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   macroLbl: {
-    fontSize: 8,
+    fontSize: 8.5,
     fontWeight: "700",
     marginTop: 2,
     letterSpacing: 0.3,
@@ -248,12 +268,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+    minHeight: 40,
     paddingVertical: 10,
     paddingHorizontal: 14,
     borderRadius: 10,
+    flexShrink: 0,
   },
   actionBtnText: {
-    color: "#0a0a0a",
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 0.3,

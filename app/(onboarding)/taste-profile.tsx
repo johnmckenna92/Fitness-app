@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -11,13 +10,17 @@ import { Ionicons } from "@expo/vector-icons";
 import { RecipeSwipeDeck } from "../../components/RecipeSwipeDeck";
 import { AppText } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
+import { FONT_FAMILY } from "../../constants/Typography";
 import {
   fetchSwipeDeck,
   getUserPreferences,
   invalidateRecipeCache,
   recordRecipeSwipe,
 } from "../../services/recipeService";
-import { markCalibrationCompleted } from "../../services/tasteCalibrationService";
+import {
+  buildBalancedTasteDeck,
+  markCalibrationCompleted,
+} from "../../services/tasteCalibrationService";
 import { UnifiedRecipe } from "../../types/database";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,7 +33,7 @@ export default function TasteProfileScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string }>();
   const isWeeklyMode = params.mode === "weekly";
-  const targetSwipes = isWeeklyMode ? 5 : 10;
+  const targetSwipes = isWeeklyMode ? 5 : 8;
 
   const { session, profile, refreshProfile } = useAuth();
   const [recipes, setRecipes] = useState<UnifiedRecipe[]>([]);
@@ -67,7 +70,7 @@ export default function TasteProfileScreen() {
             if (swipedIds.has(idStr)) return false;
             return true;
           });
-          setRecipes(filtered.slice(0, targetSwipes));
+          setRecipes(isWeeklyMode ? filtered.slice(0, targetSwipes) : buildBalancedTasteDeck(filtered, 2));
         }
       } catch (err) {
         console.error("[taste-profile] Failed to load calibration deck:", err);
@@ -79,7 +82,7 @@ export default function TasteProfileScreen() {
     return () => {
       isMounted = false;
     };
-  }, [profile?.dietary_preferences, profile?.hard_exclusions, session?.user?.id, targetSwipes]);
+  }, [profile?.dietary_preferences, profile?.hard_exclusions, session?.user?.id, targetSwipes, isWeeklyMode]);
 
   const handleSwipe = async (recipe: UnifiedRecipe, action: "like" | "dislike") => {
     await recordRecipeSwipe(recipe, action);
@@ -127,7 +130,7 @@ export default function TasteProfileScreen() {
     return (
       <View style={[styles.centerContainer, { backgroundColor: colors.background }]}>
         <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Curating your calibration deck...</Text>
+        <AppText style={[styles.loadingText, { color: colors.textSecondary }]}>Curating your calibration deck...</AppText>
       </View>
     );
   }
@@ -242,121 +245,25 @@ export default function TasteProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#0a0a0a",
-  },
-  centerContainer: {
-    flex: 1,
-    backgroundColor: "#0a0a0a",
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 24,
-  },
-  loadingText: {
-    color: "#94a3b8",
-    fontSize: 14,
-    fontWeight: "600",
-    marginTop: 16,
-  },
-  checkmarkCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 20,
-  },
-  finishingTitle: {
-    color: "#f8fafc",
-    fontSize: 22,
-    fontWeight: "800",
-    marginBottom: 8,
-    textAlign: "center",
-  },
-  finishingSub: {
-    color: "#94a3b8",
-    fontSize: 13,
-    textAlign: "center",
-    maxWidth: 280,
-    lineHeight: 18,
-  },
-  header: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 10,
-  },
-  badge: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1.5,
-    marginBottom: 4,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: "900",
-    color: "#f8fafc",
-    letterSpacing: -0.3,
-  },
-  subtitle: {
-    fontSize: 13,
-    color: "#94a3b8",
-    marginTop: 4,
-    lineHeight: 18,
-  },
-  counterRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    marginTop: 12,
-  },
-  progressBarBg: {
-    flex: 1,
-    height: 6,
-    backgroundColor: "#262626",
-    borderRadius: 3,
-    overflow: "hidden",
-  },
-  progressBarFill: {
-    height: "100%",
-    borderRadius: 3,
-  },
-  counterText: {
-    fontSize: 12,
-    fontWeight: "800",
-    minWidth: 36,
-    textAlign: "right",
-  },
-  deckContainer: {
-    flex: 1,
-    position: "relative",
-  },
-  fallbackEmpty: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 24,
-  },
-  fallbackText: {
-    color: "#f8fafc",
-    fontSize: 18,
-    fontWeight: "800",
-    marginBottom: 16,
-  },
-  continueBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 14,
-    paddingHorizontal: 24,
-    borderRadius: 12,
-    gap: 8,
-  },
-  continueBtnText: {
-    color: "#0a0a0a",
-    fontSize: 14,
-    fontWeight: "800",
-  },
+  container: { flex: 1 },
+  centerContainer: { flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 24 },
+  loadingText: { fontFamily: FONT_FAMILY.semibold, fontSize: 14, marginTop: 16 },
+  checkmarkCircle: { width: 80, height: 80, borderRadius: 40, borderWidth: 2, alignItems: "center", justifyContent: "center", marginBottom: 20 },
+  finishingTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 22, marginBottom: 8, textAlign: "center" },
+  finishingSub: { fontFamily: FONT_FAMILY.regular, fontSize: 13, textAlign: "center", maxWidth: 280, lineHeight: 18 },
+  header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10 },
+  badge: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 1.5, marginBottom: 4 },
+  title: { fontFamily: FONT_FAMILY.extrabold, fontSize: 22, letterSpacing: -0.3 },
+  subtitle: { fontFamily: FONT_FAMILY.regular, fontSize: 13, marginTop: 4, lineHeight: 18 },
+  counterRow: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 12 },
+  progressBarBg: { flex: 1, height: 6, borderRadius: 3, overflow: "hidden" },
+  progressBarFill: { height: "100%", borderRadius: 3 },
+  counterText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, fontVariant: ["tabular-nums"], minWidth: 36, textAlign: "right" },
+  deckContainer: { flex: 1, position: "relative" },
+  fallbackEmpty: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
+  fallbackText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18, marginBottom: 16, textAlign: "center" },
+  continueBtn: { flexDirection: "row", alignItems: "center", paddingVertical: 14, paddingHorizontal: 24, borderRadius: 12, gap: 8 },
+  continueBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
 });
 
 

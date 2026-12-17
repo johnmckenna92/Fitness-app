@@ -27,14 +27,14 @@ import { useEntitlements } from "../../hooks/useEntitlements";
 import { uploadRecipeImage } from "../../lib/storage";
 import { loadBookmarkedRecipes, toggleBookmark } from "../../services/bookmarkService";
 import {
-  MEAL_CATEGORIES,
   getLocalDateString,
   insertDailyLog,
 } from "../../services/dailyLogsService";
 import { addMealsToPlanner, getWeekStartDate } from "../../services/mealPlannerService";
+import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
 import { fetchRecipeById, updateRecipe } from "../../services/recipeService";
 import { useAppStore } from "../../store/useAppStore";
-import { MealType, Recipe } from "../../types/database";
+import { MealType, Recipe, UserMealSlot } from "../../types/database";
 import { getCombinedTotalTime, getMacrosPerServing } from "../../utils/formatters";
 import { prepareImageForUpload } from "../../utils/mediaUpload";
 import { setIsIntentionalBackground } from "../_layout";
@@ -46,6 +46,22 @@ export default function RecipeDetailScreen() {
   const { colors, isDark } = useTheme();
   const { limits: tierLimits, getLimitReachedMessage } = useEntitlements();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const userMealSlots = useAppStore((s) => s.userMealSlots);
+  const loadUserMealSlots = useAppStore((s) => s.loadUserMealSlots);
+
+  useEffect(() => {
+    if (profile?.id) {
+      void loadUserMealSlots(profile.id);
+    }
+  }, [profile?.id, loadUserMealSlots]);
+
+  const activeMealSlots = useMemo<UserMealSlot[]>(() => {
+    if (userMealSlots.length > 0) return userMealSlots;
+    return DEFAULT_USER_MEAL_SLOTS.map((s) => ({
+      ...s,
+      user_id: profile?.id || "",
+    }));
+  }, [userMealSlots, profile?.id]);
 
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -104,16 +120,20 @@ export default function RecipeDetailScreen() {
     triggerSaveTick();
   };
 
-  const handleLogToToday = async (mealType: MealType) => {
+  const handleLogToToday = async (slot: UserMealSlot) => {
     if (!profile?.id || !recipe) return;
     const { calories: cal, protein: prot, carbs: carb, fats: fat } = getMacrosPerServing(recipe);
     const parsedServings = parseFloat(logServingsInput.replace(",", "."));
     const servingsCount = Number.isFinite(parsedServings) && parsedServings > 0 ? parsedServings : 1;
+    const dbMealType = capitalizeBaseCategory(slot.base_category) as MealType;
+    const slotId = slot.id.startsWith("default-") ? null : slot.id;
 
     setIsLoggingMeal(true);
     try {
       await insertDailyLog(profile.id, {
-        meal_type: mealType,
+        meal_type: dbMealType,
+        slot_id: slotId,
+        slot_label: slot.name,
         food_name: recipe.title || "Recipe Meal",
         calories: Math.round(cal * servingsCount),
         protein: Math.round(prot * servingsCount),
@@ -140,10 +160,14 @@ export default function RecipeDetailScreen() {
   const handleConfirmAddToPlanner = async ({
     dayIndices,
     mealType,
+    slotId,
+    slotLabel,
     servings: chosenServings,
   }: {
     dayIndices: number[];
     mealType: MealType;
+    slotId?: string | null;
+    slotLabel?: string | null;
     servings: number;
   }) => {
     if (!recipe || !profile?.id || dayIndices.length === 0) return;
@@ -183,6 +207,8 @@ export default function RecipeDetailScreen() {
           title: recipe.title || "Meal",
           dayIndex,
           mealType,
+          slotId: slotId ?? null,
+          slotLabel: slotLabel ?? null,
           servings: chosenServings,
           calories: macros.calories,
           protein: macros.protein,
@@ -500,8 +526,8 @@ export default function RecipeDetailScreen() {
             </TouchableOpacity>
           ) : (
             <View style={styles.heroBadge}>
-              <Ionicons name="time-outline" size={14} color={colors.primary} />
-              <Text style={styles.heroBadgeText}>{timeFormatted}</Text>
+              <Ionicons name="time-outline" size={14} color={isDark ? colors.text : colors.onPrimary} />
+              <Text style={[styles.heroBadgeText, { color: isDark ? colors.text : colors.onPrimary }]}>{timeFormatted}</Text>
             </View>
           )}
         </View>
@@ -618,8 +644,8 @@ export default function RecipeDetailScreen() {
             onPress={() => setIsLogSheetOpen(true)}
             activeOpacity={0.85}
           >
-            <Ionicons name="checkmark-circle-outline" size={18} color="#0a0a0a" />
-            <Text style={[styles.addToListBtnText, { color: "#0a0a0a" }]}>
+            <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
+            <Text style={[styles.addToListBtnText, { color: colors.onPrimary }]}>
               Log Meal
             </Text>
           </TouchableOpacity>
@@ -755,15 +781,7 @@ export default function RecipeDetailScreen() {
           </View>
 
           <Text style={styles.inputLabel}>SERVINGS</Text>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 12 }}>
-            <TextInput
-              style={[styles.input, { width: 70, textAlign: "center", fontWeight: "800" }]}
-              value={logServingsInput}
-              onChangeText={setLogServingsInput}
-              keyboardType="decimal-pad"
-              placeholder="1"
-              placeholderTextColor={colors.textMuted}
-            />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 10 }}>
             {[0.5, 1, 1.5, 2].map((preset) => {
               const parsed = parseFloat(logServingsInput.replace(",", ".")) || 1;
               const active = Math.abs(parsed - preset) < 0.01;
@@ -782,12 +800,24 @@ export default function RecipeDetailScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Text style={{ fontWeight: "800", fontSize: 12, color: active ? "#0a0a0a" : colors.text }}>
-                    {preset}
+                  <Text style={{ fontWeight: "800", fontSize: 12, color: active ? colors.onPrimary : colors.text }}>
+                    {preset}x
                   </Text>
                 </TouchableOpacity>
               );
             })}
+          </View>
+
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12 }}>
+            <Text style={[styles.inputLabel, { marginTop: 0, marginBottom: 0 }]}>CUSTOM SERVINGS</Text>
+            <TextInput
+              style={[styles.input, { width: 88, textAlign: "center", fontWeight: "800" }]}
+              value={logServingsInput}
+              onChangeText={setLogServingsInput}
+              keyboardType="decimal-pad"
+              placeholder="1"
+              placeholderTextColor={colors.textMuted}
+            />
           </View>
 
           {(() => {
@@ -800,11 +830,11 @@ export default function RecipeDetailScreen() {
           })()}
 
           <View style={{ gap: 10 }}>
-            {MEAL_CATEGORIES.map((mealType) => (
+            {activeMealSlots.map((slot) => (
               <TouchableOpacity
-                key={mealType}
+                key={slot.id}
                 disabled={isLoggingMeal}
-                onPress={() => handleLogToToday(mealType)}
+                onPress={() => handleLogToToday(slot)}
                 activeOpacity={0.8}
                 style={[
                   styles.addToListBtn,
@@ -813,7 +843,7 @@ export default function RecipeDetailScreen() {
               >
                 <Ionicons name="restaurant-outline" size={16} color={colors.primaryText} />
                 <Text style={[styles.addToListBtnText, { color: colors.text }]}>
-                  Add to {mealType}
+                  Add to {slot.name}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -929,15 +959,14 @@ const createStyles = (colors: any, isDark: boolean) =>
       flexDirection: "row",
       alignItems: "center",
       gap: 6,
-      backgroundColor: isDark ? "rgba(10, 10, 10, 0.85)" : "rgba(255, 255, 255, 0.9)",
+      backgroundColor: "rgba(2, 6, 23, 0.78)",
       paddingVertical: 6,
       paddingHorizontal: 12,
       borderRadius: 20,
       borderWidth: 1,
-      borderColor: colors.cardBorder,
+      borderColor: "rgba(255, 255, 255, 0.16)",
     },
     heroBadgeText: {
-      color: colors.text,
       fontSize: 12,
       fontWeight: "800",
     },

@@ -24,6 +24,7 @@ import { setProfileDirtyState } from "../../../utils/profileDirtyState";
 import { ActivityLevelSelector } from "../../../components/ActivityLevelSelector";
 import { BottomSheetModal } from "../../../components/BottomSheetModal";
 import { PersonalDetailsCard } from "../../../components/profile/PersonalDetailsCard";
+import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { setIsIntentionalBackground } from "../../_layout";
 
@@ -35,13 +36,16 @@ export default function PersonalDetailsScreen() {
   const { hasFeature, isActiveTrainerLinked, hasProAccess } = useEntitlements();
   const subscriptionTier: "Pro" | "Free" = hasProAccess ? "Pro" : "Free";
 
-  const [fullName, setFullName] = useState("");
-  const [age, setAge] = useState("");
-  const [sex, setSex] = useState("");
-  const [height, setHeight] = useState("");
-  const [weight, setWeight] = useState("");
-  const [activityLevel, setActivityLevel] = useState("sedentary");
-  const [dynamicActivityEnabled, setDynamicActivityEnabled] = useState(false);
+  const [prevProfile, setPrevProfile] = useState(profile);
+  const [fullName, setFullName] = useState(() => profile?.full_name || "");
+  const [age, setAge] = useState(() => (profile?.age != null ? profile.age.toString() : ""));
+  const [sex, setSex] = useState(() => profile?.sex || "");
+  const [height, setHeight] = useState(() => (profile?.height != null ? profile.height.toString() : ""));
+  const [weight, setWeight] = useState(() => (profile?.weight != null ? profile.weight.toString() : ""));
+  const [activityLevel, setActivityLevel] = useState(() => profile?.activity_level || "sedentary");
+  const [dynamicActivityEnabled, setDynamicActivityEnabled] = useState(() =>
+    Boolean(profile?.dynamic_activity_enabled)
+  );
 
   const [isUpdatingAvatar, setIsUpdatingAvatar] = useState(false);
   const [avatarPickerVisible, setAvatarPickerVisible] = useState(false);
@@ -62,9 +66,18 @@ export default function PersonalDetailsScreen() {
     setDynamicActivityEnabled(Boolean(profile.dynamic_activity_enabled));
   }, [profile]);
 
-  useEffect(() => {
-    resetFormToProfile();
-  }, [resetFormToProfile]);
+  if (profile !== prevProfile) {
+    setPrevProfile(profile);
+    if (profile) {
+      setFullName(profile.full_name || "");
+      setAge(profile.age != null ? profile.age.toString() : "");
+      setSex(profile.sex || "");
+      setHeight(profile.height != null ? profile.height.toString() : "");
+      setWeight(profile.weight != null ? profile.weight.toString() : "");
+      setActivityLevel(profile.activity_level || "sedentary");
+      setDynamicActivityEnabled(Boolean(profile.dynamic_activity_enabled));
+    }
+  }
 
   const hasUnsavedChanges = useMemo(() => {
     if (!profile) return false;
@@ -210,7 +223,6 @@ export default function PersonalDetailsScreen() {
 
       setProfileDirtyState(false);
       await refreshProfile();
-      router.back();
       triggerSaveTick();
     } catch (err: any) {
       console.error("Error saving personal details:", err);
@@ -223,12 +235,17 @@ export default function PersonalDetailsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="Personal Details"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <PersonalDetailsCard
           userId={profile?.id}
           rawAvatarPath={profile?.avatar_url}
           avatarUrl={avatarUrl}
           subscriptionTier={subscriptionTier}
+          isActiveTrainerLinked={isActiveTrainerLinked}
           isUpdatingAvatar={isUpdatingAvatar}
           onEditAvatar={() => setAvatarPickerVisible(true)}
           fullName={fullName}
@@ -281,28 +298,46 @@ export default function PersonalDetailsScreen() {
               value={canUseDynamicActivity && dynamicActivityEnabled}
               onValueChange={handleToggleDynamicActivity}
               trackColor={{
-                false: isDark ? "#262626" : "#cbd5e1",
+                false: colors.surfaceSubtle,
                 true: colors.primary,
               }}
               thumbColor={
-                canUseDynamicActivity && dynamicActivityEnabled ? "#ffffff" : "#64748b"
+                canUseDynamicActivity && dynamicActivityEnabled
+                  ? isDark
+                    ? colors.text
+                    : colors.onPrimary
+                  : colors.textMuted
               }
             />
           </View>
         </View>
 
         <TouchableOpacity
-          style={[styles.saveBtn, { backgroundColor: colors.primary }]}
+          style={[
+            styles.saveBtn,
+            {
+              backgroundColor: hasUnsavedChanges ? colors.primary : colors.surfaceSubtle,
+              borderWidth: hasUnsavedChanges ? 0 : 1,
+              borderColor: colors.borderSubtle,
+            },
+          ]}
           onPress={handleSave}
-          disabled={isSaving}
+          disabled={!hasUnsavedChanges || isSaving}
           activeOpacity={0.8}
         >
           {isSaving ? (
             <ActivityIndicator size="small" color={colors.onPrimary} />
           ) : (
             <View style={styles.btnRow}>
-              <Ionicons name="checkmark-circle-outline" size={20} color={colors.onPrimary} style={{ marginRight: 8 }} />
-              <AppText style={[styles.saveBtnText, { color: colors.onPrimary }]}>Save and Close</AppText>
+              <Ionicons
+                name="checkmark-circle-outline"
+                size={20}
+                color={hasUnsavedChanges ? colors.onPrimary : colors.textMuted}
+                style={{ marginRight: 8 }}
+              />
+              <AppText style={[styles.saveBtnText, { color: hasUnsavedChanges ? colors.onPrimary : colors.textMuted }]}>
+                {hasUnsavedChanges ? "Save Changes" : "Changes Saved"}
+              </AppText>
             </View>
           )}
         </TouchableOpacity>
@@ -346,7 +381,7 @@ const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40, gap: 16 },
   saveBtn: { height: 52, borderRadius: 16, alignItems: "center", justifyContent: "center", marginTop: 8 },
   btnRow: { flexDirection: "row", alignItems: "center" },
-  saveBtnText: { color: "#0a0a0a", fontSize: 16, fontWeight: "800" },
+  saveBtnText: { fontSize: 16, fontWeight: "800" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
   pickerSheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderBottomWidth: 0, padding: 20, paddingBottom: 36, gap: 12 },
   pickerTitle: { fontSize: 16, fontWeight: "800", textAlign: "center", marginBottom: 8 },

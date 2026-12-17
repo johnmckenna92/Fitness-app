@@ -1,4 +1,18 @@
 import { supabase } from "../lib/supabase";
+import { parseLocalDateString } from "./dailyLogsService";
+
+export function formatUkWeekRange(weekStartDate: string): string {
+  const start = parseLocalDateString(weekStartDate);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  const fmt = (d: Date) =>
+    d.toLocaleDateString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
+  return `${fmt(start)} – ${fmt(end)}`;
+}
 
 export interface WeeklyReportDay {
   date: string;

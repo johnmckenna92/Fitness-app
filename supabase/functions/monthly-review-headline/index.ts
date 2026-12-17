@@ -1,0 +1,313 @@
+import { createClient } from "jsr:@supabase/supabase-js@^2";
+import { createServiceClient, enforceAiGuard } from "../_shared/aiGuard.ts";
+import { getCorsHeaders } from "../_shared/cors.ts";
+
+interface HeadlineRequestBody {
+  month_start_date?: string;
+}
+
+interface MonthlyReviewRecord {
+  id: string;
+  user_id: string;
+  month_start_date: string;
+  days_logged: number;
+  on_track_days: number;
+  consistency_pct: number;
+  protein_hit_days: number;
+  longest_streak_days: number;
+  avg_calories: number;
+  avg_protein: number;
+  strongest_day_label: string | null;
+  trickiest_day_label: string | null;
+  weight_delta_kg: number | null;
+  since_day_one: { months_active?: number } | null;
+  headline: string | null;
+  headline_generated_at: string | null;
+}
+
+function formatUkMonthName(monthStartDate: string): string {
+  const dt = new Date(`${monthStartDate}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return monthStartDate;
+  return dt.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+function getMonthClosedAt(monthStartDate: string): Date {
+  const [y, m] = monthStartDate.split("-").map(Number);
+  return new Date(Date.UTC(y, m, 1, 0, 0, 0, 0));
+}
+
+function buildDeterministicHeadline(row: MonthlyReviewRecord): string {
+  const monthLabel = formatUkMonthName(row.month_start_date);
+  const weightNote =
+    typeof row.weight_delta_kg === "number" && Number.isFinite(row.weight_delta_kg)
+      ? row.weight_delta_kg === 0
+        ? "Body weight held steady across the month."
+        : `Body weight shifted by ${row.weight_delta_kg > 0 ? "+" : ""}${row.weight_delta_kg.toFixed(1)} kg across the month.`
+      : `Your longest logging run reached ${row.longest_streak_days} consecutive days.`;
+
+  return `In ${monthLabel}, you recorded ${row.on_track_days} On-Track Days across ${row.days_logged} logged days (${row.consistency_pct}% Consistency). ${weightNote}`;
+}
+
+function isValidHeadline(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 340) return false;
+  if (/\badherence\b/i.test(trimmed)) return false;
+  if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(trimmed)) return false;
+  const sentences = trimmed
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return sentences.length >= 1 && sentences.length <= 2;
+}
+
+Deno.serve(async (req: Request) => {
+  const corsHeaders = getCorsHeaders(req);
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    if (req.method !== "POST") {
+      return Response.json(
+        { error: "Method not allowed. Please use POST." },
+        { status: 405, headers: corsHeaders }
+      );
+    }
+
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader) {
+      return Response.json(
+        { error: "Missing Authorization header." },
+        { status: 401, headers: corsHeaders }
+      );
+    }
+
+    const body: HeadlineRequestBody = await req.json().catch(() => ({}));
+    const monthStartDate = typeof body.month_start_date === "string"
+      ? body.month_start_date.trim()
+      : "";
+
+    if (!/^\d{4}-\d{2}-01$/.test(monthStartDate)) {
+      return Response.json(
+        { error: "Invalid 'month_start_date'. Expected YYYY-MM-01." },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey) {
+      return Response.json(
+        { error: "Backend configuration error." },
+        { status: 500, headers: corsHeaders }
+      );
+    }
+
+    const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+
+    const {
+      data: { user },
+      error: authError,
+    } = await userClient.auth.getUser();
+
+    if (authError || !user) {
+      return Response.json(
+        { error: "Unauthorized: Invalid or expired token." },
+        { status: 401, headers: corsHeaders }
+      );
+    }
+
+    const userId = user.id;
+    const adminClient = createServiceClient();
+    if (!adminClient) {
+      return Response.json(
+        { error: "Service temporarily unavailable." },
+        { status: 503, headers: corsHeaders }
+      );
+    }
+
+    const { data: profileRow, error: profileErr } = await adminClient
+      .from("profiles")
+      .select("is_banned, banned_reason")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (profileErr) {
+      return Response.json(
+        { error: "Service temporarily unavailable." },
+        { status: 503, headers: corsHeaders }
+      );
+    }
+
+    if (profileRow?.is_banned) {
+      return Response.json(
+        {
+          error:
+            profileRow.banned_reason ||
+            "Your account has been suspended. Please contact support.",
+        },
+        { status: 403, headers: corsHeaders }
+      );
+    }
+    const { data: reviewRow, error: reviewErr } = await adminClient
+      .from("monthly_reviews")
+      .select(
+        "id, user_id, month_start_date, days_logged, on_track_days, consistency_pct, protein_hit_days, longest_streak_days, avg_calories, avg_protein, strongest_day_label, trickiest_day_label, weight_delta_kg, since_day_one, headline, headline_generated_at"
+      )
+      .eq("user_id", userId)
+      .eq("month_start_date", monthStartDate)
+      .maybeSingle();
+
+    if (reviewErr) {
+      return Response.json(
+        { error: "Unable to load monthly statement." },
+        { status: 500, headers: corsHeaders }
+      );
+    }
+
+    const typedRow = reviewRow as MonthlyReviewRecord | null;
+    if (!typedRow || typedRow.days_logged < 10) {
+      return Response.json(
+        { error: "At least 10 logged days are required to unlock this monthly statement." },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
+    const monthClosedAt = getMonthClosedAt(monthStartDate);
+    const now = new Date();
+    const generatedAt = typedRow.headline_generated_at
+      ? new Date(typedRow.headline_generated_at)
+      : null;
+    const isCacheFresh =
+      Boolean(typedRow.headline && typedRow.headline.trim().length > 0) &&
+      (now < monthClosedAt || (generatedAt !== null && generatedAt >= monthClosedAt));
+
+    if (isCacheFresh && typedRow.headline) {
+      return Response.json(
+        { headline: typedRow.headline.trim(), cached: true, fallback: false },
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
+    const guard = await enforceAiGuard({
+      req,
+      corsHeaders,
+      feature: "monthly_review",
+      userClient,
+      userId,
+    });
+
+    if (!guard.allowed) {
+      if (guard.response?.status === 403 || guard.response?.status === 401) {
+        return guard.response;
+      }
+      return Response.json(
+        { headline: buildDeterministicHeadline(typedRow), cached: false, fallback: true },
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
+    const apiKey = Deno.env.get("GEMINI_API_KEY");
+    if (!apiKey) {
+      return Response.json(
+        { headline: buildDeterministicHeadline(typedRow), cached: false, fallback: true },
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
+    const numericSummary = {
+      month_label: formatUkMonthName(typedRow.month_start_date),
+      days_logged: typedRow.days_logged,
+      on_track_days: typedRow.on_track_days,
+      consistency_pct: typedRow.consistency_pct,
+      protein_hit_days: typedRow.protein_hit_days,
+      longest_streak_days: typedRow.longest_streak_days,
+      avg_calories: typedRow.avg_calories,
+      avg_protein: typedRow.avg_protein,
+      strongest_day: typedRow.strongest_day_label,
+      trickiest_day: typedRow.trickiest_day_label,
+      weight_delta_kg: typedRow.weight_delta_kg,
+      months_active: typedRow.since_day_one?.months_active ?? null,
+    };
+
+    const systemPrompt = `You write concise monthly nutrition statement headlines for MacroStack.
+Rules:
+- Use strict British English (e.g. "Consistency", "On-Track Days", "kilograms" or "kg").
+- Write AT MOST 2 short, calm, analytical sentences (pension-statement clarity).
+- NEVER use the word "adherence". Always say "Consistency" and "On-Track Days".
+- NEVER use emojis, exclamation marks, markdown, or bullet points.
+- Refer only to the provided aggregate numbers.`;
+
+    const modelName = "gemini-3.5-flash-lite";
+    let generatedHeadline: string | null = null;
+
+    try {
+      const geminiRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+        {
+          method: "POST",
+          signal: AbortSignal.timeout(8000),
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  {
+                    text: `Summarise this monthly statement in 2 crisp sentences:\n${JSON.stringify(numericSummary)}`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.35,
+              maxOutputTokens: 120,
+            },
+          }),
+        }
+      );
+
+      if (geminiRes.ok) {
+        const json = await geminiRes.json();
+        const candidateText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (typeof candidateText === "string" && isValidHeadline(candidateText)) {
+          generatedHeadline = candidateText.trim();
+        }
+      }
+    } catch (err) {
+      console.warn("[monthly-review-headline] Gemini call failed, using deterministic fallback:", err);
+    }
+
+    if (!generatedHeadline) {
+      return Response.json(
+        { headline: buildDeterministicHeadline(typedRow), cached: false, fallback: true },
+        { status: 200, headers: corsHeaders }
+      );
+    }
+
+    const generatedIso = new Date().toISOString();
+    await adminClient
+      .from("monthly_reviews")
+      .update({
+        headline: generatedHeadline,
+        headline_generated_at: generatedIso,
+        updated_at: generatedIso,
+      })
+      .eq("user_id", userId)
+      .eq("month_start_date", monthStartDate);
+
+    return Response.json(
+      { headline: generatedHeadline, cached: false, fallback: false },
+      { status: 200, headers: corsHeaders }
+    );
+  } catch (err) {
+    console.error("[monthly-review-headline] Unexpected error:", err);
+    return Response.json(
+      { error: "Unable to generate monthly review headline." },
+      { status: 500, headers: corsHeaders }
+    );
+  }
+});

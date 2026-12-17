@@ -1,8 +1,8 @@
-import { Check, ChevronDown, ChevronUp, ListChecks, Plus, RefreshCw, Trash2, X } from "lucide-react-native";
+import { Check, ChevronDown, ChevronUp, ListChecks, Plus, RotateCcw, Trash2, X } from "lucide-react-native";
 import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  SectionList,
+  FlatList,
   StyleSheet,
   TextInput,
   TouchableOpacity,
@@ -18,12 +18,11 @@ interface ShopViewProps {
   sections: ChecklistSection[];
   staples: string[];
   isLoading: boolean;
-  isSyncing: boolean;
   hasPlannedMeals: boolean;
   onToggleItem: (sectionIndex: number, itemId: string) => void;
   onAddStaple: (text: string) => void;
   onRemoveStaple: (text: string) => void;
-  onSyncFromPlanner: () => Promise<void> | void;
+  onRegenerateFromPlan: () => Promise<void> | void;
   onClearShop: () => void;
 }
 
@@ -31,12 +30,11 @@ export function ShopView({
   sections,
   staples,
   isLoading,
-  isSyncing,
   hasPlannedMeals,
   onToggleItem,
   onAddStaple,
   onRemoveStaple,
-  onSyncFromPlanner,
+  onRegenerateFromPlan,
   onClearShop,
 }: ShopViewProps) {
   const insets = useSafeAreaInsets();
@@ -71,7 +69,6 @@ export function ShopView({
   );
 
   const ctaTextColor = colors.onPrimary;
-  void hasPlannedMeals;
 
   const handleSubmitStaple = () => {
     const trimmed = stapleInput.trim();
@@ -85,42 +82,21 @@ export function ShopView({
       {/* Action & Staple Bar */}
       <View style={[styles.topCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.topHeaderRow}>
-          <View>
-            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>ACTIVE SHOP</AppText>
-            <AppText style={[styles.progressText, { color: colors.text }]}>
-              {totalCount === 0
-                ? "No items queued yet"
-                : `${checkedCount} of ${totalCount} items ticked`}
-            </AppText>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <AppText style={[styles.progressText, { color: colors.text }]} numberOfLines={1}>
+            {totalCount === 0
+              ? "No items queued yet"
+              : `${checkedCount} of ${totalCount} items ticked`}
+          </AppText>
+          {totalCount > 0 && (
             <TouchableOpacity
-              onPress={onSyncFromPlanner}
-              disabled={isSyncing}
+              onPress={onClearShop}
               activeOpacity={0.75}
-              accessibilityLabel="Refresh shopping list"
-              style={[
-                styles.clearBtn,
-                { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder, opacity: isSyncing ? 0.6 : 1 },
-              ]}
+              style={[styles.clearBtn, { backgroundColor: colors.destructiveBg, borderColor: colors.borderSubtle }]}
             >
-              {isSyncing ? (
-                <ActivityIndicator size="small" color={colors.primaryText} />
-              ) : (
-                <RefreshCw size={14} color={colors.primaryText} />
-              )}
+              <Trash2 size={14} color={colors.destructive} />
+              <AppText style={[styles.clearBtnText, { color: colors.destructive }]}>Clear</AppText>
             </TouchableOpacity>
-            {totalCount > 0 && (
-              <TouchableOpacity
-                onPress={onClearShop}
-                activeOpacity={0.75}
-                style={[styles.clearBtn, { backgroundColor: colors.destructiveBg, borderColor: colors.borderSubtle }]}
-              >
-                <Trash2 size={14} color={colors.destructive} />
-                <AppText style={[styles.clearBtnText, { color: colors.destructive }]}>Clear</AppText>
-              </TouchableOpacity>
-            )}
-          </View>
+          )}
         </View>
 
         {/* Manual Staples Input */}
@@ -136,7 +112,7 @@ export function ShopView({
             ]}
             value={stapleInput}
             onChangeText={setStapleInput}
-            placeholder="Add staple (e.g. 6-pack eggs, whey, water)"
+            placeholder="Add staple (e.g. 6-pack eggs, whey)"
             placeholderTextColor={colors.textMuted}
             returnKeyType="done"
             maxLength={80}
@@ -145,6 +121,7 @@ export function ShopView({
           <TouchableOpacity
             onPress={handleSubmitStaple}
             activeOpacity={0.8}
+            accessibilityLabel="Add staple"
             style={[styles.addStapleBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
           >
             <Plus size={18} color={colors.primaryText} />
@@ -175,57 +152,72 @@ export function ShopView({
         </View>
       ) : sections.length === 0 ? (
         <View style={styles.emptyBox}>
-          <ListChecks size={40} color={colors.textMuted} />
+          <ListChecks size={38} color={colors.textMuted} />
           <AppText style={[styles.emptyTitle, { color: colors.text }]}>Your Active Shop is empty</AppText>
           <AppText style={[styles.emptySub, { color: colors.textMuted }]}>
-            Schedule meals in your Weekly Plan or add staples above, then tap Refresh.
+            {hasPlannedMeals || staples.length > 0
+              ? "Regenerate your consolidated UK grocery list from your Weekly Plan and staples."
+              : "Schedule meals in your Weekly Plan or add staples above to build your shopping list."}
           </AppText>
-        </View>
-      ) : (
-        <SectionList
-          sections={activeSections}
-          keyExtractor={(item) => item.id}
-          stickySectionHeadersEnabled={false}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 24 }]}
-          renderSectionHeader={({ section }) => (
-            <AppText style={[styles.aisleHeader, { color: colors.primaryText }]}>
-              {section.aisle.toUpperCase()}
-            </AppText>
-          )}
-          renderItem={({ item, section }) => (
+          {(hasPlannedMeals || staples.length > 0) && (
             <TouchableOpacity
-              activeOpacity={0.75}
-              onPress={() => onToggleItem((section as any).originalIdx, item.id)}
-              style={[
-                styles.itemRow,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.cardBorder,
-                },
-              ]}
+              activeOpacity={0.85}
+              onPress={() => void onRegenerateFromPlan()}
+              style={[styles.regenBtn, { backgroundColor: colors.primary }]}
             >
-              <View
-                style={[
-                  styles.checkbox,
-                  {
-                    backgroundColor: "transparent",
-                    borderColor: colors.textMuted,
-                  },
-                ]}
-              />
-              <AppText
-                numberOfLines={1}
-                ellipsizeMode="tail"
-                style={[styles.itemText, { color: colors.text }]}
-              >
-                {item.text}
+              <RotateCcw size={15} color={ctaTextColor} />
+              <AppText style={[styles.regenBtnText, { color: ctaTextColor }]}>
+                Regenerate from Weekly Plan
               </AppText>
             </TouchableOpacity>
           )}
+        </View>
+      ) : (
+        <FlatList
+          data={activeSections}
+          keyExtractor={(sec) => `${sec.originalIdx}-${sec.aisle}`}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 24 }]}
+          renderItem={({ item: section }) => (
+            <View style={styles.aisleBlock}>
+              <AppText style={[styles.aisleHeader, { color: colors.primaryText }]}>
+                {section.aisle.toUpperCase()}
+              </AppText>
+              <View style={[styles.aisleCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+                {section.data.map((item, idx) => (
+                  <TouchableOpacity
+                    key={item.id}
+                    activeOpacity={0.75}
+                    onPress={() => onToggleItem(section.originalIdx, item.id)}
+                    style={[
+                      styles.itemRow,
+                      idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderSubtle },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.checkbox,
+                        {
+                          backgroundColor: "transparent",
+                          borderColor: colors.textMuted,
+                        },
+                      ]}
+                    />
+                    <AppText
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                      style={[styles.itemText, { color: colors.text }]}
+                    >
+                      {item.text}
+                    </AppText>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          )}
           ListFooterComponent={
             checkedItems.length > 0 ? (
-              <View style={[styles.completedBox, { borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle }]}>
+              <View style={[styles.completedBox, { borderColor: colors.cardBorder, backgroundColor: colors.card }]}>
                 <TouchableOpacity
                   activeOpacity={0.8}
                   onPress={() => setCompletedOpen((v) => !v)}
@@ -241,19 +233,16 @@ export function ShopView({
                   )}
                 </TouchableOpacity>
                 {completedOpen && (
-                  <View style={styles.completedList}>
-                    {checkedItems.map(({ item, originalIdx }) => (
+                  <View style={[styles.completedList, { borderTopColor: colors.borderSubtle }]}>
+                    {checkedItems.map(({ item, originalIdx }, idx) => (
                       <TouchableOpacity
                         key={item.id}
                         activeOpacity={0.75}
                         onPress={() => onToggleItem(originalIdx, item.id)}
                         style={[
                           styles.itemRow,
-                          {
-                            backgroundColor: colors.card,
-                            borderColor: colors.borderSubtle,
-                            opacity: 0.72,
-                          },
+                          idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderSubtle },
+                          { opacity: 0.72 },
                         ]}
                       >
                         <View
@@ -294,31 +283,32 @@ export function ShopView({
 }
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topCard: { marginHorizontal: 16, marginBottom: 12, borderRadius: 20, borderWidth: 1, padding: 14, gap: 10 },
+  topCard: { marginHorizontal: 16, marginBottom: 10, borderRadius: 16, borderWidth: 1, padding: 12, gap: 10 },
   topHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.8 },
-  progressText: { fontFamily: FONT_FAMILY.bold, fontSize: 14, marginTop: 2 },
+  progressText: { fontFamily: FONT_FAMILY.bold, fontSize: 14, flex: 1, fontVariant: ["tabular-nums"] },
   clearBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
   clearBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
-  syncBtn: { height: 46, borderRadius: 13, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
-  syncBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
   stapleInputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  stapleInput: { flex: 1, height: 42, borderRadius: 11, borderWidth: 1, paddingHorizontal: 12, fontFamily: FONT_FAMILY.medium, fontSize: 13 },
+  stapleInput: { flex: 1, minHeight: 42, borderRadius: 11, borderWidth: 1, paddingHorizontal: 12, fontFamily: FONT_FAMILY.medium, fontSize: 13 },
   addStapleBtn: { width: 42, height: 42, borderRadius: 11, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   staplesWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   stapleChip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, maxWidth: "100%" },
   stapleChipText: { fontFamily: FONT_FAMILY.medium, fontSize: 12, flexShrink: 1 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
-  emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 32, gap: 8 },
-  emptyTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 16, marginTop: 4 },
+  emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 10 },
+  emptyTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 16, marginTop: 4, textAlign: "center" },
   emptySub: { fontFamily: FONT_FAMILY.regular, fontSize: 13, textAlign: "center", lineHeight: 19 },
-  listContent: { paddingHorizontal: 16, gap: 5 },
-  aisleHeader: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.8, marginTop: 8, marginBottom: 3 },
-  itemRow: { flexDirection: "row", alignItems: "center", gap: 10, borderRadius: 11, borderWidth: 1, paddingVertical: 9, paddingHorizontal: 12 },
+  regenBtn: { marginTop: 6, minHeight: 46, paddingHorizontal: 18, borderRadius: 12, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  regenBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
+  listContent: { paddingHorizontal: 16, gap: 12 },
+  aisleBlock: { gap: 5 },
+  aisleHeader: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.8, paddingHorizontal: 2 },
+  aisleCard: { borderRadius: 16, borderWidth: 1, overflow: "hidden" },
+  itemRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 11, paddingHorizontal: 12 },
   checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
-  itemText: { fontFamily: FONT_FAMILY.semibold, fontSize: 13.5, flex: 1, lineHeight: 18 },
-  completedBox: { marginTop: 14, borderRadius: 14, borderWidth: 1, padding: 12, gap: 8 },
-  completedHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  completedTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, letterSpacing: 0.4 },
-  completedList: { gap: 5, marginTop: 2 },
+  itemText: { fontFamily: FONT_FAMILY.semibold, fontSize: 13.5, flex: 1, lineHeight: 19 },
+  completedBox: { marginTop: 4, borderRadius: 16, borderWidth: 1, overflow: "hidden" },
+  completedHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingVertical: 12 },
+  completedTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, letterSpacing: 0.4, fontVariant: ["tabular-nums"] },
+  completedList: { borderTopWidth: StyleSheet.hairlineWidth },
 });

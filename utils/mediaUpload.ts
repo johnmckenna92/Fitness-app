@@ -92,3 +92,80 @@ export async function prepareImageForUpload(
     mimeType: "image/jpeg",
   };
 }
+
+export const PROGRESS_PHOTO_MAX_DIMENSION = 1200;
+export const PROGRESS_PHOTO_SOFT_LIMIT_BYTES = Math.floor(4.8 * 1024 * 1024);
+
+/**
+ * Prepares a progress photo using the modern SDK 58 ImageManipulator.manipulate() API.
+ * Resizes longest edge to <= 1200px (preserving aspect ratio) and re-encodes as JPEG
+ * at 0.75 quality, which automatically strips EXIF/GPS metadata.
+ */
+export async function prepareProgressPhotoForUpload(
+  uri: string
+): Promise<{ uri: string; base64: string; mimeType: "image/jpeg" }> {
+  const ctx = ImageManipulator.ImageManipulator.manipulate(uri, {
+    maxWidth: PROGRESS_PHOTO_MAX_DIMENSION,
+    maxHeight: PROGRESS_PHOTO_MAX_DIMENSION,
+  });
+  let imageRef: Awaited<ReturnType<typeof ctx.renderAsync>> | null = null;
+  let retryCtx: ReturnType<typeof ImageManipulator.ImageManipulator.manipulate> | null = null;
+  let retryRef: Awaited<ReturnType<typeof ctx.renderAsync>> | null = null;
+
+  try {
+    imageRef = await ctx.renderAsync();
+    const saved = await imageRef.saveAsync({
+      compress: 0.75,
+      format: ImageManipulator.SaveFormat.JPEG,
+      base64: true,
+    });
+
+    if (!saved.base64) {
+      throw new Error("Could not read processed photo data.");
+    }
+
+    const byteSize = estimateBase64Bytes(saved.base64);
+    if (byteSize > PROGRESS_PHOTO_SOFT_LIMIT_BYTES) {
+      retryCtx = ImageManipulator.ImageManipulator.manipulate(saved.uri, {
+        maxWidth: PROGRESS_PHOTO_MAX_DIMENSION,
+        maxHeight: PROGRESS_PHOTO_MAX_DIMENSION,
+      });
+      retryRef = await retryCtx.renderAsync();
+      const recompressed = await retryRef.saveAsync({
+        compress: 0.55,
+        format: ImageManipulator.SaveFormat.JPEG,
+        base64: true,
+      });
+      if (
+        !recompressed.base64 ||
+        estimateBase64Bytes(recompressed.base64) > MAX_UPLOAD_BYTES
+      ) {
+        throw new Error("Photo exceeds the 5 MB upload limit even after compression.");
+      }
+      return {
+        uri: recompressed.uri,
+        base64: recompressed.base64,
+        mimeType: "image/jpeg",
+      };
+    }
+
+    return {
+      uri: saved.uri,
+      base64: saved.base64,
+      mimeType: "image/jpeg",
+    };
+  } finally {
+    try {
+      retryRef?.release?.();
+    } catch {}
+    try {
+      retryCtx?.release?.();
+    } catch {}
+    try {
+      imageRef?.release?.();
+    } catch {}
+    try {
+      ctx?.release?.();
+    } catch {}
+  }
+}

@@ -96,3 +96,82 @@ export async function getCalibrationEligibility(params: {
     return { eligible: false, remainingUnrated: 0 };
   }
 }
+
+type TasteBucketKey = "breakfast" | "lunch" | "dinner" | "snack";
+const BUCKET_ORDER: TasteBucketKey[] = ["breakfast", "lunch", "dinner", "snack"];
+
+function classifyRecipeBucket(recipe: {
+  meal_types?: string[] | null;
+  tags?: string[] | null;
+}): TasteBucketKey | null {
+  const tokens = [
+    ...(Array.isArray(recipe.meal_types) ? recipe.meal_types : []),
+    ...(Array.isArray(recipe.tags) ? recipe.tags : []),
+  ].map((t) => String(t).toLowerCase().trim());
+
+  for (const token of tokens) {
+    if (token === "breakfast" || token === "breakfasts") return "breakfast";
+    if (token === "lunch" || token === "lunches") return "lunch";
+    if (token === "dinner" || token === "dinners") return "dinner";
+    if (token === "snack" || token === "snacks") return "snack";
+  }
+  return null;
+}
+
+/**
+ * Selects a balanced 2/2/2/2 (8-card) taste check-in deck across Breakfast, Lunch,
+ * Dinner, and Snacks. If strict exclusions shrink any category below 2, remaining
+ * slots are backfilled from other eligible unique recipes up to totalTarget (8).
+ */
+export function buildBalancedTasteDeck<
+  T extends { id: string | number; meal_types?: string[] | null; tags?: string[] | null }
+>(pool: T[], perCategory: number = 2): T[] {
+  const totalTarget = perCategory * BUCKET_ORDER.length;
+  const buckets: Record<TasteBucketKey, T[]> = {
+    breakfast: [],
+    lunch: [],
+    dinner: [],
+    snack: [],
+  };
+  const leftovers: T[] = [];
+  const seenIds = new Set<string>();
+
+  for (const item of pool) {
+    const idStr = String(item.id);
+    if (seenIds.has(idStr)) continue;
+    seenIds.add(idStr);
+    const bucket = classifyRecipeBucket(item);
+    if (bucket && buckets[bucket].length < perCategory) {
+      buckets[bucket].push(item);
+    } else {
+      leftovers.push(item);
+    }
+  }
+
+  const interleaved: T[] = [];
+  const pickedIds = new Set<string>();
+
+  for (let round = 0; round < perCategory; round++) {
+    for (const key of BUCKET_ORDER) {
+      const candidate = buckets[key][round];
+      if (candidate) {
+        const idStr = String(candidate.id);
+        if (!pickedIds.has(idStr)) {
+          pickedIds.add(idStr);
+          interleaved.push(candidate);
+        }
+      }
+    }
+  }
+
+  for (const extra of leftovers) {
+    if (interleaved.length >= totalTarget) break;
+    const idStr = String(extra.id);
+    if (!pickedIds.has(idStr)) {
+      pickedIds.add(idStr);
+      interleaved.push(extra);
+    }
+  }
+
+  return interleaved.slice(0, totalTarget);
+}

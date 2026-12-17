@@ -1,193 +1,84 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
-} from 'react-native';
-import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
-import * as ImagePicker from 'expo-image-picker';
-import { prepareImageForUpload } from '../../utils/mediaUpload';
-import Toast from 'react-native-toast-message';
-import { useAuth } from '../../ctx/AuthContext';
-import { validateImageSafety } from '../../lib/gemini';
-import { uploadAvatar } from '../../lib/storage';
-import { SexOption, useOnboarding } from '../../ctx/OnboardingContext';
-import { setIsIntentionalBackground } from '../_layout';
-import { showAppAlert } from '../../components/CustomAlert';
-import { triggerSaveTick } from '../../components/ui/SaveTickOverlay';
-import { useTheme } from '../../ctx/ThemeContext';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+} from "react-native";
+import { useRouter } from "expo-router";
+import { Ionicons } from "@expo/vector-icons";
+import Toast from "react-native-toast-message";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { showAppAlert } from "../../components/CustomAlert";
+import { GoalSelectorSection } from "../../components/profile/GoalSelectorSection";
+import { AppText } from "../../components/ui/AppText";
+import { FocusAreaOption, PrimaryNutritionGoal } from "../../constants/goalsAndActivity";
+import { FONT_FAMILY } from "../../constants/Typography";
+import { useAuth } from "../../ctx/AuthContext";
+import { SexOption, useOnboarding } from "../../ctx/OnboardingContext";
+import { useTheme } from "../../ctx/ThemeContext";
 
-export default function IdentityScreen() {
+export default function BasicsAndGoalsScreen() {
   const router = useRouter();
-  const { session, profile, suppressLockForPicker } = useAuth();
+  const { profile, signOut } = useAuth();
   const { data, updateData } = useOnboarding();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
 
-  const initialFirst = data.firstName || (profile?.full_name ? profile.full_name.trim().split(/\s+/)[0] || '' : '');
-  const initialLast = data.lastName || (profile?.full_name ? profile.full_name.trim().split(/\s+/).slice(1).join(' ') || '' : '');
+  const initialFirst =
+    data.firstName || (profile?.full_name ? profile.full_name.trim().split(/\s+/)[0] || "" : "");
 
   const [firstName, setFirstName] = useState(initialFirst);
-  const [lastName, setLastName] = useState(initialLast);
   const [age, setAge] = useState(data.age);
   const [sex, setSex] = useState<SexOption>(data.sex);
-  const [avatarUrl, setAvatarUrl] = useState(data.avatarUrl);
-  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [primaryGoal, setPrimaryGoal] = useState<PrimaryNutritionGoal>(data.primaryGoal);
+  const [focusAreas, setFocusAreas] = useState<FocusAreaOption[]>(data.focusAreas);
 
-  const processImageResult = async (result: ImagePicker.ImagePickerResult) => {
-    if (result.canceled || !result.assets || result.assets.length === 0) {
-      return;
-    }
-
-    setIsUploadingImage(true);
-    try {
-      const asset = result.assets[0];
-
-      const manipResult = await prepareImageForUpload(asset.uri, {
-        maxWidth: 500,
-        compress: 0.7,
-        reportedSize: asset.fileSize,
-      });
-
-      if (!manipResult.base64) {
-        throw new Error('Could not process compressed image data.');
-      }
-
-      const safety = await validateImageSafety(manipResult.base64);
-      if (!safety.isSafe) {
-        Toast.show({
-          type: 'error',
-          text1: 'Image Inappropriate',
-          text2: safety.reason || 'This photo does not meet safety guidelines.',
-        });
-        return;
-      }
-
-      const userId = session?.user?.id || 'temp_user';
-      const uploadedUrl = await uploadAvatar(userId, manipResult.base64, 'image/jpeg');
-
-      if (uploadedUrl) {
-        setAvatarUrl(uploadedUrl);
-        updateData({ avatarUrl: uploadedUrl });
-        triggerSaveTick();
-      }
-    } catch (err: any) {
-      Toast.show({
-        type: 'error',
-        text1: 'Upload Failed',
-        text2: err?.message || 'Failed to process image.',
-      });
-    } finally {
-      setIsUploadingImage(false);
-    }
+  const toggleFocusArea = (area: FocusAreaOption) => {
+    setFocusAreas((prev) =>
+      prev.includes(area) ? prev.filter((item) => item !== area) : [...prev, area]
+    );
   };
 
-  const handlePickImage = () => {
-    showAppAlert('Profile Picture', 'Choose an option', [
+  const handleSignOut = () => {
+    showAppAlert("Sign Out", "Return to the sign-in screen?", [
+      { text: "Cancel", style: "cancel" },
       {
-        text: 'Take a Photo',
-        onPress: async () => {
-          try {
-            suppressLockForPicker();
-            setIsIntentionalBackground(true);
-            const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
-            if (!permissionResult.granted) {
-              Toast.show({
-                type: 'error',
-                text1: 'Permission Denied',
-                text2: 'Camera permission is required to take a photo.',
-              });
-              return;
-            }
-
-            const result = await ImagePicker.launchCameraAsync({
-              mediaTypes: ['images'],
-              allowsEditing: true,
-              aspect: [1, 1],
-              quality: 0.7,
-            });
-
-            await processImageResult(result);
-          } catch (err: any) {
-            Toast.show({
-              type: 'error',
-              text1: 'Camera Error',
-              text2: err?.message || 'Failed to capture photo.',
-            });
-          }
+        text: "Sign Out",
+        style: "destructive",
+        onPress: () => {
+          void signOut();
         },
-      },
-      {
-        text: 'Choose from Gallery',
-        onPress: async () => {
-          try {
-            suppressLockForPicker();
-            setIsIntentionalBackground(true);
-            const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-            if (!permissionResult.granted) {
-              Toast.show({
-                type: 'error',
-                text1: 'Permission Denied',
-                text2: 'Camera roll permission is required to upload an avatar.',
-              });
-              return;
-            }
-
-            const result = await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: ['images'],
-              allowsEditing: true,
-              aspect: [1, 1],
-              quality: 0.7,
-            });
-
-            await processImageResult(result);
-          } catch (err: any) {
-            Toast.show({
-              type: 'error',
-              text1: 'Upload Failed',
-              text2: err?.message || 'Failed to select image.',
-            });
-          }
-        },
-      },
-      {
-        text: 'Cancel',
-        style: 'cancel',
       },
     ]);
   };
 
   const handleNext = () => {
     if (!firstName.trim()) {
-      Toast.show({ type: 'error', text1: 'Required', text2: 'Please enter your first name.' });
+      Toast.show({ type: "error", text1: "First Name Required", text2: "Please enter your first name." });
       return;
     }
-    if (!age || parseInt(age, 10) <= 0 || parseInt(age, 10) > 120) {
-      Toast.show({ type: 'error', text1: 'Invalid Age', text2: 'Please enter a valid age (1-120).' });
+    const parsedAge = parseInt(age, 10);
+    if (!age || !Number.isFinite(parsedAge) || parsedAge < 13 || parsedAge > 120) {
+      Toast.show({ type: "error", text1: "Valid Age Required", text2: "Please enter an age between 13 and 120." });
       return;
     }
     if (!sex) {
-      Toast.show({ type: 'error', text1: 'Select Sex', text2: 'Required for metabolic BMR calculation.' });
+      Toast.show({ type: "error", text1: "Biological Sex Required", text2: "Needed for your calorie baseline." });
       return;
     }
 
     updateData({
       firstName: firstName.trim(),
-      lastName: lastName.trim(),
-      age: age.trim(),
+      age: String(parsedAge),
       sex,
-      avatarUrl,
+      primaryGoal,
+      focusAreas,
     });
-    router.push('/(onboarding)/metrics' as any);
+    router.push("/(onboarding)/metrics" as any);
   };
 
   return (
@@ -200,56 +91,36 @@ export default function IdentityScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.header}>
-          <Text style={[styles.title, { color: colors.text }]}>Who Are You?</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Personalise your coaching profile with your core identity and photo.
-          </Text>
-        </View>
-
-        {/* Profile Picture Upload */}
-        <View style={styles.avatarSection}>
+        <View style={styles.topActionRow}>
+          <View style={styles.headerTextCol}>
+            <AppText style={[styles.title, { color: colors.text }]}>
+              Get Started
+            </AppText>
+            <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>
+              A few quick details so we can personalise your targets.
+            </AppText>
+          </View>
           <TouchableOpacity
+            onPress={handleSignOut}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Sign Out"
             style={[
-              styles.avatarButton,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.cardBorder,
-              },
+              styles.signOutBtn,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
             ]}
-            onPress={handlePickImage}
-            disabled={isUploadingImage}
-            activeOpacity={0.8}
           >
-            {avatarUrl ? (
-              <Image source={{ uri: avatarUrl }} style={styles.avatarImage} />
-            ) : (
-              <View style={styles.avatarPlaceholder}>
-                <Ionicons name="camera-outline" size={32} color={colors.primary} />
-                <Text style={[styles.avatarPlaceholderText, { color: colors.primary }]}>Add Photo</Text>
-              </View>
-            )}
-
-            {isUploadingImage && (
-              <View style={styles.avatarOverlay}>
-                <ActivityIndicator size="small" color="#f8fafc" />
-              </View>
-            )}
-
-            <View style={[styles.cameraBadge, { backgroundColor: colors.primary, borderColor: colors.card }]}>
-              <Ionicons name="cloud-upload" size={13} color={colors.background} />
-            </View>
+            <Ionicons name="log-out-outline" size={16} color={colors.destructive} />
+            <AppText style={[styles.signOutText, { color: colors.destructive }]}>
+              Sign Out
+            </AppText>
           </TouchableOpacity>
-          <Text style={[styles.avatarCaption, { color: colors.textMuted }]}>
-            Tap to upload profile photo
-          </Text>
         </View>
 
-        {/* Form Inputs */}
         <View style={styles.form}>
-          <View style={styles.nameRow}>
-            <View style={styles.inputGroupFlex}>
-              <Text style={[styles.label, { color: colors.text }]}>First Name *</Text>
+          <View style={styles.rowFields}>
+            <View style={[styles.inputGroup, { flex: 2 }]}>
+              <AppText style={[styles.label, { color: colors.text }]}>First Name *</AppText>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
                 value={firstName}
@@ -257,43 +128,31 @@ export default function IdentityScreen() {
                 placeholder="Alex"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="words"
+                maxLength={40}
               />
             </View>
 
-            <View style={styles.inputGroupFlex}>
-              <Text style={[styles.label, { color: colors.text }]}>Last Name</Text>
+            <View style={[styles.inputGroup, { flex: 1 }]}>
+              <AppText style={[styles.label, { color: colors.text }]}>Age *</AppText>
               <TextInput
                 style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-                value={lastName}
-                onChangeText={setLastName}
-                placeholder="Smith"
+                value={age}
+                onChangeText={(text) => setAge(text.replace(/[^0-9]/g, ""))}
+                placeholder="28"
                 placeholderTextColor={colors.textMuted}
-                autoCapitalize="words"
+                keyboardType="numeric"
+                maxLength={3}
               />
             </View>
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={[styles.label, { color: colors.text }]}>Age *</Text>
-            <TextInput
-              style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-              value={age}
-              onChangeText={(text) => setAge(text.replace(/[^0-9]/g, ''))}
-              placeholder="28"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="numeric"
-              maxLength={3}
-            />
-          </View>
-
-          {/* Biological Sex Selector */}
-          <View style={styles.inputGroup}>
-            <Text style={[styles.label, { color: colors.text }]}>Biological Sex *</Text>
-            <Text style={[styles.fieldNote, { color: colors.textMuted }]}>
-              Required for basal metabolic rate (BMR) calculations.
-            </Text>
+            <AppText style={[styles.label, { color: colors.text }]}>Biological Sex *</AppText>
+            <AppText style={[styles.fieldNote, { color: colors.textMuted }]}>
+              Used to estimate your daily energy expenditure.
+            </AppText>
             <View style={styles.sexSelector}>
-              {(['male', 'female', 'other'] as SexOption[]).map((option) => {
+              {(["male", "female", "other"] as SexOption[]).map((option) => {
                 const isSelected = sex === option;
                 const label = option.charAt(0).toUpperCase() + option.slice(1);
                 return (
@@ -301,39 +160,40 @@ export default function IdentityScreen() {
                     key={option}
                     style={[styles.sexButton, { backgroundColor: isSelected ? colors.primary : colors.inputBg, borderColor: isSelected ? colors.primary : colors.border }]}
                     onPress={() => setSex(option)}
-                    activeOpacity={0.7}
+                    activeOpacity={0.75}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: isSelected }}
                   >
                     <Ionicons
-                      name={
-                        option === 'male'
-                          ? 'male'
-                          : option === 'female'
-                          ? 'female'
-                          : 'person'
-                      }
-                      size={18}
-                      color={isSelected ? '#0a0a0a' : colors.textMuted}
+                      name={option === "male" ? "male" : option === "female" ? "female" : "person"}
+                      size={17}
+                      color={isSelected ? colors.onPrimary : colors.textMuted}
                     />
-                    <Text
-                      style={[styles.sexButtonText, { color: isSelected ? '#0a0a0a' : colors.textSecondary }]}
-                    >
+                    <AppText style={[styles.sexButtonText, { color: isSelected ? colors.onPrimary : colors.textSecondary }]}>
                       {label}
-                    </Text>
+                    </AppText>
                   </TouchableOpacity>
                 );
               })}
             </View>
           </View>
+
+          <GoalSelectorSection
+            primaryGoal={primaryGoal}
+            onSelectPrimaryGoal={setPrimaryGoal}
+            focusAreas={focusAreas}
+            onToggleFocusArea={toggleFocusArea}
+            compact
+          />
         </View>
 
-        {/* Continue Button */}
         <TouchableOpacity
           style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
           onPress={handleNext}
           activeOpacity={0.8}
         >
-          <Text style={[styles.primaryBtnText, { color: isDark ? colors.background : '#ffffff' }]}>Continue to Metrics</Text>
-          <Ionicons name="arrow-forward" size={18} color={isDark ? colors.background : '#ffffff'} />
+          <AppText style={[styles.primaryBtnText, { color: colors.onPrimary }]}>Continue</AppText>
+          <Ionicons name="arrow-forward" size={18} color={colors.onPrimary} />
         </TouchableOpacity>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -341,88 +201,25 @@ export default function IdentityScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0a0a' },
-  scrollContent: { flexGrow: 1, padding: 24, paddingBottom: 48 },
-  header: { marginBottom: 20 },
-  title: { fontSize: 28, fontWeight: '800', color: '#f8fafc', marginBottom: 8 },
-  subtitle: { fontSize: 15, color: '#94a3b8', lineHeight: 22 },
-  avatarSection: { alignItems: 'center', marginBottom: 24 },
-  avatarButton: {
-    position: 'relative',
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    backgroundColor: '#171717',
-    borderWidth: 2,
-    borderColor: '#334155',
-    justifyContent: 'center',
-    alignItems: 'center',
-    overflow: 'hidden',
-  },
-  avatarImage: { width: '100%', height: '100%', borderRadius: 52 },
-  avatarPlaceholder: { alignItems: 'center', gap: 4 },
-  avatarPlaceholderText: { fontSize: 11, fontWeight: '700' },
-  avatarOverlay: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(2, 6, 23, 0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  cameraBadge: {
-    position: 'absolute',
-    bottom: 3,
-    right: 3,
-    borderRadius: 13,
-    width: 26,
-    height: 26,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#0a0a0a',
-  },
-  avatarCaption: { fontSize: 12, color: '#64748b', marginTop: 8 },
-  form: { gap: 18, marginBottom: 28 },
-  nameRow: { flexDirection: 'row', gap: 12 },
-  inputGroupFlex: { flex: 1, gap: 6 },
+  container: { flex: 1 },
+  scrollContent: { flexGrow: 1, padding: 20, gap: 18 },
+  topActionRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 12 },
+  headerTextCol: { flex: 1, flexShrink: 1, gap: 4 },
+  title: { fontFamily: FONT_FAMILY.extrabold, fontSize: 24, lineHeight: 30 },
+  subtitle: { fontFamily: FONT_FAMILY.regular, fontSize: 14, lineHeight: 20 },
+  signOutBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
+  signOutText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  form: { gap: 16 },
+  rowFields: { flexDirection: "row", gap: 12 },
   inputGroup: { gap: 6 },
-  label: { fontSize: 14, fontWeight: '600', color: '#cbd5e1' },
-  fieldNote: { fontSize: 12, color: '#64748b' },
-  input: {
-    backgroundColor: '#171717',
-    borderWidth: 1,
-    borderColor: '#262626',
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    color: '#f8fafc',
-    fontSize: 16,
-  },
-  sexSelector: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  sexButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#171717',
-    borderWidth: 1,
-    borderColor: '#262626',
-    borderRadius: 12,
-    paddingVertical: 14,
-  },
-  sexButtonActive: {},
-  sexButtonText: { fontSize: 14, fontWeight: '600', color: '#94a3b8' },
-  sexButtonTextActive: { color: '#0a0a0a', fontWeight: '700' },
-  primaryBtn: {
-    borderRadius: 14,
-    paddingVertical: 16,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  primaryBtnText: { fontSize: 16, fontWeight: '700' },
+  label: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  fieldNote: { fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 16 },
+  input: { borderWidth: 1, borderRadius: 12, minHeight: 48, paddingHorizontal: 14, paddingVertical: 12, fontFamily: FONT_FAMILY.semibold, fontSize: 16 },
+  sexSelector: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
+  sexButton: { flex: 1, minWidth: 92, minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 12 },
+  sexButtonText: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
+  primaryBtn: { minHeight: 50, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 20, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 4 },
+  primaryBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
 });
 
 

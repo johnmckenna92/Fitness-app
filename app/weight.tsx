@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router, useFocusEffect } from "expo-router";
-import { Calendar, Lock, Scale, TrendingDown, TrendingUp } from "lucide-react-native";
+import { Camera, Calendar, Lock, Scale, Trash2, TrendingDown, TrendingUp } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -17,7 +17,9 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, LinearGradient, Polygon, Polyline, Stop } from "react-native-svg";
 import Toast from "react-native-toast-message";
+import { showAppAlert } from "../components/CustomAlert";
 import { QUICK_WEIGHT_UNIT_KEY } from "../components/home/QuickWeightLogSheet";
+import { AppText } from "../components/ui/AppText";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
@@ -25,10 +27,13 @@ import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
 import {
   WeightLogEntry,
+  deleteWeightLog,
   fetchRecentWeightLogs,
   getLocalDateString,
+  parseLocalDateString,
   recordWeightLog,
 } from "../services/dailyLogsService";
+import { supabase } from "../lib/supabase";
 import { syncLocalWeighInReminder } from "../services/pushNotificationService";
 import { useAppStore } from "../store/useAppStore";
 import {
@@ -232,41 +237,112 @@ export default function WeightScreen() {
   }, [history, chartWidth]);
 
   // Advanced analytics (Pro / Athlete / Active Coach-Linked)
+  // Deduplicate/average same-day weigh-ins before computing pace & projection
   const analytics = useMemo(() => {
     if (history.length === 0) {
       return { sevenDayAvgKg: null, projectedFourWeekKg: null, weeklyRateKg: null };
     }
-    const anchorMs = new Date(history[0].logged_at).getTime();
-    const sevenDaysAgo = anchorMs - 7 * 24 * 60 * 60 * 1000;
-    const recentSeven = history.filter(
-      (h) => new Date(h.logged_at).getTime() >= sevenDaysAgo
-    );
-    const sample = recentSeven.length > 0 ? recentSeven : history.slice(0, 7);
-    const avg =
-      sample.reduce((sum, item) => sum + (Number(item.weight_kg) || 0), 0) /
-      sample.length;
+
+    const byDay = new Map<string, { sum: number; count: number }>();
+    for (const h of history) {
+      const kg = Number(h.weight_kg);
+      if (!(kg > 0)) continue;
+      const dayKey = getLocalDateString(new Date(h.logged_at));
+      const existing = byDay.get(dayKey) || { sum: 0, count: 0 };
+      existing.sum += kg;
+      existing.count += 1;
+      byDay.set(dayKey, existing);
+    }
+
+    const dailyAverages = Array.from(byDay.entries())
+      .map(([dayKey, { sum, count }]) => ({
+        dayKey,
+        avgKg: sum / count,
+        ms: parseLocalDateString(dayKey).getTime(),
+      }))
+      .sort((a, b) => b.ms - a.ms);
+
+    if (dailyAverages.length === 0) {
+      return { sevenDayAvgKg: null, projectedFourWeekKg: null, weeklyRateKg: null };
+    }
+
+    const anchorMs = dailyAverages[0].ms;
+    const sevenDaysAgoMs = anchorMs - 7 * 24 * 60 * 60 * 1000;
+    const recentSeven = dailyAverages.filter((d) => d.ms >= sevenDaysAgoMs);
+    const sample = recentSeven.length > 0 ? recentSeven : dailyAverages.slice(0, 7);
+    const sevenDayAvgKg =
+      sample.reduce((sum, item) => sum + item.avgKg, 0) / sample.length;
 
     let weeklyRateKg: number | null = null;
     let projectedFourWeekKg: number | null = null;
-    if (history.length >= 2) {
-      const newest = history[0];
-      const oldest = history[Math.min(history.length - 1, 13)];
-      const daysDiff = Math.max(
-        1,
-        (new Date(newest.logged_at).getTime() - new Date(oldest.logged_at).getTime()) /
-          (24 * 60 * 60 * 1000)
-      );
-      const deltaKg = Number(newest.weight_kg) - Number(oldest.weight_kg);
-      weeklyRateKg = (deltaKg / daysDiff) * 7;
-      projectedFourWeekKg = Number(newest.weight_kg) + weeklyRateKg * 4;
+    if (dailyAverages.length >= 2) {
+      const windowDays = dailyAverages.slice(0, 14);
+      const newest = windowDays[0];
+      const oldest = windowDays[windowDays.length - 1];
+      const spanDays = (newest.ms - oldest.ms) / (24 * 60 * 60 * 1000);
+      if (spanDays >= 7) {
+        const deltaKg = newest.avgKg - oldest.avgKg;
+        weeklyRateKg = (deltaKg / spanDays) * 7;
+        projectedFourWeekKg = newest.avgKg + weeklyRateKg * 4;
+      }
     }
 
     return {
-      sevenDayAvgKg: avg,
+      sevenDayAvgKg,
       projectedFourWeekKg,
       weeklyRateKg,
     };
   }, [history]);
+
+  const handleDeleteEntry = (entry: WeightLogEntry, isLatest: boolean) => {
+    if (!userId) return;
+    const dateLabel = new Date(entry.logged_at).toLocaleDateString("en-GB", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
+    showAppAlert(
+      "Delete Weigh-In",
+      `Remove ${formatWeight(Number(entry.weight_kg))} recorded on ${dateLabel}?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              try {
+                await deleteWeightLog(userId, entry.id);
+                const remaining = history.filter((h) => h.id !== entry.id);
+                if (isLatest && remaining.length > 0) {
+                  const nextLatestKg = Math.round(Number(remaining[0].weight_kg) * 10) / 10;
+                  if (nextLatestKg > 0) {
+                    await supabase
+                      .from("profiles")
+                      .update({ weight: nextLatestKg, updated_at: new Date().toISOString() })
+                      .eq("id", userId);
+                  }
+                }
+                const targetDate = selectedDate || getLocalDateString();
+                await Promise.all([
+                  refreshProfile(),
+                  loadWeightLogsForDate(userId, targetDate, true),
+                  loadData(),
+                ]);
+                triggerSaveTick();
+              } catch (err: any) {
+                Toast.show({
+                  type: "error",
+                  text1: "Delete Failed",
+                  text2: err?.message || "Could not delete weigh-in.",
+                });
+              }
+            })();
+          },
+        },
+      ]
+    );
+  };
 
   const ctaTextColor = isDark ? colors.background : "#ffffff";
   const latestKg =
@@ -351,6 +427,37 @@ export default function WeightScreen() {
             </Text>
           </View>
         </View>
+
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => router.push("/progress-photos" as any)}
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.primaryBorder,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              paddingVertical: 14,
+            },
+          ]}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12, flex: 1 }}>
+            <View style={[styles.iconBadge, { backgroundColor: colors.primarySoft }]}>
+              <Camera size={18} color={colors.primaryText} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.cardTitle, { color: colors.text }]}>
+                Progress Photos
+              </AppText>
+              <AppText style={[styles.cardMeta, { color: colors.textSecondary }]} numberOfLines={2}>
+                Private check-ins with ghost guide &amp; timeline player
+              </AppText>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        </TouchableOpacity>
 
         <View
           style={[
@@ -547,7 +654,7 @@ export default function WeightScreen() {
             <Text style={[styles.cardTitle, { color: colors.text }]}>
               Trend Analytics
             </Text>
-            {!hasProAccess && (
+            {!hasProAccess && !isActiveTrainerLinked && (
               <View
                 style={[
                   styles.proPill,
@@ -596,7 +703,7 @@ export default function WeightScreen() {
                 <Text style={[styles.analyticsVal, { color: colors.text }]}>
                   {analytics.projectedFourWeekKg
                     ? formatWeight(analytics.projectedFourWeekKg)
-                    : "--"}
+                    : "Building trend..."}
                 </Text>
               </View>
               {analytics.weeklyRateKg !== null && (
@@ -664,16 +771,25 @@ export default function WeightScreen() {
                   },
                 ]}
               >
-                <Text style={[styles.historyDate, { color: colors.textSecondary }]}>
+                <Text style={[styles.historyDate, { color: colors.textSecondary, flex: 1 }]}>
                   {new Date(entry.logged_at).toLocaleDateString("en-GB", {
                     weekday: "short",
                     day: "numeric",
                     month: "short",
                   })}
                 </Text>
-                <Text style={[styles.historyWeight, { color: colors.text }]}>
-                  {formatWeight(Number(entry.weight_kg))}
-                </Text>
+                <View style={styles.historyRight}>
+                  <Text style={[styles.historyWeight, { color: colors.text }]}>
+                    {formatWeight(Number(entry.weight_kg))}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => handleDeleteEntry(entry, idx === 0)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Delete weigh-in"
+                  >
+                    <Trash2 size={15} color={colors.destructive} />
+                  </TouchableOpacity>
+                </View>
               </View>
             ))
           )}
@@ -844,6 +960,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingVertical: 11,
+    gap: 12,
+  },
+  historyRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
   },
   historyDate: { fontFamily: FONT_FAMILY.medium, fontSize: 13 },
   historyWeight: {

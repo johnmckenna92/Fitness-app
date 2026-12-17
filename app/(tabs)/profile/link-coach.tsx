@@ -1,10 +1,10 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
 import Toast from "react-native-toast-message";
 import { TrainerConsentModal } from "../../../components/profile/TrainerConsentModal";
 import { AppText } from "../../../components/ui/AppText";
+import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { useAuth } from "../../../ctx/AuthContext";
@@ -65,25 +65,18 @@ export default function LinkCoachScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="Link a Coach"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      />
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.headerRow}>
-            <View style={[styles.iconCircle, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="link-outline" size={20} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={[styles.cardTitle, { color: colors.text }]}>Connect With Your Coach</AppText>
-              <AppText style={[styles.cardSub, { color: colors.textSecondary }]}>
-                Enter the single-use invite code provided by your personal trainer.
-              </AppText>
-            </View>
-          </View>
           <View style={[styles.statusBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <View style={[styles.statusDot, { backgroundColor: colors.textMuted }]} />
             <View style={{ flex: 1 }}>
               <AppText style={[styles.statusTitle, { color: colors.text }]}>Self-Guided Mode</AppText>
               <AppText style={[styles.statusSub, { color: colors.textSecondary }]}>
-                Once linked, your coach can manage your macro targets, training schedule, and dashboard widgets.
+                Enter the single-use invite code from your trainer so they can manage your targets and dashboard widgets.
               </AppText>
             </View>
           </View>

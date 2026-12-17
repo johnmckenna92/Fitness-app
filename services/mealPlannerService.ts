@@ -4,6 +4,7 @@ import { MealType, PlannedMealItem, WeeklyMealPlan } from "../types/database";
 import { getLocalDateString, parseLocalDateString } from "./dailyLogsService";
 
 export const MEAL_PLAN_CACHE_PREFIX = "@meal_plan_cache_";
+export const SAVED_TEMPLATES_PREFIX = "@saved_meal_plan_templates_v1_";
 export const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 export const PLANNER_MEAL_SLOTS: MealType[] = ["Breakfast", "Lunch", "Dinner", "Snack"];
 
@@ -204,11 +205,55 @@ export async function updatePlannedMealServings(
   return saveWeeklyMealPlan(userId, weekStartDate, nextMeals, current.title);
 }
 
+export async function loadSavedWeeklyTemplates(userId?: string): Promise<WeeklyMealPlan[]> {
+  if (!userId) return [];
+  try {
+    const raw = await AsyncStorage.getItem(`${SAVED_TEMPLATES_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveWeeklyPlanTemplate(
+  userId: string,
+  title: string,
+  meals: PlannedMealItem[]
+): Promise<WeeklyMealPlan[]> {
+  const existing = await loadSavedWeeklyTemplates(userId);
+  const template: WeeklyMealPlan = {
+    id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    user_id: userId,
+    week_start_date: `tpl_${Date.now()}`,
+    title: title.trim() || "Saved Week",
+    meals: meals.map((m) => ({ ...m })),
+    updated_at: new Date().toISOString(),
+  };
+  const next = [template, ...existing].slice(0, 20);
+  await AsyncStorage.setItem(`${SAVED_TEMPLATES_PREFIX}${userId}`, JSON.stringify(next));
+  return next;
+}
+
+export async function deleteWeeklyPlanTemplate(
+  userId: string,
+  templateId: string
+): Promise<WeeklyMealPlan[]> {
+  const existing = await loadSavedWeeklyTemplates(userId);
+  const next = existing.filter((t) => t.id !== templateId && t.week_start_date !== templateId);
+  await AsyncStorage.setItem(`${SAVED_TEMPLATES_PREFIX}${userId}`, JSON.stringify(next));
+  return next;
+}
+
 export async function fetchSavedWeeklyPlans(
   userId?: string,
   excludeWeekStart?: string
 ): Promise<WeeklyMealPlan[]> {
   if (!userId) return [];
+  const templates = await loadSavedWeeklyTemplates(userId);
+  let pastWeeks: WeeklyMealPlan[] = [];
+
   try {
     const { data, error } = await (supabase as any)
       .from("meal_plans")
@@ -218,7 +263,7 @@ export async function fetchSavedWeeklyPlans(
       .limit(24);
 
     if (!error && Array.isArray(data)) {
-      return data
+      pastWeeks = data
         .map((row: any) => ({
           id: row.id,
           user_id: row.user_id,
@@ -231,12 +276,13 @@ export async function fetchSavedWeeklyPlans(
     }
   } catch (err) {
     console.warn("[mealPlannerService] Failed fetching saved weekly plans:", err);
+    const localMap = await readLocalPlanMap(userId);
+    pastWeeks = Object.values(localMap)
+      .filter((p) => p.meals.length > 0 && p.week_start_date !== excludeWeekStart)
+      .sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1));
   }
 
-  const localMap = await readLocalPlanMap(userId);
-  return Object.values(localMap)
-    .filter((p) => p.meals.length > 0 && p.week_start_date !== excludeWeekStart)
-    .sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1));
+  return [...templates, ...pastWeeks];
 }
 
 export async function reuseWeeklyPlan(
@@ -263,12 +309,14 @@ export function aggregatePlannerIngredients(meals: PlannedMealItem[]): string[] 
       if (Math.abs(mult - 1) < 0.01) {
         output.push(clean);
       } else {
-        const match = clean.match(/^(\d+(?:\.\d+)?)\s*(.*)$/);
+        const match = clean.match(/^(\d+(?:\.\d+)?)\s*(g|kg|ml|l|tbsp|tsp)?\s*(.*)$/i);
         if (match) {
           const qty = parseFloat(match[1]);
-          const rest = match[2];
-          const scaled = Number.isFinite(qty) ? Math.round(qty * mult * 10) / 10 : qty;
-          output.push(`${scaled} ${rest}`.trim());
+          const unit = match[2] || "";
+          const rest = match[3] || "";
+          const scaled = Number.isFinite(qty) ? Math.round(qty * mult * 100) / 100 : qty;
+          const prefix = unit ? `${scaled}${unit}` : `${scaled}`;
+          output.push(`${prefix} ${rest}`.trim());
         } else {
           output.push(`${clean} (x${mult})`);
         }

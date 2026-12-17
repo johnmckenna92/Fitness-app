@@ -20,7 +20,7 @@ import Animated, {
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { UnifiedRecipe } from "../types/recipe";
-import { formatDuration, getMacrosPerServing, sanitizeRecipeTags } from "../utils/formatters";
+import { getCombinedTotalTime, getMacrosPerServing, sanitizeRecipeTags } from "../utils/formatters";
 import { AppText } from "./ui/AppText";
 import { useTheme } from "../ctx/ThemeContext";
 
@@ -322,13 +322,12 @@ function CardContent({
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const hasImageError = Boolean(coverImage && failedUri === coverImage);
   const rawTags = sanitizeRecipeTags(recipe.tags as unknown[]).slice(0, 3);
-  const timeFormatted = recipe.cook_time
-    ? formatDuration(recipe.cook_time)
-    : recipe.prep_time
-    ? typeof recipe.prep_time === "number"
-      ? `${recipe.prep_time}m`
-      : formatDuration(recipe.prep_time)
-    : "15m";
+  const timeFormatted =
+    getCombinedTotalTime(
+      recipe.prep_time != null ? String(recipe.prep_time) : null,
+      recipe.cook_time != null ? String(recipe.cook_time) : null,
+      recipe.total_time != null ? String(recipe.total_time) : null
+    ) || "15m";
   const title = recipe.title || recipe.name || "Untitled Meal";
   const { calories, protein, carbs, fats } = getMacrosPerServing(recipe);
 

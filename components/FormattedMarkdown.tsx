@@ -1,57 +1,65 @@
 import React, { useMemo } from "react";
 import { StyleSheet, View, ViewStyle } from "react-native";
 import Markdown from "react-native-markdown-display";
+import { FONT_FAMILY } from "../constants/Typography";
 import { useTheme } from "../ctx/ThemeContext";
 
 interface FormattedMarkdownProps {
   children: string;
   style?: ViewStyle;
+  compact?: boolean;
 }
 
-export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
-  const { colors, isDark } = useTheme();
+export function FormattedMarkdown({ children, style, compact = false }: FormattedMarkdownProps) {
+  const { colors, scaledFont } = useTheme();
 
   const markdownStyles = useMemo(() => {
+    const bodySize = scaledFont(15);
+    const bodyLineHeight = Math.round(bodySize * 1.48);
+
     return StyleSheet.create({
       body: {
         color: colors.text,
-        fontSize: 15,
-        lineHeight: 23,
+        fontFamily: FONT_FAMILY.regular,
+        fontSize: bodySize,
+        lineHeight: bodyLineHeight,
       },
       heading1: {
         color: colors.primaryText,
-        fontSize: 22,
-        fontWeight: "800",
-        marginTop: 18,
-        marginBottom: 8,
+        fontFamily: FONT_FAMILY.extrabold,
+        fontSize: scaledFont(20),
+        marginTop: compact ? 8 : 16,
+        marginBottom: compact ? 4 : 8,
         letterSpacing: -0.3,
       },
       heading2: {
         color: colors.primaryText,
-        fontSize: 18,
-        fontWeight: "700",
-        marginTop: 16,
-        marginBottom: 8,
+        fontFamily: FONT_FAMILY.bold,
+        fontSize: scaledFont(17),
+        marginTop: compact ? 8 : 14,
+        marginBottom: compact ? 4 : 6,
         letterSpacing: -0.2,
       },
       heading3: {
         color: colors.primaryText,
-        fontSize: 16,
-        fontWeight: "700",
-        marginTop: 14,
-        marginBottom: 6,
+        fontFamily: FONT_FAMILY.bold,
+        fontSize: scaledFont(15),
+        marginTop: compact ? 6 : 12,
+        marginBottom: compact ? 3 : 6,
       },
       paragraph: {
         color: colors.text,
-        marginTop: 4,
-        marginBottom: 8,
-        lineHeight: 22,
+        fontFamily: FONT_FAMILY.regular,
+        marginTop: compact ? 2 : 4,
+        marginBottom: compact ? 6 : 8,
+        lineHeight: bodyLineHeight,
       },
       text: {
         color: colors.text,
       },
       strong: {
-        color: isDark ? "#ffffff" : "#171717",
+        color: colors.text,
+        fontFamily: FONT_FAMILY.extrabold,
         fontWeight: "800",
       },
       em: {
@@ -59,11 +67,11 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
         fontStyle: "italic",
       },
       bullet_list: {
-        marginVertical: 4,
+        marginVertical: compact ? 2 : 4,
       },
       bullet_list_icon: {
         color: colors.primaryText,
-        marginLeft: 4,
+        marginLeft: 2,
         marginRight: 8,
       },
       bullet_list_content: {
@@ -71,17 +79,17 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
         color: colors.text,
       },
       ordered_list: {
-        marginVertical: 4,
+        marginVertical: compact ? 2 : 4,
       },
       ordered_list_icon: {
         color: colors.primaryText,
-        marginLeft: 4,
+        marginLeft: 2,
         marginRight: 8,
       },
       list_item: {
         flexDirection: "row",
         justifyContent: "flex-start",
-        marginVertical: 3,
+        marginVertical: compact ? 2 : 3,
       },
       code_inline: {
         backgroundColor: colors.surfaceSubtle,
@@ -91,7 +99,7 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
         paddingHorizontal: 6,
         paddingVertical: 2,
         borderRadius: 6,
-        fontSize: 13,
+        fontSize: scaledFont(13),
       },
       code_block: {
         backgroundColor: colors.surfaceSubtle,
@@ -123,7 +131,7 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
       hr: {
         backgroundColor: colors.borderSubtle,
         height: 1,
-        marginVertical: 14,
+        marginVertical: 12,
       },
       table: {
         borderWidth: 1,
@@ -148,7 +156,7 @@ export function FormattedMarkdown({ children, style }: FormattedMarkdownProps) {
         textDecorationLine: "underline",
       },
     });
-  }, [colors, isDark]);
+  }, [colors, scaledFont, compact]);
 
   if (!children || typeof children !== "string") {
     return null;

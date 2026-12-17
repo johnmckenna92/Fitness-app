@@ -10,6 +10,15 @@ export const ACTIVE_SHOP_STAPLES_PREFIX = "@active_shop_staples_";
 export const SHOPPING_HISTORY_STORAGE_PREFIX = "@shopping_list_history_v1_";
 export const SHOPPING_CLEARED_SIG_PREFIX = "@shopping_list_cleared_sig_";
 
+let pendingCloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function cancelPendingShoppingListSync(): void {
+  if (pendingCloudSyncTimer) {
+    clearTimeout(pendingCloudSyncTimer);
+    pendingCloudSyncTimer = null;
+  }
+}
+
 export async function getClearedShopSignature(userId?: string): Promise<string | null> {
   if (!userId) return null;
   try {
@@ -264,23 +273,29 @@ export async function saveShoppingList(
   const checkedItems = allItems.filter((it) => it.checked).length;
   const adherenceRate = totalItems > 0 ? Number(((checkedItems / totalItems) * 100).toFixed(2)) : 0;
 
-  // 3. Upsert to Supabase
-  try {
-    await supabase.from("shopping_lists").upsert(
-      {
-        user_id: userId,
-        raw_ingredients: rawIngredients,
-        sections: sections as any,
-        total_items: totalItems,
-        checked_items: checkedItems,
-        adherence_rate: adherenceRate,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" }
-    );
-  } catch (err) {
-    console.warn("[shoppingListService] Cloud upsert skipped/failed:", err);
-  }
+  // 3. Debounced upsert to Supabase (cancelled cleanly on clearShop / signOut)
+  cancelPendingShoppingListSync();
+  pendingCloudSyncTimer = setTimeout(() => {
+    pendingCloudSyncTimer = null;
+    void (async () => {
+      try {
+        await supabase.from("shopping_lists").upsert(
+          {
+            user_id: userId,
+            raw_ingredients: rawIngredients,
+            sections: sections as any,
+            total_items: totalItems,
+            checked_items: checkedItems,
+            adherence_rate: adherenceRate,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" }
+        );
+      } catch (err) {
+        console.warn("[shoppingListService] Cloud upsert skipped/failed:", err);
+      }
+    })();
+  }, 600);
 }
 
 /**
@@ -302,6 +317,7 @@ export async function appendRawIngredients(
  */
 export async function clearShoppingList(userId?: string): Promise<void> {
   if (!userId) return;
+  cancelPendingShoppingListSync();
 
   try {
     const [rawVal, secVal] = await Promise.all([

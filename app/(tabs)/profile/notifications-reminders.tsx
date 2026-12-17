@@ -1,8 +1,9 @@
-import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { router } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { AppText } from "../../../components/ui/AppText";
+import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { useTheme } from "../../../ctx/ThemeContext";
@@ -40,21 +41,15 @@ export default function NotificationsRemindersScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="Notifications & Reminders"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.headerRow}>
-            <View style={[styles.iconCircle, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="notifications-outline" size={18} color={colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={[styles.cardTitle, { color: colors.text }]}>Notifications &amp; Reminders</AppText>
-              <AppText style={[styles.cardSub, { color: colors.textSecondary }]}>
-                Control push alerts and daily meal logging reminders
-              </AppText>
-            </View>
-          </View>
+          <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>ALERTS &amp; REMINDERS</AppText>
 
-          <View style={[styles.row, { borderTopColor: colors.borderSubtle }]}>
+          <View style={[styles.row, { borderTopWidth: 0, paddingTop: 4 }]}>
             <View style={{ flex: 1, marginRight: 12 }}>
               <AppText style={[styles.rowTitle, { color: colors.text }]}>Push Notifications</AppText>
               <AppText style={[styles.rowSub, { color: colors.textSecondary }]}>
@@ -110,6 +105,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   scroll: { padding: 20, gap: 16, paddingBottom: 44 },
   card: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 12 },
+  eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7 },
   headerRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 4 },
   iconCircle: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
   cardTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 16 },

@@ -1,7 +1,8 @@
 import { router } from "expo-router";
 import { ArrowRight, MessageSquare, RefreshCw, Zap } from "lucide-react-native";
 import React, { useMemo } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
+import { AppText as Text } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
@@ -18,7 +19,7 @@ export default function CoachInsightWidget({
   showQuickSwap = true,
   compact = false,
 }: CoachInsightWidgetProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { hasFeature } = useEntitlements();
   const selectedDate = useAppStore((s) => s.selectedDate);
   const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
@@ -44,18 +45,18 @@ export default function CoachInsightWidget({
     if (proteinGap >= 30 && caloriesLeft >= 200) {
       return {
         headline: `Protein Gap: ${proteinGap}g Remaining`,
-        body: `Use Smart Meal Swap or ask Intelligent Coach for a high-protein option under ${caloriesLeft} kcal.`,
+        body: `Use Smart Meal Swap or ask MacroStack Coach for a high-protein option under ${caloriesLeft} kcal.`,
       };
     }
     if (caloriesLeft === 0 && totals.calories > effectiveTargets.calories * 1.15) {
       return {
         headline: "Calorie Ceiling Reached",
-        body: "Tap Intelligent Coach to rebalance tomorrow's macro targets or review meal swaps.",
+        body: "Tap MacroStack Coach to rebalance tomorrow's macro targets or review meal swaps.",
       };
     }
     return {
       headline: "On Pace With Your Blueprint",
-      body: "Need a quick adjustment or dining-out swap? Intelligent Coach is ready.",
+      body: "Need a quick adjustment or dining-out swap? MacroStack Coach is ready.",
     };
   }, [logs.length, proteinGap, caloriesLeft, totals.calories, effectiveTargets.calories, effectiveTargets.protein]);
 
@@ -84,7 +85,7 @@ export default function CoachInsightWidget({
             <Zap size={16} color={colors.primary} />
           </View>
           <Text style={[styles.eyebrow, { color: colors.primaryText }]}>
-            INTELLIGENT COACH
+            MACROSTACK COACH
           </Text>
         </View>
 
@@ -117,8 +118,8 @@ export default function CoachInsightWidget({
           activeOpacity={0.85}
           style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
         >
-          <MessageSquare size={16} color={colors.background} />
-          <Text style={styles.primaryBtnText}>Ask Coach</Text>
+          <MessageSquare size={16} color={colors.onPrimary} />
+          <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>Ask Coach</Text>
         </TouchableOpacity>
 
         {showQuickSwap && (
@@ -212,7 +213,6 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     fontFamily: FONT_FAMILY.extrabold,
     fontSize: 13,
-    color: "#0a0a0a",
   },
   secondaryBtn: {
     flex: 1,

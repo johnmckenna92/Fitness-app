@@ -17,7 +17,7 @@ export function formatTransientEnhancedContext(raw: unknown): string {
 
   if (todaySteps !== null || avgSteps !== null) {
     lines.push(
-      `Steps: today ${todaySteps ?? 0} / goal ${stepGoal ?? 10000} (7d avg ${avgSteps ?? 0}/day)`
+      `Steps (${typeof ctx.local_date === "string" ? ctx.local_date : "today"}): ${todaySteps ?? 0} / goal ${stepGoal ?? 10000} (7d avg ${avgSteps ?? 0}/day)`
     );
   }
   if (avgActive !== null) {
@@ -28,6 +28,16 @@ export function formatTransientEnhancedContext(raw: unknown): string {
   }
   if (sleepLast !== null || sleepAvg !== null) {
     lines.push(`Sleep duration: last night ${sleepLast ?? "n/a"} hrs, 7d avg ${sleepAvg ?? "n/a"} hrs`);
+  }
+
+  if (Array.isArray(ctx.today_workouts) && ctx.today_workouts.length > 0) {
+    const todayLines = ctx.today_workouts.slice(0, 4).map((w: any) => {
+      const type = typeof w?.type === "string" ? w.type.slice(0, 32) : "Workout";
+      const dur = num(w?.duration_min) ?? 0;
+      const kcal = num(w?.active_kcal);
+      return `${type} (${dur} min${kcal ? `, ${kcal} kcal` : ""})`;
+    });
+    lines.push(`Today's workouts: ${todayLines.join("; ")}`);
   }
 
   if (Array.isArray(ctx.workouts_7d) && ctx.workouts_7d.length > 0) {

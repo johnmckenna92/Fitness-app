@@ -1,18 +1,26 @@
 import React, { useState } from 'react';
 import {
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
   ActivityIndicator,
   ScrollView,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BottomSheetModal } from './BottomSheetModal';
+import { AppText as Text } from './ui/AppText';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import { supabase } from '../lib/supabase';
 import { Profile } from '../ctx/AuthContext';
 import { useTheme } from '../ctx/ThemeContext';
+
+import {
+  ActivityLevelDef,
+  calculateMifflinTargets,
+  parseProfileGoals,
+  UK_ACTIVITY_LEVELS,
+} from '../constants/goalsAndActivity';
 
 export interface ActivityLevelOption {
   id: string;
@@ -22,43 +30,15 @@ export interface ActivityLevelOption {
   icon: keyof typeof Ionicons.glyphMap;
 }
 
-export const ACTIVITY_LEVEL_OPTIONS: ActivityLevelOption[] = [
-  {
-    id: 'sedentary',
-    title: 'Sedentary',
-    description: 'Little or no exercise / desk job.',
-    multiplier: 1.2,
-    icon: 'bed-outline',
-  },
-  {
-    id: 'light',
-    title: 'Lightly Active',
-    description: 'Light exercise 1-3 days/week.',
-    multiplier: 1.375,
-    icon: 'walk-outline',
-  },
-  {
-    id: 'active',
-    title: 'Moderately Active',
-    description: 'Moderate exercise 3-5 days/week.',
-    multiplier: 1.55,
-    icon: 'barbell-outline',
-  },
-  {
-    id: 'athlete',
-    title: 'Very Active',
-    description: 'Hard exercise 6-7 days/week.',
-    multiplier: 1.725,
-    icon: 'flame-outline',
-  },
-  {
-    id: 'extra_active',
-    title: 'Extra Active',
-    description: 'Very hard exercise & physical job.',
-    multiplier: 1.9,
-    icon: 'flash-outline',
-  },
-];
+export const ACTIVITY_LEVEL_OPTIONS: ActivityLevelOption[] = UK_ACTIVITY_LEVELS.map(
+  (lvl: ActivityLevelDef) => ({
+    id: lvl.id,
+    title: lvl.title,
+    description: lvl.subtitle,
+    multiplier: lvl.multiplier,
+    icon: lvl.iconName,
+  })
+);
 
 interface ActivityLevelSelectorProps {
   visible: boolean;
@@ -79,38 +59,21 @@ export function recalculateMacrosForActivity(
   profile: Profile | null,
   activityMultiplier: number
 ) {
-  const weightKg = Number(profile?.weight) || 75;
-  const heightCm = Number(profile?.height) || 175;
-  const age = Number(profile?.age) || 30;
-  const sex = (profile?.sex || '').toLowerCase();
-
-  let bmr: number;
-  if (sex === 'male') {
-    bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + 5;
-  } else if (sex === 'female') {
-    bmr = 10 * weightKg + 6.25 * heightCm - 5 * age - 161;
-  } else {
-    bmr = 10 * weightKg + 6.25 * heightCm - 5 * age - 78;
-  }
-
-  let tdee = Math.round(bmr * activityMultiplier);
-
-  const goals = profile?.goals || [];
-  const goalStr = goals.join(' ').toLowerCase();
-
-  if (goalStr.includes('lose') || goalStr.includes('fat')) {
-    tdee = Math.max(1200, tdee - 400);
-  } else if (goalStr.includes('build') || goalStr.includes('muscle') || goalStr.includes('strength')) {
-    tdee = tdee + 300;
-  }
-
-  const protein = Math.round(Math.max(110, Math.min(260, weightKg * 2.0)));
-  const proteinKcal = protein * 4;
-  const fats = Math.round(Math.max(45, (tdee * 0.25) / 9));
-  const fatsKcal = fats * 9;
-  const carbs = Math.round(Math.max(60, (tdee - proteinKcal - fatsKcal) / 4));
-
-  return { calories: tdee, protein, carbs, fats };
+  const { primaryGoal } = parseProfileGoals(profile?.goals);
+  const result = calculateMifflinTargets({
+    weightKg: Number(profile?.weight) || 75,
+    heightCm: Number(profile?.height) || 175,
+    age: Number(profile?.age) || 30,
+    sex: profile?.sex || null,
+    activityMultiplier,
+    primaryGoal,
+  });
+  return {
+    calories: result.calories,
+    protein: result.protein,
+    carbs: result.carbs,
+    fats: result.fats,
+  };
 }
 
 export function ActivityLevelSelector({
@@ -122,7 +85,8 @@ export function ActivityLevelSelector({
   onClose,
   onSuccess,
 }: ActivityLevelSelectorProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const normalizedCurrent = (currentLevel || '').toLowerCase();
@@ -168,12 +132,21 @@ export function ActivityLevelSelector({
   };
   return (
     <BottomSheetModal visible={visible} onClose={onClose}>
-      <View style={[styles.sheetContainer, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
+      <View
+        style={[
+          styles.sheetContainer,
+          {
+            backgroundColor: colors.surface,
+            borderColor: colors.cardBorder,
+            paddingBottom: Math.max(insets.bottom, 16) + 12,
+          },
+        ]}
+      >
         <View style={styles.handleContainer}>
-          <View style={[styles.handleBar, { backgroundColor: isDark ? '#334155' : '#cbd5e1' }]} />
+          <View style={[styles.handleBar, { backgroundColor: colors.border }]} />
         </View>
 
-        <View style={styles.header}>
+        <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
           <View style={styles.headerTitleRow}>
             <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="fitness-outline" size={20} color={colors.primary} />
@@ -188,14 +161,18 @@ export function ActivityLevelSelector({
 
           <TouchableOpacity
             onPress={onClose}
-            style={[styles.closeButton, { backgroundColor: isDark ? '#262626' : '#f1f5f9' }]}
+            style={[styles.closeButton, { backgroundColor: colors.surfaceSubtle }]}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
             <Ionicons name="close" size={18} color={colors.textSecondary} />
           </TouchableOpacity>
         </View>
 
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.listContent}>
+        <ScrollView
+          style={styles.listScroll}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={styles.listContent}
+        >
           {ACTIVITY_LEVEL_OPTIONS.map((item) => {
             const isSelected = normalizedCurrent === item.id ||
               (normalizedCurrent === 'moderately active' && item.id === 'active') ||
@@ -208,9 +185,7 @@ export function ActivityLevelSelector({
                 style={[
                   styles.optionCard,
                   {
-                    backgroundColor: isSelected
-                      ? colors.primarySoft
-                      : (isDark ? colors.background : '#f8fafc'),
+                    backgroundColor: isSelected ? colors.primarySoft : colors.surfaceSubtle,
                     borderColor: isSelected ? colors.primary : colors.borderSubtle,
                   },
                 ]}
@@ -219,11 +194,11 @@ export function ActivityLevelSelector({
                 activeOpacity={0.7}
               >
                 <View style={styles.optionLeft}>
-                  <View style={[styles.optionIconBox, { backgroundColor: isSelected ? colors.primary : (isDark ? '#262626' : '#e2e8f0') }]}>
-                    <Ionicons name={item.icon} size={20} color={isSelected ? '#ffffff' : colors.textSecondary} />
+                  <View style={[styles.optionIconBox, { backgroundColor: isSelected ? colors.primary : colors.card }]}>
+                    <Ionicons name={item.icon} size={20} color={isSelected ? colors.onPrimary : colors.textSecondary} />
                   </View>
                   <View style={styles.optionTextContainer}>
-                    <Text style={[styles.optionTitle, { color: isSelected ? colors.primary : colors.text }]}>
+                    <Text style={[styles.optionTitle, { color: isSelected ? colors.primaryText : colors.text }]}>
                       {item.title}
                     </Text>
                     <Text style={[styles.optionDesc, { color: colors.textSecondary }]}>
@@ -237,7 +212,7 @@ export function ActivityLevelSelector({
                     <ActivityIndicator size="small" color={colors.primary} />
                   ) : isSelected ? (
                     <View style={[styles.checkCircle, { backgroundColor: colors.primary }]}>
-                      <Ionicons name="checkmark" size={14} color="#ffffff" />
+                      <Ionicons name="checkmark" size={14} color={colors.onPrimary} />
                     </View>
                   ) : (
                     <View style={[styles.unselectedRing, { borderColor: colors.border }]} />
@@ -264,12 +239,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     paddingTop: 12,
     paddingHorizontal: 20,
-    paddingBottom: 36,
-    maxHeight: '85%',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
+    maxHeight: '88%',
     elevation: 20,
   },
   handleContainer: {
@@ -320,6 +290,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginLeft: 8,
+  },
+  listScroll: {
+    flexShrink: 1,
   },
   listContent: {
     gap: 10,

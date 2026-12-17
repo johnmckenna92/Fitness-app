@@ -1,32 +1,34 @@
-import React, { createContext, useContext, useState } from 'react';
-import { HeightInputState, WeightInputState } from '../utils/conversions';
+import React, { createContext, useContext, useState } from "react";
+import { FocusAreaOption, PrimaryNutritionGoal } from "../constants/goalsAndActivity";
+import { HeightInputState, WeightInputState } from "../utils/conversions";
 
-export type ActivityLevel = 'sedentary' | 'light' | 'active' | 'athlete' | '';
-export type SexOption = 'male' | 'female' | 'other' | '';
+export type ActivityLevel = "sedentary" | "light" | "active" | "athlete" | "";
+export type SexOption = "male" | "female" | "other" | "";
 
 export interface OnboardingData {
-  // Step 1: Identity
+  // Step 1: Basics & Goals
   firstName: string;
-  lastName: string;
   age: string;
   sex: SexOption;
-  avatarUrl: string;
+  primaryGoal: PrimaryNutritionGoal;
+  focusAreas: FocusAreaOption[];
 
-  // Step 2: Metrics
+  // Step 2: Body Metrics, Activity & Training Days
   heightState: HeightInputState;
   weightState: WeightInputState;
   activityLevel: ActivityLevel;
+  trainingDays: number[];
 
-  // Step 3: Nutrition & PT Plan
-  goals: string[];
+  // Step 3: Dietary & Allergens
   dietaryPreferences: string[];
   hardExclusions: string[];
+
+  // Step 4: Targets
   targetCalories: string;
   targetProtein: string;
   targetCarbs: string;
   targetFats: string;
   mealsPerDay: string;
-  ptNotes: string;
 }
 
 interface OnboardingContextValue {
@@ -36,33 +38,32 @@ interface OnboardingContextValue {
 }
 
 const initialData: OnboardingData = {
-  firstName: '',
-  lastName: '',
-  age: '',
-  sex: '',
-  avatarUrl: '',
+  firstName: "",
+  age: "",
+  sex: "",
+  primaryGoal: "Maintain & Perform",
+  focusAreas: [],
   heightState: {
-    unit: 'ft',
-    cm: '',
-    feet: '5',
-    inches: '10',
+    unit: "ft",
+    cm: "",
+    feet: "5",
+    inches: "10",
   },
   weightState: {
-    unit: 'st',
-    value: '',
-    stone: '11',
-    pounds: '4',
+    unit: "st",
+    value: "",
+    stone: "11",
+    pounds: "4",
   },
-  activityLevel: 'active',
-  goals: ['Build Muscle'],
+  activityLevel: "active",
+  trainingDays: [1, 3, 5],
   dietaryPreferences: [],
   hardExclusions: [],
-  targetCalories: '',
-  targetProtein: '',
-  targetCarbs: '',
-  targetFats: '',
-  mealsPerDay: '4',
-  ptNotes: '',
+  targetCalories: "",
+  targetProtein: "",
+  targetCarbs: "",
+  targetFats: "",
+  mealsPerDay: "4",
 };
 
 const OnboardingContext = createContext<OnboardingContextValue | null>(null);

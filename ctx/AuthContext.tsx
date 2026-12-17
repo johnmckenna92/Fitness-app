@@ -8,6 +8,7 @@ import { getIsIntentionalBackground } from '../utils/intentionalBackground';
 import { getEffectiveTier } from '../utils/entitlements';
 import { useAppStore } from '../store/useAppStore';
 import { resetRecipeServiceMemory } from '../services/recipeService';
+import { cancelPendingShoppingListSync } from '../services/shoppingListService';
 import { clearLocalHealthStore } from '../services/localHealthStore';
 import { Image } from 'expo-image';
 import { buildAvatarCacheKey, getSecureAvatarUrl } from '../lib/storage';
@@ -31,6 +32,7 @@ const USER_SCOPED_KEY_PREFIXES = [
   '@taste_calibration_state_',
   '@weekly_recipes_added_',
   '@ai_coach_sessions_v2',
+  '@coach_response_mode_v1_',
   '@macrostack_rolling_activity_v1',
   '@daily_swipes_',
   '@local_device_steps_',
@@ -38,6 +40,7 @@ const USER_SCOPED_KEY_PREFIXES = [
   '@bookmarked_recipes_',
   '@weigh_in_schedule_',
   '@meal_plan_cache_',
+  '@saved_meal_plan_templates_v1_',
   '@daily_meal_instance_',
   '@active_shop_staples_',
 ];
@@ -50,6 +53,8 @@ export interface TrainerProfile {
   credentials?: string[] | null;
   certification_links?: Array<{ label?: string; url?: string }> | null;
   protocol_notes?: string | null;
+  coach_check_in_days?: number[] | null;
+  coach_working_hours?: string | null;
   role?: string | null;
 }
 
@@ -194,7 +199,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const backgroundedAtRef = useRef<number | null>(null);
   const hydrationIdRef = useRef(0);
   const sessionUserIdRef = useRef<string | null>(null);
-  sessionUserIdRef.current = session?.user?.id ?? null;
+  useEffect(() => {
+    sessionUserIdRef.current = session?.user?.id ?? null;
+  }, [session?.user?.id]);
 
   const withTimeout = <T,>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> =>
     Promise.race([
@@ -209,10 +216,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   const fetchProfileWithFallback = async (userId: string) => {
+    const trainerSelect =
+      'id, full_name, avatar_url, trainer_bio, credentials, certification_links, protocol_notes, coach_check_in_days, coach_working_hours, role';
     const { data, error } = await withTimeout(
       supabase
         .from('profiles')
-        .select('*, trainer:profiles!trainer_id(id, full_name, avatar_url, trainer_bio, credentials, certification_links, protocol_notes, role)')
+        .select(`*, trainer:profiles!trainer_id(${trainerSelect})`)
         .eq('id', userId)
         .single(),
       10000,
@@ -220,9 +229,33 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     );
 
     if (!error && data) {
-      const unwrappedTrainer = Array.isArray((data as any)?.trainer)
+      let unwrappedTrainer = Array.isArray((data as any)?.trainer)
         ? (data as any).trainer[0]
         : (data as any)?.trainer;
+
+      if (
+        !unwrappedTrainer &&
+        (data as any)?.trainer_id &&
+        (data as any)?.client_state !== 'deactivated'
+      ) {
+        try {
+          const { data: fallbackTrainer } = await withTimeout(
+            supabase
+              .from('profiles')
+              .select(trainerSelect)
+              .eq('id', (data as any).trainer_id)
+              .maybeSingle(),
+            6000,
+            'fetchTrainerFallback'
+          );
+          if (fallbackTrainer) {
+            unwrappedTrainer = fallbackTrainer;
+          }
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+
       const rawUserAvatar = (data as any)?.avatar_url as string | null | undefined;
       const rawTrainerAvatar = (unwrappedTrainer as any)?.avatar_url as string | null | undefined;
 
@@ -328,8 +361,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const signOut = useCallback(async () => {
     const prevUserId = sessionUserIdRef.current;
 
-    // 1. Cancel any pending debounced recipe/swipe syncs in memory
+    // 1. Cancel any pending debounced recipe/swipe & shopping list syncs in memory
     resetRecipeServiceMemory();
+    cancelPendingShoppingListSync();
 
     // 2. Purge all user-scoped AsyncStorage keys while preserving global device preferences
     try {

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
-import { Lock } from "lucide-react-native";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { ChevronLeft, ChevronRight, Lock } from "lucide-react-native";
 import React, { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,11 +9,12 @@ import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
-import { fetchWeeklyReportsHistory, WeeklyReportRow } from "../services/weeklyReportService";
+import { fetchWeeklyReportsHistory, formatUkWeekRange, WeeklyReportRow } from "../services/weeklyReportService";
 import { getRollingActivityCache } from "../utils/dynamicActivity";
 
 export default function WeeklyReportScreen() {
   const insets = useSafeAreaInsets();
+  const { weekStart } = useLocalSearchParams<{ weekStart?: string }>();
   const { profile } = useAuth();
   const { colors, isDark } = useTheme();
   const { hasProAccess, shouldShowPaywall } = useEntitlements();
@@ -35,6 +36,12 @@ export default function WeeklyReportScreen() {
         .then(([rows, activityCache]) => {
           if (!active) return;
           setReports(rows);
+          if (typeof weekStart === "string" && weekStart.trim().length > 0) {
+            const matchedIdx = rows.findIndex((r) => r.week_start_date === weekStart.trim());
+            setSelectedIndex(matchedIdx >= 0 ? matchedIdx : 0);
+          } else {
+            setSelectedIndex(0);
+          }
           const stepsMap: Record<string, number> = {};
           for (const [d, sample] of Object.entries(activityCache.days || {})) {
             stepsMap[d] = sample.steps;
@@ -47,7 +54,7 @@ export default function WeeklyReportScreen() {
       return () => {
         active = false;
       };
-    }, [profile])
+    }, [profile, weekStart])
   );
 
   const report = reports[selectedIndex] ?? null;
@@ -101,40 +108,75 @@ export default function WeeklyReportScreen() {
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollBody, { paddingBottom: Math.max(insets.bottom, 20) + 20 }]}>
-          {reports.length > 1 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.weekPills}>
-              {reports.map((item, idx) => {
-                const active = idx === selectedIndex;
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    onPress={() => setSelectedIndex(idx)}
-                    style={[styles.weekPill, { backgroundColor: colors.card, borderColor: active ? colors.primary : colors.cardBorder }, active && { backgroundColor: colors.primary }]}
-                  >
-                    <Text style={[styles.weekPillText, { color: active ? (isDark ? colors.background : colors.surface) : colors.textSecondary }]}>
-                      Week of {item.week_start_date}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => router.push("/monthly-review" as any)}
+            style={[styles.weekNavBar, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.kpiLabel, { color: colors.primaryText }]}>MONTHLY STATEMENT</Text>
+              <Text style={[styles.summaryText, { color: colors.text }]}>Open Monthly MacroStack Review</Text>
+            </View>
+            <ChevronRight size={16} color={colors.primaryText} />
+          </TouchableOpacity>
+          <View style={[styles.weekNavBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <TouchableOpacity
+              onPress={() => setSelectedIndex((idx) => Math.min(reports.length - 1, idx + 1))}
+              disabled={selectedIndex >= reports.length - 1}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Previous week"
+              style={[
+                styles.weekNavBtn,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.borderSubtle,
+                  opacity: selectedIndex >= reports.length - 1 ? 0.35 : 1,
+                },
+              ]}
+            >
+              <ChevronLeft size={16} color={colors.text} />
+            </TouchableOpacity>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+              style={[styles.weekRangeText, { color: colors.text }]}
+            >
+              {formatUkWeekRange(report.week_start_date)}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setSelectedIndex((idx) => Math.max(0, idx - 1))}
+              disabled={selectedIndex <= 0}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Next week"
+              style={[
+                styles.weekNavBtn,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.borderSubtle,
+                  opacity: selectedIndex <= 0 ? 0.35 : 1,
+                },
+              ]}
+            >
+              <ChevronRight size={16} color={colors.text} />
+            </TouchableOpacity>
+          </View>
           <View style={styles.kpiGrid}>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG CALORIES</Text>
-              <Text style={[styles.kpiValue, { color: colors.text }]}>{report.avg_calories.toLocaleString()} kcal</Text>
+              <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG CALORIES</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{report.avg_calories.toLocaleString()} kcal</Text>
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG PROTEIN</Text>
-              <Text style={[styles.kpiValue, { color: colors.primaryText }]}>{report.avg_protein} g</Text>
+              <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG PROTEIN</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.primaryText }]}>{report.avg_protein} g</Text>
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG STEPS</Text>
-              <Text style={[styles.kpiValue, { color: colors.text }]}>{effectiveAvgSteps > 0 ? effectiveAvgSteps.toLocaleString() : "—"}</Text>
+              <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG STEPS</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{effectiveAvgSteps > 0 ? effectiveAvgSteps.toLocaleString() : "—"}</Text>
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.kpiLabel, { color: colors.textMuted }]}>WEIGHT DELTA</Text>
-              <Text style={[styles.kpiValue, { color: colors.text }]}>{weightDeltaLabel}</Text>
+              <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>WEIGHT DELTA</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{weightDeltaLabel}</Text>
             </View>
           </View>
           <View style={[styles.summaryBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -148,7 +190,7 @@ export default function WeeklyReportScreen() {
               </View>
               <Text style={[styles.lockedTitle, { color: colors.text }]}>Unlock Deeper Weekly Trend Graphs</Text>
               <Text style={[styles.lockedSub, { color: colors.textSecondary }]}>
-                Upgrade to Pro or Athlete to inspect weight vs. calorie curves, macro consistency, and daily step trends.
+                Upgrade to Pro to inspect weight vs. calorie curves, macro consistency, and daily step trends.
               </Text>
               <View style={styles.blurredPreviewRow}>
                 {[42, 68, 55, 82, 74, 90, 65].map((h, i) => (
@@ -236,8 +278,8 @@ function WeeklyTrendCharts({
             const pct = Math.min(100, Math.round((d.calories / maxCal) * 100));
             return (
               <View key={`cal-${d.date}`} style={styles.barCol}>
-                <View style={[styles.barTrack, { backgroundColor: isDark ? colors.background : "#f1f5f9" }]}>
-                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.calories > 0 ? colors.primary : colors.surfaceSubtle }]} />
+                <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.calories > 0 ? colors.primary : colors.borderSubtle }]} />
                 </View>
                 <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
               </View>
@@ -253,8 +295,8 @@ function WeeklyTrendCharts({
             const pct = Math.min(100, Math.round((d.protein / maxPro) * 100));
             return (
               <View key={`pro-${d.date}`} style={styles.barCol}>
-                <View style={[styles.barTrack, { backgroundColor: isDark ? colors.background : "#f1f5f9" }]}>
-                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.protein >= targetProtein * 0.9 ? colors.primary : "#38bdf8" }]} />
+                <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.protein >= targetProtein * 0.9 ? colors.primary : colors.primaryLight }]} />
                 </View>
                 <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
               </View>
@@ -271,8 +313,8 @@ function WeeklyTrendCharts({
             const pct = Math.min(100, Math.round((s / maxSteps) * 100));
             return (
               <View key={`stp-${d.date}`} style={styles.barCol}>
-                <View style={[styles.barTrack, { backgroundColor: isDark ? colors.background : "#f1f5f9" }]}>
-                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: s >= stepGoal ? colors.primary : "#f59e0b" }]} />
+                <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: s >= stepGoal ? colors.primary : colors.warning }]} />
                 </View>
                 <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
               </View>
@@ -293,15 +335,15 @@ const styles = StyleSheet.create({
   centerBox: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 8 },
   emptyTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18 },
   emptySub: { fontFamily: FONT_FAMILY.regular, fontSize: 14, textAlign: "center", lineHeight: 20 },
-  scrollBody: { padding: 16, gap: 14 },
-  weekPills: { gap: 8, paddingBottom: 4 },
-  weekPill: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
-  weekPillText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  scrollBody: { padding: 16, gap: 12 },
+  weekNavBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 14, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8, gap: 8 },
+  weekNavBtn: { width: 32, height: 32, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  weekRangeText: { flex: 1, textAlign: "center", fontFamily: FONT_FAMILY.bold, fontSize: 13.5, fontVariant: ["tabular-nums"] },
   kpiGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  kpiCard: { width: "48%", borderRadius: 16, borderWidth: 1, padding: 14, gap: 4 },
+  kpiCard: { flexBasis: "47%", flexGrow: 1, borderRadius: 16, borderWidth: 1, padding: 13, gap: 4 },
   kpiLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
-  kpiValue: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18, fontVariant: ["tabular-nums"] },
-  summaryBar: { borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  kpiValue: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17, fontVariant: ["tabular-nums"] },
+  summaryBar: { borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 12, flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 6 },
   summaryText: { fontFamily: FONT_FAMILY.semibold, fontSize: 13 },
   summaryAdherence: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
   lockedCard: { borderRadius: 20, borderWidth: 1, padding: 20, alignItems: "center", gap: 10 },

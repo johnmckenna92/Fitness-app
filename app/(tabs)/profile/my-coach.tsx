@@ -7,6 +7,7 @@ import Toast from "react-native-toast-message";
 import { showAppAlert } from "../../../components/CustomAlert";
 import { validateHttpsCertUrl } from "../../../components/profile/CoachBioModal";
 import { AppText } from "../../../components/ui/AppText";
+import { ScreenHeader } from "../../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../../constants/Typography";
 import { useAuth } from "../../../ctx/AuthContext";
@@ -60,19 +61,25 @@ export default function MyCoachScreen() {
 
   if (!isActiveTrainerLinked || !trainer) {
     return (
-      <View style={[styles.emptyWrap, { backgroundColor: colors.background }]}>
-        <Ionicons name="person-outline" size={38} color={colors.textMuted} />
-        <AppText style={[styles.emptyTitle, { color: colors.text }]}>No Active Coach Linked</AppText>
-        <AppText style={[styles.emptySub, { color: colors.textSecondary }]}>
-          Link with a coach using an invite code to view their bio, credentials, and protocol notes here.
-        </AppText>
-        <TouchableOpacity
-          onPress={() => router.replace("/(tabs)/profile/link-coach" as any)}
-          activeOpacity={0.85}
-          style={[styles.linkCtaBtn, { backgroundColor: colors.primary }]}
-        >
-          <AppText style={[styles.linkCtaText, { color: colors.onPrimary }]}>Link a Coach</AppText>
-        </TouchableOpacity>
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <ScreenHeader
+          title="My Coach"
+          onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+        />
+        <View style={[styles.emptyWrap, { backgroundColor: colors.background }]}>
+          <Ionicons name="person-outline" size={38} color={colors.textMuted} />
+          <AppText style={[styles.emptyTitle, { color: colors.text }]}>No Active Coach Linked</AppText>
+          <AppText style={[styles.emptySub, { color: colors.textSecondary }]}>
+            Link with a coach using an invite code to view their bio, credentials, and protocol notes here.
+          </AppText>
+          <TouchableOpacity
+            onPress={() => router.replace("/(tabs)/profile/link-coach" as any)}
+            activeOpacity={0.85}
+            style={[styles.linkCtaBtn, { backgroundColor: colors.primary }]}
+          >
+            <AppText style={[styles.linkCtaText, { color: colors.onPrimary }]}>Link a Coach</AppText>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -88,6 +95,10 @@ export default function MyCoachScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="My Coach"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
+      />
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           {avatarUri ? (
@@ -113,6 +124,14 @@ export default function MyCoachScreen() {
             <AppText style={[styles.badgeText, { color: colors.primaryText }]}>VERIFIED COACH</AppText>
           </View>
           <AppText style={[styles.name, { color: colors.text }]}>{trainer.full_name || "Coach"}</AppText>
+          <TouchableOpacity
+            onPress={() => router.push("/coach-hub" as any)}
+            activeOpacity={0.85}
+            style={[styles.hubBtn, { backgroundColor: colors.primary }]}
+          >
+            <Ionicons name="folder-open-outline" size={16} color={colors.onPrimary} />
+            <AppText style={[styles.hubBtnText, { color: colors.onPrimary }]}>Open Coach Hub</AppText>
+          </TouchableOpacity>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -192,6 +211,8 @@ const styles = StyleSheet.create({
   bodyText: { fontFamily: FONT_FAMILY.regular, fontSize: 14, lineHeight: 20 },
   certLinkBtn: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
   certLinkText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  hubBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 18, height: 42, borderRadius: 12, marginTop: 6 },
+  hubBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
   unlinkBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 48, borderRadius: 14, borderWidth: 1 },
   unlinkBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
 });

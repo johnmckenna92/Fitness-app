@@ -1,66 +1,81 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { Activity, Flame, Footprints, Heart, Moon, Plus, RefreshCw, Shield, Trash2 } from "lucide-react-native";
-import React, { useCallback, useEffect, useState } from "react";
+import { Activity, ChevronLeft, ChevronRight, Flame, Footprints, Heart, Moon, Plus, RefreshCw, Shield, Trash2, X } from "lucide-react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
-  Switch,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { showAppAlert } from "../components/CustomAlert";
 import { AppText as Text } from "../components/ui/AppText";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
-import { BottomSheetModal } from "../components/BottomSheetModal";
-import { showAppAlert } from "../components/CustomAlert";
-import { ConsentDisclosureModal, HealthConsentMode } from "../components/health/ConsentDisclosureModal";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
-import { useEntitlements } from "../hooks/useEntitlements";
-import { supabase } from "../lib/supabase";
+import { getLocalDateString, parseLocalDateString } from "../services/dailyLogsService";
 import {
   deleteManualWorkout,
+  getDailyMetricsByDate,
   getDailyMetricsRange,
+  getWorkoutsForDate,
   getWorkoutsRange,
   insertManualWorkout,
   LocalDailyHealthRow,
   LocalWorkoutRow,
+  toLocalHealthDateKey,
 } from "../services/localHealthStore";
+import { useAppStore } from "../store/useAppStore";
+import { syncDailyActivitySummariesIfConsented } from "../utils/healthSync";
 import {
-  deleteSharedDailyActivitySummaries,
-  syncDailyActivitySummariesIfConsented,
-} from "../utils/healthSync";
-import {
-  openWearablePermissionsSettings,
+  fetchLiveWearableData,
+  requestAllHealthConnectPermissions,
   syncFullHealthConnectToLocalStore,
+  WearableSyncStatus,
 } from "../utils/wearableSync";
 
 const WORKOUT_TYPES = ["Strength", "Running", "Cycling", "Walking", "HIIT", "Mobility"];
 
+function formatMovementDateLabel(dateStr: string, todayStr: string): string {
+  const parsed = parseLocalDateString(dateStr);
+  const formatted = parsed.toLocaleDateString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  return dateStr === todayStr ? `Today · ${formatted}` : formatted;
+}
+
 export default function MovementActivityScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { profile, refreshProfile } = useAuth();
+  const { profile } = useAuth();
   const { colors, isDark } = useTheme();
-  const { isActiveTrainerLinked } = useEntitlements();
+
+  const todayStr = getLocalDateString();
+  const [viewDate, setViewDate] = useState<string>(() => useAppStore.getState().selectedDate || getLocalDateString());
+  const localSteps = useAppStore((s) => s.localSteps);
+  const dailyStepsByDate = useAppStore((s) => s.dailyStepsByDate);
+  const isToday = viewDate === todayStr;
 
   const userId = profile?.id || "";
-  const [dailyRows, setDailyRows] = useState<LocalDailyHealthRow[]>([]);
-  const [workouts, setWorkouts] = useState<LocalWorkoutRow[]>([]);
+  const [selectedRow, setSelectedRow] = useState<LocalDailyHealthRow | null>(null);
+  const [dayWorkouts, setDayWorkouts] = useState<LocalWorkoutRow[]>([]);
+  const [weeklyRows, setWeeklyRows] = useState<LocalDailyHealthRow[]>([]);
+  const [weeklyWorkouts, setWeeklyWorkouts] = useState<LocalWorkoutRow[]>([]);
   const [syncing, setSyncing] = useState(false);
+  const [sdkStatus, setSdkStatus] = useState<WearableSyncStatus | null>(null);
+  const [connectingHealth, setConnectingHealth] = useState(false);
 
-  const [enhancedContext, setEnhancedContext] = useState<boolean>(
-    Boolean((profile as any)?.enhanced_coach_context_enabled)
-  );
-  const [shareWithCoach, setShareWithCoach] = useState<boolean>(
-    Boolean((profile as any)?.share_activity_with_coach)
-  );
-  const [disclosureMode, setDisclosureMode] = useState<HealthConsentMode | null>(null);
+  const shareWithCoach = Boolean((profile as any)?.share_activity_with_coach);
 
   const [workoutSheetOpen, setWorkoutSheetOpen] = useState(false);
   const [wType, setWType] = useState("Strength");
@@ -68,28 +83,58 @@ export default function MovementActivityScreen() {
   const [wDuration, setWDuration] = useState("45");
   const [wKcal, setWKcal] = useState("280");
   const [wAvgHr, setWAvgHr] = useState("");
+  const [isSavingWorkout, setIsSavingWorkout] = useState(false);
 
   const loadLocal = useCallback(async () => {
     if (!userId) return;
-    const [d, w] = await Promise.all([getDailyMetricsRange(userId, 14), getWorkoutsRange(userId, 14)]);
-    setDailyRows(d);
-    setWorkouts(w);
-  }, [userId]);
+    const [dayMetric, dayW, dRange, wRange] = await Promise.all([
+      getDailyMetricsByDate(userId, viewDate),
+      getWorkoutsForDate(userId, viewDate),
+      getDailyMetricsRange(userId, 7),
+      getWorkoutsRange(userId, 7),
+    ]);
+    setSelectedRow(dayMetric);
+    setDayWorkouts(dayW);
+    setWeeklyRows(dRange);
+    setWeeklyWorkouts(wRange);
+  }, [userId, viewDate]);
 
   useEffect(() => {
-    void loadLocal();
-  }, [loadLocal]);
+    if (!userId) return;
+    let active = true;
+    void Promise.all([
+      getDailyMetricsByDate(userId, viewDate),
+      getWorkoutsForDate(userId, viewDate),
+      getDailyMetricsRange(userId, 7),
+      getWorkoutsRange(userId, 7),
+    ]).then(([dayMetric, dayW, dRange, wRange]) => {
+      if (!active) return;
+      setSelectedRow(dayMetric);
+      setDayWorkouts(dayW);
+      setWeeklyRows(dRange);
+      setWeeklyWorkouts(wRange);
+    });
+    return () => {
+      active = false;
+    };
+  }, [userId, viewDate]);
 
   useEffect(() => {
-    setEnhancedContext(Boolean((profile as any)?.enhanced_coach_context_enabled));
-    setShareWithCoach(Boolean((profile as any)?.share_activity_with_coach));
-  }, [profile]);
+    let active = true;
+    void fetchLiveWearableData({ interactive: false }).then((res) => {
+      if (active) setSdkStatus(res.status);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSyncNow = async (interactive: boolean) => {
     if (!userId || syncing) return;
     setSyncing(true);
     try {
       const res = await syncFullHealthConnectToLocalStore(userId, { interactive, days: 14 });
+      setSdkStatus(res.status);
       await loadLocal();
       if (shareWithCoach && profile) {
         await syncDailyActivitySummariesIfConsented(userId, profile as any);
@@ -104,97 +149,128 @@ export default function MovementActivityScreen() {
     }
   };
 
-
-  const updateConsent = async (mode: HealthConsentMode, nextVal: boolean) => {
-    if (!userId) return;
-    const nowIso = new Date().toISOString();
-    const patch =
-      mode === "enhanced_context"
-        ? {
-            enhanced_coach_context_enabled: nextVal,
-            enhanced_coach_context_consented_at: nextVal ? nowIso : null,
-          }
-        : {
-            share_activity_with_coach: nextVal,
-            share_activity_with_coach_consented_at: nextVal ? nowIso : null,
-          };
-
-    const { error } = await supabase.from("profiles").update(patch as any).eq("id", userId);
-    if (error) {
-      Toast.show({ type: "error", text1: "Update Failed", text2: error.message });
-      return;
-    }
-
-    if (mode === "enhanced_context") {
-      setEnhancedContext(nextVal);
-    } else {
-      setShareWithCoach(nextVal);
-      if (nextVal) {
-        await syncDailyActivitySummariesIfConsented(userId, { ...(profile as any), share_activity_with_coach: true });
+  const handleConnectHealth = async () => {
+    if (connectingHealth) return;
+    setConnectingHealth(true);
+    try {
+      const granted = await requestAllHealthConnectPermissions();
+      if (granted && userId) {
+        const res = await syncFullHealthConnectToLocalStore(userId, { interactive: false, days: 14 });
+        setSdkStatus(res.status);
+        await loadLocal();
+        triggerSaveTick();
+      } else {
+        const check = await fetchLiveWearableData({ interactive: false });
+        setSdkStatus(check.status);
+        Toast.show({
+          type: "info",
+          text1: "Permissions Needed",
+          text2: "Open Health Connect Settings if the prompt did not appear.",
+        });
       }
+    } finally {
+      setConnectingHealth(false);
     }
-    await refreshProfile();
   };
 
-  const handleToggleEnhanced = (nextVal: boolean) => {
-    if (nextVal) setDisclosureMode("enhanced_context");
-    else void updateConsent("enhanced_context", false);
-  };
+  const parsedDuration = parseInt(wDuration.trim(), 10);
+  const parsedKcal = wKcal.trim() === "" ? 0 : parseInt(wKcal.trim(), 10);
+  const parsedHr = wAvgHr.trim() === "" ? null : parseInt(wAvgHr.trim(), 10);
 
-  const handleToggleCoachShare = (nextVal: boolean) => {
-    if (nextVal) setDisclosureMode("coach_share");
-    else void updateConsent("coach_share", false);
-  };
-
-  const handleDeleteCloudSummaries = () => {
-    if (!userId) return;
-    showAppAlert(
-      "Delete Shared Activity Summaries?",
-      "This permanently removes all daily activity rollups previously shared with your coach. Your local device history remains intact.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Delete Cloud Summaries",
-          style: "destructive",
-          onPress: async () => {
-            const ok = await deleteSharedDailyActivitySummaries(userId);
-            if (ok) {
-              triggerSaveTick();
-            }
-          },
-        },
-      ]
-    );
-  };
+  const isDurationValid = Number.isFinite(parsedDuration) && parsedDuration >= 1 && parsedDuration <= 600;
+  const isKcalValid = Number.isFinite(parsedKcal) && parsedKcal >= 0 && parsedKcal <= 5000;
+  const isHrValid = parsedHr === null || (Number.isFinite(parsedHr) && parsedHr >= 30 && parsedHr <= 230);
+  const isWorkoutFormValid = isDurationValid && isKcalValid && isHrValid;
 
   const handleSaveWorkout = async () => {
-    if (!userId) return;
-    const dur = Math.max(1, parseInt(wDuration, 10) || 45);
-    const kcal = wKcal ? parseInt(wKcal, 10) || null : null;
-    const hr = wAvgHr ? parseInt(wAvgHr, 10) || null : null;
-    const created = await insertManualWorkout(userId, {
-      exercise_type: wType,
-      title: wTitle.trim() || `${wType} Session`,
-      duration_minutes: dur,
-      active_kcal: kcal,
-      avg_hr_bpm: hr,
-    });
-    if (created) {
-      setWorkoutSheetOpen(false);
-      setWTitle("");
-      await loadLocal();
-      if (shareWithCoach && profile) {
-        await syncDailyActivitySummariesIfConsented(userId, profile as any);
+    if (!userId || !isWorkoutFormValid || isSavingWorkout) return;
+    setIsSavingWorkout(true);
+    try {
+      const created = await insertManualWorkout(userId, {
+        exercise_type: wType,
+        title: wTitle.trim() || `${wType} Session`,
+        duration_minutes: parsedDuration,
+        active_kcal: wKcal.trim() === "" ? null : parsedKcal,
+        avg_hr_bpm: parsedHr,
+        dateStr: viewDate,
+      });
+      if (created) {
+        setWorkoutSheetOpen(false);
+        setWTitle("");
+        await loadLocal();
+        if (shareWithCoach && profile) {
+          await syncDailyActivitySummariesIfConsented(userId, profile as any);
+        }
+        triggerSaveTick();
       }
-      triggerSaveTick();
+    } finally {
+      setIsSavingWorkout(false);
     }
   };
 
-  const latest = dailyRows[0];
+  const shiftViewDate = (deltaDays: number) => {
+    const parsed = parseLocalDateString(viewDate);
+    parsed.setDate(parsed.getDate() + deltaDays);
+    const nextStr = getLocalDateString(parsed);
+    if (nextStr > todayStr) return;
+    setViewDate(nextStr);
+  };
+
   const stepGoal = profile?.step_goal ?? 10000;
-  const todaySteps = latest?.steps ?? 0;
-  const pct = Math.min(100, Math.round((todaySteps / Math.max(1, stepGoal)) * 100));
-  const sleepHrs = latest?.sleep_minutes ? (latest.sleep_minutes / 60).toFixed(1) : "—";
+  const daySteps = isToday
+    ? Math.max(selectedRow?.steps ?? 0, localSteps)
+    : Math.max(selectedRow?.steps ?? 0, dailyStepsByDate[viewDate] ?? 0);
+  const pct = Math.min(100, Math.round((daySteps / Math.max(1, stepGoal)) * 100));
+  const sleepHrs = selectedRow?.sleep_minutes ? (selectedRow.sleep_minutes / 60).toFixed(1) : "—";
+
+  const dayManualKcal = useMemo(
+    () =>
+      dayWorkouts
+        .filter((w) => w.source === "manual")
+        .reduce((sum, w) => sum + (Number(w.active_kcal) || 0), 0),
+    [dayWorkouts]
+  );
+  const displayDayActiveKcal = (selectedRow?.active_kcal ?? 0) + dayManualKcal;
+  const formattedShortViewDate = useMemo(
+    () =>
+      parseLocalDateString(viewDate).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+      }),
+    [viewDate]
+  );
+
+  const weeklySummary = useMemo(() => {
+    const stepDays = weeklyRows.filter((r) => r.steps > 0);
+    const avgSteps =
+      stepDays.length > 0
+        ? Math.round(stepDays.reduce((s, r) => s + r.steps, 0) / stepDays.length)
+        : 0;
+    const activeByDate = new Map<string, number>();
+    for (const r of weeklyRows) {
+      if ((r.active_kcal || 0) > 0) {
+        activeByDate.set(r.date, (activeByDate.get(r.date) ?? 0) + r.active_kcal);
+      }
+    }
+    for (const w of weeklyWorkouts) {
+      if (w.source === "manual" && (w.active_kcal || 0) > 0) {
+        const dKey = toLocalHealthDateKey(w.start_time);
+        activeByDate.set(dKey, (activeByDate.get(dKey) ?? 0) + (Number(w.active_kcal) || 0));
+      }
+    }
+    const activeVals = Array.from(activeByDate.values()).filter((v) => v > 0);
+    const avgActiveKcal =
+      activeVals.length > 0
+        ? Math.round(activeVals.reduce((s, v) => s + v, 0) / activeVals.length)
+        : 0;
+    const totalWorkoutMins = weeklyWorkouts.reduce((s, w) => s + (w.duration_minutes || 0), 0);
+    return {
+      avgSteps,
+      avgActiveKcal,
+      workoutCount: weeklyWorkouts.length,
+      totalWorkoutMins,
+    };
+  }, [weeklyRows, weeklyWorkouts]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -216,29 +292,94 @@ export default function MovementActivityScreen() {
       </View>
 
       <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(insets.bottom, 24) + 20 }]} showsVerticalScrollIndicator={false}>
+        {/* Date Switcher */}
+        <View style={[styles.dateBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <TouchableOpacity
+            onPress={() => shiftViewDate(-1)}
+            accessibilityLabel="Previous day"
+            style={[styles.dateNavBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+          >
+            <ChevronLeft size={16} color={colors.text} />
+          </TouchableOpacity>
+          <View style={styles.dateCenterWrap}>
+            <Text style={[styles.dateLabel, { color: colors.text }]} numberOfLines={1}>
+              {formatMovementDateLabel(viewDate, todayStr)}
+            </Text>
+            {!isToday && (
+              <TouchableOpacity
+                onPress={() => setViewDate(todayStr)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Jump to today"
+                style={[styles.todayPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
+              >
+                <Text style={[styles.todayPillText, { color: colors.primaryText }]}>Today</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <TouchableOpacity
+            onPress={() => shiftViewDate(1)}
+            disabled={isToday}
+            accessibilityLabel="Next day"
+            style={[
+              styles.dateNavBtn,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, opacity: isToday ? 0.35 : 1 },
+            ]}
+          >
+            <ChevronRight size={16} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Prominent Top Log Workout CTA */}
+        <TouchableOpacity
+          onPress={() => setWorkoutSheetOpen(true)}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel="Log manual workout"
+          style={[
+            styles.topLogWorkoutBtn,
+            { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+          ]}
+        >
+          <Plus size={16} color={colors.primaryText} />
+          <Text style={[styles.topLogWorkoutText, { color: colors.primaryText }]}>
+            Log Workout
+          </Text>
+        </TouchableOpacity>
+
         {/* Steps Card */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardTop}>
             <View style={styles.rowCenter}>
               <Footprints size={16} color={colors.primaryText} />
-              <Text style={[styles.eyebrow, { color: colors.primaryText }]}>DAILY STEPS</Text>
+              <Text style={[styles.eyebrow, { color: colors.primaryText }]}>
+                {isToday ? "TODAY'S STEPS" : `STEPS · ${formattedShortViewDate.toUpperCase()}`}
+              </Text>
             </View>
             <Text style={[styles.pctText, { color: colors.primaryText }]}>{pct}% of goal</Text>
           </View>
           <Text style={[styles.bigMetric, { color: colors.text }]}>
-            {todaySteps.toLocaleString()} <Text style={[styles.unitText, { color: colors.textMuted }]}>/ {stepGoal.toLocaleString()}</Text>
+            {daySteps.toLocaleString()} <Text style={[styles.unitText, { color: colors.textMuted }]}>/ {stepGoal.toLocaleString()}</Text>
           </Text>
           <View style={[styles.track, { backgroundColor: colors.surfaceSubtle }]}>
             <View style={[styles.fill, { width: `${pct}%`, backgroundColor: colors.primary }]} />
           </View>
-          <View style={styles.linkRow}>
-            <TouchableOpacity onPress={() => router.push("/health-permissions-rationale" as any)}>
-              <Text style={[styles.linkText, { color: colors.primaryText }]}>Privacy & Permissions</Text>
+          {Platform.OS === "android" && sdkStatus === "permission_required" && (
+            <TouchableOpacity
+              onPress={() => void handleConnectHealth()}
+              disabled={connectingHealth}
+              activeOpacity={0.85}
+              style={[styles.connectBtn, { backgroundColor: colors.primary }]}
+            >
+              {connectingHealth ? (
+                <ActivityIndicator size="small" color={colors.onPrimary} />
+              ) : (
+                <Text style={[styles.connectBtnText, { color: colors.onPrimary }]}>
+                  Connect Health Connect
+                </Text>
+              )}
             </TouchableOpacity>
-            <TouchableOpacity onPress={() => void openWearablePermissionsSettings()}>
-              <Text style={[styles.linkText, { color: colors.textSecondary }]}>Health Connect Settings</Text>
-            </TouchableOpacity>
-          </View>
+          )}
         </View>
 
         {/* Recovery & Expenditure Grid */}
@@ -246,17 +387,19 @@ export default function MovementActivityScreen() {
           <View style={[styles.statTile, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Flame size={15} color={colors.primaryText} />
             <Text style={[styles.tileLabel, { color: colors.textMuted }]}>ACTIVE KCAL</Text>
-            <Text style={[styles.tileVal, { color: colors.text }]}>{latest?.active_kcal ?? 0} kcal</Text>
+            <Text style={[styles.tileVal, { color: colors.text }]}>{displayDayActiveKcal.toLocaleString()} kcal</Text>
           </View>
           <View style={[styles.statTile, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Activity size={15} color={colors.primaryText} />
             <Text style={[styles.tileLabel, { color: colors.textMuted }]}>TOTAL KCAL</Text>
-            <Text style={[styles.tileVal, { color: colors.text }]}>{latest?.total_kcal ?? "—"}</Text>
+            <Text style={[styles.tileVal, { color: colors.text }]}>
+              {selectedRow?.total_kcal != null ? `${selectedRow.total_kcal.toLocaleString()} kcal` : "—"}
+            </Text>
           </View>
           <View style={[styles.statTile, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Heart size={15} color={colors.primaryText} />
             <Text style={[styles.tileLabel, { color: colors.textMuted }]}>RESTING HR</Text>
-            <Text style={[styles.tileVal, { color: colors.text }]}>{latest?.resting_hr_bpm ? `${latest.resting_hr_bpm} bpm` : "—"}</Text>
+            <Text style={[styles.tileVal, { color: colors.text }]}>{selectedRow?.resting_hr_bpm ? `${selectedRow.resting_hr_bpm} bpm` : "—"}</Text>
           </View>
           <View style={[styles.statTile, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Moon size={15} color={colors.primaryText} />
@@ -265,181 +408,227 @@ export default function MovementActivityScreen() {
           </View>
         </View>
 
-        {/* Workouts */}
+        {/* Workouts (Selected Day Only) */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardTop}>
-            <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>RECENT WORKOUTS (LOCAL)</Text>
-            <TouchableOpacity
-              onPress={() => setWorkoutSheetOpen(true)}
-              style={[styles.addBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
-            >
-              <Plus size={14} color={colors.primaryText} />
-              <Text style={[styles.addBtnText, { color: colors.primaryText }]}>Log Workout</Text>
-            </TouchableOpacity>
+            <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>
+              {isToday ? "TODAY'S WORKOUTS (LOCAL)" : `WORKOUTS · ${formattedShortViewDate.toUpperCase()}`}
+            </Text>
           </View>
-          {workouts.length === 0 ? (
+          {dayWorkouts.length === 0 ? (
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-              No workouts synced or logged yet in the last 14 days.
+              No workouts logged or synced for {isToday ? "today" : formattedShortViewDate}.
             </Text>
           ) : (
-            workouts.slice(0, 8).map((w) => (
-              <View key={w.id} style={[styles.workoutRow, { borderTopColor: colors.borderSubtle }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.workoutTitle, { color: colors.text }]}>{w.title}</Text>
-                  <Text style={[styles.workoutSub, { color: colors.textSecondary }]}>
-                    {w.start_time.slice(0, 10)} · {w.duration_minutes} min
-                    {w.active_kcal ? ` · ${w.active_kcal} kcal` : ""}
-                    {w.avg_hr_bpm ? ` · ${w.avg_hr_bpm} bpm` : ""}
-                  </Text>
+            dayWorkouts.map((w) => {
+              const startDt = new Date(w.start_time);
+              const ukTime = !Number.isNaN(startDt.getTime())
+                ? startDt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+                : null;
+              return (
+                <View key={w.id} style={[styles.workoutRow, { borderTopColor: colors.borderSubtle }]}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.workoutTitle, { color: colors.text }]}>{w.title}</Text>
+                    <Text style={[styles.workoutSub, { color: colors.textSecondary }]}>
+                      {ukTime ? `${ukTime} · ` : ""}
+                      {w.duration_minutes} min
+                      {w.active_kcal ? ` · ${w.active_kcal} kcal` : ""}
+                      {w.avg_hr_bpm ? ` · ${w.avg_hr_bpm} bpm` : ""}
+                    </Text>
+                  </View>
+                  {w.source === "manual" && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        showAppAlert(
+                          "Delete Workout",
+                          `Remove "${w.title}" from your local activity log?`,
+                          [
+                            { text: "Cancel", style: "cancel" },
+                            {
+                              text: "Delete",
+                              style: "destructive",
+                              onPress: () => {
+                                void (async () => {
+                                  await deleteManualWorkout(userId, w.id);
+                                  await loadLocal();
+                                })();
+                              },
+                            },
+                          ]
+                        );
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityLabel={`Delete ${w.title}`}
+                    >
+                      <Trash2 size={15} color={colors.destructive} />
+                    </TouchableOpacity>
+                  )}
                 </View>
-                {w.source === "manual" && (
-                  <TouchableOpacity
-                    onPress={async () => {
-                      await deleteManualWorkout(userId, w.id);
-                      await loadLocal();
-                    }}
-                  >
-                    <Trash2 size={15} color={colors.destructive} />
-                  </TouchableOpacity>
-                )}
-              </View>
-            ))
+              );
+            })
           )}
         </View>
 
-        {/* Opt-In Privacy Controls */}
+        {/* 7-Day Activity Summary (Clearly Separated) */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.rowCenter}>
-            <Shield size={15} color={colors.primaryText} />
-            <Text style={[styles.eyebrow, { color: colors.primaryText }]}>DATA & PRIVACY OPT-INS (OFF BY DEFAULT)</Text>
-          </View>
-
-          <View style={styles.toggleRow}>
-            <View style={{ flex: 1, paddingRight: 12 }}>
-              <Text style={[styles.toggleTitle, { color: colors.text }]}>
-                Enhanced Context in Coach Chat
-              </Text>
-              <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
-                Include a minimised 7-day activity & recovery summary transiently in Coach Chat and Fix My Meal. Never stored on servers.
+          <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>7-DAY ACTIVITY TREND</Text>
+          <View style={styles.trendRow}>
+            <View style={[styles.trendTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.tileLabel, { color: colors.textMuted }]}>AVG STEPS</Text>
+              <Text style={[styles.trendVal, { color: colors.text }]}>{weeklySummary.avgSteps.toLocaleString()}</Text>
+            </View>
+            <View style={[styles.trendTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.tileLabel, { color: colors.textMuted }]}>AVG ACTIVE</Text>
+              <Text style={[styles.trendVal, { color: colors.text }]}>{weeklySummary.avgActiveKcal} kcal</Text>
+            </View>
+            <View style={[styles.trendTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.tileLabel, { color: colors.textMuted }]}>WORKOUTS</Text>
+              <Text style={[styles.trendVal, { color: colors.text }]}>
+                {weeklySummary.workoutCount} ({weeklySummary.totalWorkoutMins}m)
               </Text>
             </View>
-            <Switch
-              value={enhancedContext}
-              onValueChange={handleToggleEnhanced}
-              trackColor={{ false: colors.surfaceSubtle, true: colors.primary }}
-              thumbColor="#ffffff"
-            />
           </View>
-
-          {isActiveTrainerLinked && (
-            <>
-              <View style={[styles.toggleRow, { borderTopWidth: 1, borderTopColor: colors.borderSubtle, paddingTop: 12 }]}>
-                <View style={{ flex: 1, paddingRight: 12 }}>
-                  <Text style={[styles.toggleTitle, { color: colors.text }]}>
-                    Share Daily Activity Summaries with My Coach
-                  </Text>
-                  <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
-                    Syncs daily step, workout, and recovery rollups to your assigned coach.
-                  </Text>
-                </View>
-                <Switch
-                  value={shareWithCoach}
-                  onValueChange={handleToggleCoachShare}
-                  trackColor={{ false: colors.surfaceSubtle, true: colors.primary }}
-                  thumbColor="#ffffff"
-                />
-              </View>
-              <TouchableOpacity
-                onPress={handleDeleteCloudSummaries}
-                activeOpacity={0.8}
-                style={[styles.deleteCloudBtn, { backgroundColor: colors.destructiveBg, borderColor: colors.borderSubtle }]}
-              >
-                <Trash2 size={14} color={colors.destructive} />
-                <Text style={[styles.deleteCloudText, { color: colors.destructive }]}>
-                  Delete previously shared summaries
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
         </View>
+
+        {/* Compact link to dedicated Health Sync & Privacy screen */}
+        <TouchableOpacity
+          onPress={() => router.push("/health-sync" as any)}
+          activeOpacity={0.8}
+          style={[styles.privacyLinkCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+        >
+          <View style={styles.privacyLinkLeft}>
+            <View style={[styles.privacyIconCircle, { backgroundColor: colors.primarySoft }]}>
+              <Shield size={16} color={colors.primaryText} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.toggleTitle, { color: colors.text }]}>Health Sync & Privacy</Text>
+              <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
+                Permissions, Enhanced Context & coach sharing controls
+              </Text>
+            </View>
+          </View>
+          <ChevronRight size={18} color={colors.textMuted} />
+        </TouchableOpacity>
       </ScrollView>
 
-      <BottomSheetModal visible={workoutSheetOpen} onClose={() => setWorkoutSheetOpen(false)}>
-        <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
-          <Text style={[styles.sheetTitle, { color: colors.text }]}>Log Manual Workout</Text>
-          <View style={styles.chipsWrap}>
-            {WORKOUT_TYPES.map((t) => (
-              <TouchableOpacity
-                key={t}
-                onPress={() => setWType(t)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: wType === t ? colors.primarySoft : colors.surfaceSubtle,
-                    borderColor: wType === t ? colors.primary : colors.borderSubtle,
-                  },
-                ]}
-              >
-                <Text style={[styles.chipText, { color: wType === t ? colors.primaryText : colors.textSecondary }]}>
-                  {t}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <TextInput
-            value={wTitle}
-            onChangeText={setWTitle}
-            placeholder="Session title (e.g. Lower Body Hypertrophy)"
-            placeholderTextColor={colors.textMuted}
-            style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-          />
-          <View style={styles.inputRow}>
-            <TextInput
-              value={wDuration}
-              onChangeText={setWDuration}
-              keyboardType="numeric"
-              placeholder="Mins"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, styles.inputFlex, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-            />
-            <TextInput
-              value={wKcal}
-              onChangeText={setWKcal}
-              keyboardType="numeric"
-              placeholder="Active kcal"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, styles.inputFlex, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-            />
-            <TextInput
-              value={wAvgHr}
-              onChangeText={setWAvgHr}
-              keyboardType="numeric"
-              placeholder="Avg HR"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, styles.inputFlex, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-            />
-          </View>
-          <TouchableOpacity
-            onPress={() => void handleSaveWorkout()}
-            style={[styles.saveBtn, { backgroundColor: colors.primary }]}
-          >
-            <Text style={[styles.saveBtnText, { color: isDark ? colors.background : colors.onPrimary }]}>
-              Save Workout Locally
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </BottomSheetModal>
+      <Modal
+        visible={workoutSheetOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setWorkoutSheetOpen(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalBackdrop}
+        >
+          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder, maxHeight: "88%" }]}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={[styles.modalScrollContent, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
+            >
+              <View style={styles.modalHeader}>
+                <Text style={[styles.sheetTitle, { color: colors.text }]}>Log Manual Workout</Text>
+                <TouchableOpacity
+                  onPress={() => setWorkoutSheetOpen(false)}
+                  accessibilityLabel="Close log workout modal"
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={[styles.modalCloseBtn, { backgroundColor: colors.surfaceSubtle }]}
+                >
+                  <X size={18} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
 
-      <ConsentDisclosureModal
-        visible={Boolean(disclosureMode)}
-        mode={disclosureMode || "enhanced_context"}
-        onCancel={() => setDisclosureMode(null)}
-        onConfirm={() => {
-          const mode = disclosureMode;
-          setDisclosureMode(null);
-          if (mode) void updateConsent(mode, true);
-        }}
-      />
+              <View style={styles.chipsWrap}>
+                {WORKOUT_TYPES.map((t) => (
+                  <TouchableOpacity
+                    key={t}
+                    onPress={() => setWType(t)}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: wType === t ? colors.primarySoft : colors.surfaceSubtle,
+                        borderColor: wType === t ? colors.primary : colors.borderSubtle,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.chipText, { color: wType === t ? colors.primaryText : colors.textSecondary }]}>
+                      {t}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>SESSION TITLE</Text>
+                <TextInput
+                  value={wTitle}
+                  onChangeText={setWTitle}
+                  maxLength={80}
+                  placeholder="e.g. Lower Body Hypertrophy"
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                />
+              </View>
+
+              <View style={styles.inputRow}>
+                <View style={[styles.fieldGroup, styles.inputFlex]}>
+                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>DURATION (MINS)</Text>
+                  <TextInput
+                    value={wDuration}
+                    onChangeText={setWDuration}
+                    keyboardType="number-pad"
+                    maxLength={3}
+                    placeholder="45"
+                    placeholderTextColor={colors.textMuted}
+                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: isDurationValid ? colors.inputBorder : colors.destructive, color: colors.text }]}
+                  />
+                </View>
+                <View style={[styles.fieldGroup, styles.inputFlex]}>
+                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>ACTIVE KCAL</Text>
+                  <TextInput
+                    value={wKcal}
+                    onChangeText={setWKcal}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    placeholder="280"
+                    placeholderTextColor={colors.textMuted}
+                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: isKcalValid ? colors.inputBorder : colors.destructive, color: colors.text }]}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>AVG HR (BPM)</Text>
+                <TextInput
+                  value={wAvgHr}
+                  onChangeText={setWAvgHr}
+                  keyboardType="number-pad"
+                  maxLength={3}
+                  placeholder="Optional, e.g. 138"
+                  placeholderTextColor={colors.textMuted}
+                  style={[styles.input, { backgroundColor: colors.inputBg, borderColor: isHrValid ? colors.inputBorder : colors.destructive, color: colors.text }]}
+                />
+              </View>
+
+              <TouchableOpacity
+                onPress={() => void handleSaveWorkout()}
+                disabled={!isWorkoutFormValid || isSavingWorkout}
+                activeOpacity={0.85}
+                style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: !isWorkoutFormValid || isSavingWorkout ? 0.5 : 1 }]}
+              >
+                {isSavingWorkout ? (
+                  <ActivityIndicator size="small" color={isDark ? colors.background : colors.onPrimary} />
+                ) : (
+                  <Text style={[styles.saveBtnText, { color: isDark ? colors.background : colors.onPrimary }]}>
+                    Save Workout Locally
+                  </Text>
+                )}
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
@@ -450,7 +639,18 @@ const styles = StyleSheet.create({
   iconBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 16 },
   scroll: { padding: 20, gap: 16 },
+  dateBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 16, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, gap: 8 },
+  dateNavBtn: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  dateCenterWrap: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  dateLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
+  todayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1 },
+  todayPillText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11 },
+  topLogWorkoutBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 46, borderRadius: 14, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10 },
+  topLogWorkoutText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
   card: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 12 },
+  trendRow: { flexDirection: "row", gap: 8 },
+  trendTile: { flex: 1, borderRadius: 14, borderWidth: 1, padding: 10, gap: 4 },
+  trendVal: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14, fontVariant: ["tabular-nums"] },
   cardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   rowCenter: { flexDirection: "row", alignItems: "center", gap: 8 },
   eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7 },
@@ -461,6 +661,8 @@ const styles = StyleSheet.create({
   fill: { height: "100%", borderRadius: 4 },
   linkRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 2 },
   linkText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+  connectBtn: { minHeight: 44, borderRadius: 12, alignItems: "center", justifyContent: "center", marginTop: 4 },
+  connectBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   statTile: { width: "48%", borderRadius: 18, borderWidth: 1, padding: 14, gap: 6 },
   tileLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
@@ -471,19 +673,25 @@ const styles = StyleSheet.create({
   workoutRow: { flexDirection: "row", alignItems: "center", borderTopWidth: 1, paddingTop: 10, gap: 10 },
   workoutTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
   workoutSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, marginTop: 2 },
-  toggleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   toggleTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
   toggleSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  deleteCloudBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 42, borderRadius: 12, borderWidth: 1 },
-  deleteCloudText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
-  sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, padding: 20, paddingBottom: 32, gap: 12 },
-  sheetTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18 },
+  privacyLinkCard: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 20, borderWidth: 1, padding: 16, gap: 12 },
+  privacyLinkLeft: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1 },
+  privacyIconCircle: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.65)", justifyContent: "center", padding: 16 },
+  modalCard: { borderRadius: 22, borderWidth: 1, overflow: "hidden" },
+  modalScrollContent: { padding: 20, gap: 14 },
+  modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
+  modalCloseBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+  sheetTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18, flex: 1 },
   chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
   chipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
-  input: { height: 46, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, fontFamily: FONT_FAMILY.medium, fontSize: 14 },
-  inputRow: { flexDirection: "row", gap: 8 },
+  fieldGroup: { gap: 6 },
+  fieldLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.6 },
+  input: { minHeight: 46, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 10, fontFamily: FONT_FAMILY.medium, fontSize: 14 },
+  inputRow: { flexDirection: "row", gap: 12 },
   inputFlex: { flex: 1 },
-  saveBtn: { height: 48, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
+  saveBtn: { minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
   saveBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
 });

@@ -655,9 +655,7 @@ function RootLayoutNav() {
         const isAllowedDuringOnboarding =
           inOnboarding ||
           isUpdatePassword ||
-          isRoot ||
-          rootSegment === 'subscription' ||
-          rootSegment === 'upgrade';
+          isRoot;
 
         if (isProfileIncomplete) {
           if (!isAllowedDuringOnboarding) {
@@ -667,8 +665,8 @@ function RootLayoutNav() {
         }
 
         // Notice: Do NOT auto-redirect out of inOnboarding here.
-        // The Taste Profile gate is mandatory and completes by calling router.replace('/(tabs)')
-        // after the 10-card deck calibration is swiped.
+        // The Taste Check-In gate completes by calling router.replace('/(tabs)')
+        // after the 8-card deck calibration or "Skip for now".
 
         // Authenticated client routed out of auth screens
         if (inAuthGroup) {
@@ -700,29 +698,33 @@ function RootLayoutNav() {
   return (
     <>
       <StatusBar style={effectiveTheme === 'dark' ? 'light' : 'dark'} />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="(trainer-tabs)" />
+      <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right', contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Screen name="index" options={{ animation: 'fade' }} />
+        <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+        <Stack.Screen name="(trainer-tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen name="recipe/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="recipe/cooking-mode" options={{ presentation: 'fullScreenModal', headerShown: false }} />
         <Stack.Screen name="recipe/import-url" options={{ presentation: 'modal', headerShown: false }} />
         <Stack.Screen name="recipe/import-ocr" options={{ presentation: 'modal', headerShown: false }} />
 
-        <Stack.Screen name="(auth)" />
+        <Stack.Screen name="(auth)" options={{ animation: 'fade' }} />
         <Stack.Screen name="update-password" />
         <Stack.Screen name="account-security" options={{ headerShown: false }} />
+        <Stack.Screen name="dietary-allergens" options={{ headerShown: false }} />
+        <Stack.Screen name="health-sync" options={{ headerShown: false }} />
         <Stack.Screen 
           name="(onboarding)" 
           options={{ 
             gestureEnabled: false,
             headerShown: false,
+            animation: 'fade',
           }} 
         />
         <Stack.Screen name="upgrade" options={{ presentation: 'modal', headerShown: false }} />
         <Stack.Screen name="subscription" options={{ headerShown: false }} />
         <Stack.Screen name="daily-blueprint" options={{ headerShown: false }} />
         <Stack.Screen name="weekly-report" options={{ headerShown: false }} />
+        <Stack.Screen name="monthly-review" options={{ headerShown: false }} />
         <Stack.Screen name="weight" options={{ headerShown: false }} />
 
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
@@ -739,10 +741,7 @@ function RootLayoutNav() {
         <Stack.Screen 
           name="fix-meal" 
           options={{ 
-            headerShown: true, 
-            title: 'Fix My Meal',
-            headerStyle: { backgroundColor: colors.surface },
-            headerTintColor: colors.text,
+            headerShown: false,
             presentation: 'modal'
           }} 
         />
@@ -750,7 +749,7 @@ function RootLayoutNav() {
           name="chat" 
           options={{ 
             headerShown: true, 
-            title: 'Intelligent Coach',
+            title: 'MacroStack Coach',
             headerStyle: { backgroundColor: colors.surface },
             headerTintColor: colors.text,
             presentation: 'modal'
@@ -767,6 +766,7 @@ function RootLayoutNav() {
           options={{
             headerShown: false,
             gestureEnabled: false,
+            animation: 'fade',
           }}
         />
         <Stack.Screen
@@ -774,6 +774,7 @@ function RootLayoutNav() {
           options={{
             headerShown: false,
             gestureEnabled: false,
+            animation: 'fade',
           }}
         />
         <Stack.Screen
@@ -784,6 +785,18 @@ function RootLayoutNav() {
         />
         <Stack.Screen
           name="notifications"
+          options={{
+            headerShown: false,
+          }}
+        />
+        <Stack.Screen
+          name="coach-hub"
+          options={{
+            headerShown: false,
+          }}
+        />
+        <Stack.Screen
+          name="progress-photos"
           options={{
             headerShown: false,
           }}

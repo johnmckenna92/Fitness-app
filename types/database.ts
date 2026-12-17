@@ -57,7 +57,7 @@ export interface DailyLog {
   carbs: number;
   fats: number;
   serving_size: number;
-  serving_unit?: "g" | "serving" | string | null;
+  serving_unit?: "g" | "ml" | "serving" | string | null;
   image_url?: string | null;
   logged_at: string;
 }
@@ -97,6 +97,7 @@ export interface UserPreferences {
 
 export interface ChecklistItem {
   id: string;
+  itemKey?: string;
   text: string;
   checked: boolean;
 }
@@ -130,12 +131,46 @@ export interface Notification {
   created_at: string;
 }
 
+export type CoachDocumentCategory =
+  | "training_plan"
+  | "nutrition_guide"
+  | "check_in"
+  | "protocol"
+  | "general";
+
+export interface CoachDocument {
+  id: string;
+  trainer_id: string;
+  client_id: string;
+  title: string;
+  category: CoachDocumentCategory;
+  storage_path: string;
+  file_name: string;
+  mime_type: string;
+  file_size_bytes: number;
+  viewed_by_client_at: string | null;
+  created_at: string;
+}
+
+export interface CoachQaMessage {
+  id: string;
+  client_id: string;
+  trainer_id: string;
+  sender_id: string;
+  sender_role: "client" | "trainer";
+  body: string;
+  read_at: string | null;
+  created_at: string;
+}
+
 export interface PlannedMealItem {
   id: string;
   recipeId: string;
   title: string;
   dayIndex: number; // 0 = Mon .. 6 = Sun
   mealType: MealType;
+  slotId?: string | null;
+  slotLabel?: string | null;
   servings: number;
   calories: number;
   protein: number;
@@ -231,6 +266,96 @@ export interface ClientDailyMealInstance {
   created_at?: string;
   updated_at?: string;
 }
+
+export type ProgressPhotoAngle = "front" | "side" | "back";
+
+export interface ProgressPhotoRequest {
+  id: string;
+  trainer_id: string;
+  client_id: string;
+  due_date: string | null;
+  note: string | null;
+  status: "pending" | "completed" | "dismissed";
+  completed_at: string | null;
+  created_at: string;
+}
+
+export interface ProgressPhoto {
+  id: string;
+  user_id: string;
+  check_in_date: string;
+  angle: ProgressPhotoAngle;
+  storage_path: string;
+  weight_kg: number | null;
+  social_sharing_consent: boolean;
+  social_consent_updated_at: string | null;
+  request_id: string | null;
+  created_at: string;
+}
+
+export interface MonthlyReviewTopMeal {
+  name: string;
+  count: number;
+  avg_calories: number;
+  avg_protein: number;
+}
+
+export interface MonthlyReviewSkippedItem {
+  label: string;
+  kind: "slot" | "passed_recipe";
+  count: number;
+}
+
+export interface MonthlyReviewFocus {
+  key: string;
+  title: string;
+  detail: string;
+  metric_label: string;
+}
+
+export interface MonthlyReviewSinceDayOne {
+  first_month: string;
+  months_active: number;
+  total_days_logged: number;
+  starting_weight_kg: number | null;
+  latest_weight_kg: number | null;
+  total_weight_delta_kg: number | null;
+}
+
+export interface MonthlyReview {
+  id: string;
+  user_id: string;
+  month_start_date: string;
+  days_logged: number;
+  on_track_days: number;
+  consistency_pct: number;
+  protein_hit_days: number;
+  longest_streak_days: number;
+  avg_calories: number;
+  avg_protein: number;
+  strongest_day_label: string | null;
+  trickiest_day_label: string | null;
+  weight_start_kg: number | null;
+  weight_end_kg: number | null;
+  weight_delta_kg: number | null;
+  top_meals: MonthlyReviewTopMeal[];
+  skipped_meals: MonthlyReviewSkippedItem[];
+  next_month_focus: MonthlyReviewFocus;
+  since_day_one: MonthlyReviewSinceDayOne | null;
+  headline: string | null;
+  headline_generated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ComputeMonthlyReviewResult {
+  unlocked: boolean;
+  days_logged: number;
+  required_days: number;
+  month_start_date: string;
+  review: MonthlyReview | null;
+}
+
 
 
 
