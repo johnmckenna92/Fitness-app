@@ -3,13 +3,14 @@ import {
   ActivityIndicator,
   Modal,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../ctx/ThemeContext";
+import { AppText } from "../ui/AppText";
+import { MacroStackLogo } from "../ui/MacroStackLogo";
 
 interface AppLockModalProps {
   visible: boolean;
@@ -45,27 +46,15 @@ export function AppLockModal({
             },
           ]}
         >
-          <View
-            style={[
-              styles.iconContainer,
-              {
-                backgroundColor: colors.surfaceSubtle,
-                borderColor: colors.primary,
-              },
-            ]}
-          >
-            <Ionicons
-              name="lock-closed-outline"
-              size={48}
-              color={colors.primaryText}
-            />
+          <View style={styles.logoWrap}>
+            <MacroStackLogo variant="stacked" size="lg" />
           </View>
 
-          <Text style={[styles.title, { color: colors.text }]}>App Locked</Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+          <AppText style={[styles.title, { color: colors.text }]}>App Locked</AppText>
+          <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>
             Verify your identity with biometrics or your device PIN to access
             your workouts and nutritional blueprints.
-          </Text>
+          </AppText>
 
           <TouchableOpacity
             style={[
@@ -82,24 +71,24 @@ export function AppLockModal({
             {isAuthenticating ? (
               <ActivityIndicator
                 size="small"
-                color={isDark ? colors.background : colors.surface}
+                color={colors.onPrimary}
               />
             ) : (
               <>
                 <Ionicons
                   name="scan"
                   size={20}
-                  color={isDark ? colors.background : colors.surface}
+                  color={colors.onPrimary}
                   style={{ marginRight: 8 }}
                 />
-                <Text
+                <AppText
                   style={[
                     styles.primaryButtonText,
-                    { color: isDark ? colors.background : colors.surface },
+                    { color: colors.onPrimary },
                   ]}
                 >
                   Unlock Now
-                </Text>
+                </AppText>
               </>
             )}
           </TouchableOpacity>
@@ -112,14 +101,14 @@ export function AppLockModal({
             onPress={onSignOut}
             activeOpacity={0.7}
           >
-            <Text
+            <AppText
               style={[
                 styles.secondaryButtonText,
                 { color: colors.destructive },
               ]}
             >
               Sign Out Instead
-            </Text>
+            </AppText>
           </TouchableOpacity>
         </View>
       </View>
@@ -143,14 +132,9 @@ const styles = StyleSheet.create({
     paddingVertical: 32,
     alignItems: "center",
   },
-  iconContainer: {
-    width: 88,
-    height: 88,
-    borderRadius: 44,
-    borderWidth: 1.5,
-    justifyContent: "center",
+  logoWrap: {
+    marginBottom: 20,
     alignItems: "center",
-    marginBottom: 24,
   },
   title: {
     fontSize: 26,

@@ -192,7 +192,7 @@ export function NutritionTrendsModal({
 
             <View style={[styles.chartCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <View style={styles.chartHeader}>
-                <Text style={[styles.chartTitle, { color: colors.text }]}>Calorie Adherence</Text>
+                <Text style={[styles.chartTitle, { color: colors.text }]}>Calorie Consistency</Text>
                 <Text style={[styles.chartMeta, { color: colors.primaryText }]}>{stats.adherencePct}% on target</Text>
               </View>
               <View style={styles.barsRow}>

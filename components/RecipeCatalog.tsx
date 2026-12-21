@@ -47,12 +47,86 @@ const RecipeGridItem = memo(function RecipeGridItem({
   onToggleBookmark?: (recipe: Recipe) => void;
 }) {
   const { colors, isDark } = useTheme();
+  const isStack =
+    Array.isArray(recipe.tags) &&
+    recipe.tags.some((t) => String(t).toLowerCase() === "macrostack_stack");
   const rawCover = recipe.images && recipe.images.length > 0 ? recipe.images[0] : recipe.image_url;
   const coverImage = typeof rawCover === "string" && rawCover.trim().length > 0 ? rawCover.trim() : null;
   const timeFormatted = getCombinedTotalTime(recipe.prep_time, recipe.cook_time, recipe.total_time);
-  const { calories, protein } = getMacrosPerServing(recipe);
+  const { calories, protein, carbs, fats } = getMacrosPerServing(recipe);
   const actionTextColor = colors.onPrimary;
   const scrimForeground = isDark ? colors.text : colors.onPrimary;
+
+  if (isStack) {
+    const stackArchTag = (recipe.tags || []).find((t) => String(t).startsWith("stack_"));
+    const stackStyleLabel = stackArchTag
+      ? String(stackArchTag)
+          .replace("stack_", "")
+          .replace(/_/g, " ")
+          .toUpperCase()
+      : "CUSTOM STACK";
+    return (
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: colors.card,
+            borderColor: colors.cardBorder,
+          },
+        ]}
+      >
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => router.push(`/build-stack?stackId=${encodeURIComponent(String(recipe.id))}` as any)}
+          style={styles.cardContent}
+        >
+          <View style={styles.stackHeaderRow}>
+            <View
+              style={[
+                styles.stackBadge,
+                { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+              ]}
+            >
+              <Ionicons name="layers-outline" size={12} color={colors.primaryText} />
+              <AppText style={[styles.stackBadgeText, { color: colors.primaryText }]}>
+                {stackStyleLabel}
+              </AppText>
+            </View>
+            <AppText style={[styles.stackOpenHint, { color: colors.primaryText }]}>
+              Edit Stack
+            </AppText>
+          </View>
+
+          <AppText style={[styles.title, { color: colors.text, marginBottom: 6 }]} numberOfLines={2}>
+            {recipe.title}
+          </AppText>
+
+          <AppText
+            style={[
+              styles.stackMacrosLine,
+              { color: colors.textSecondary, fontVariant: ["tabular-nums"] },
+            ]}
+            numberOfLines={1}
+          >
+            {calories} kcal · {protein}g P · {carbs}g C · {fats}g F
+          </AppText>
+
+          <View style={[styles.bottomRow, { marginTop: 12 }]}>
+            <TouchableOpacity
+              style={[styles.actionBtn, { backgroundColor: colors.tint || colors.primary, flex: 1 }]}
+              activeOpacity={0.8}
+              onPress={() => onAddToProtocol(recipe)}
+            >
+              <Ionicons name="calendar-outline" size={15} color={actionTextColor} />
+              <AppText style={[styles.actionBtnText, { color: actionTextColor }]} numberOfLines={1}>
+                Add to Planner
+              </AppText>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   return (
     <View
@@ -333,4 +407,32 @@ const styles = StyleSheet.create({
   },
   actionBtnText: { fontSize: 12, fontWeight: "800", letterSpacing: 0.3 },
   footerLoader: { paddingVertical: 20, alignItems: "center" },
+  stackHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 8,
+  },
+  stackBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  stackBadgeText: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  stackOpenHint: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  stackMacrosLine: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
 });

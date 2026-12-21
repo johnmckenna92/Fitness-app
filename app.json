@@ -17,9 +17,8 @@
     "android": {
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#09090B",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
@@ -34,6 +33,7 @@
         "android.permission.health.READ_SLEEP",
         "android.permission.health.READ_WEIGHT",
         "android.permission.RECORD_AUDIO",
+        "android.permission.POST_NOTIFICATIONS",
         "com.android.vending.BILLING"
       ],
       "package": "uk.co.macrostack.app",
@@ -49,9 +49,14 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/images/splash-icon-light.png",
+          "imageWidth": 180,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#f8fafc",
+          "dark": {
+            "image": "./assets/images/splash-icon-dark.png",
+            "backgroundColor": "#09090B"
+          }
         }
       ],
       "expo-secure-store",
@@ -78,7 +83,13 @@
         }
       ],
       "react-native-health-connect",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#059669"
+        }
+      ],
       "expo-status-bar",
       "expo-web-browser",
       [
@@ -90,7 +101,9 @@
         }
       ],
       "expo-sqlite",
-      "expo-iap"
+      "expo-iap",
+      "./plugins/withAndroidBackupHardening",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true

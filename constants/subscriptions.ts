@@ -11,6 +11,7 @@ export type GranularAddonFeatureKey =
   | 'cooking_mode'
   | 'ai_meal_planner'
   | 'grocery_analytics'
+  | 'flex_stack_builder'
   | 'telemetry_flags'
   | 'push_triggers'
   | 'intelligent_coach_chat'
@@ -27,6 +28,7 @@ export const TRAINER_MODULE_FEATURES: Record<
     'cooking_mode',
     'ai_meal_planner',
     'grocery_analytics',
+    'flex_stack_builder',
   ],
   coach_automation: [
     'telemetry_flags',
@@ -61,7 +63,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTier, SubscriptionTierConfig
   },
   pro: {
     name: 'Pro',
-    maxCatalogSwipesDaily: 20,
+    maxCatalogSwipesDaily: 5,
     maxShoppingListWeekly: Infinity,
     canUploadPtPlan: true,
     hasTimeOfDaySort: true,
@@ -71,7 +73,7 @@ export const SUBSCRIPTION_TIERS: Record<SubscriptionTier, SubscriptionTierConfig
   // Kept for v2/backend compatibility; v1 mobile UI folds all capabilities into Pro.
   athlete: {
     name: 'Pro',
-    maxCatalogSwipesDaily: 20,
+    maxCatalogSwipesDaily: 5,
     maxShoppingListWeekly: Infinity,
     canUploadPtPlan: true,
     hasTimeOfDaySort: true,

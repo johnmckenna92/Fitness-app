@@ -10,7 +10,26 @@ const ALLOWED_ORIGINS = new Set([
   "http://127.0.0.1:5173",
 ]);
 
-const ALLOWED_RETURN_PATHS = new Set(["/client-dashboard", "/add-ons", "/roster"]);
+const ALLOWED_RETURN_PATHS = new Set(["/client-dashboard", "/add-ons", "/plan", "/roster"]);
+
+const LEGACY_ADDON_SUITE_ALIASES: Record<string, string> = {
+  recipe_ocr: "smart_kitchen",
+  smart_label_scanner: "smart_kitchen",
+  web_recipe_importer: "smart_kitchen",
+  cooking_mode: "smart_kitchen",
+  ai_meal_planner: "smart_kitchen",
+  grocery_analytics: "smart_kitchen",
+  telemetry_flags: "coach_automation",
+  push_triggers: "coach_automation",
+  intelligent_coach_chat: "coach_automation",
+  adaptive_training_blueprint: "adaptive_performance",
+  dynamic_activity_level: "adaptive_performance",
+};
+
+function normaliseSuiteKey(raw: string): string {
+  const cleaned = raw.trim().toLowerCase();
+  return LEGACY_ADDON_SUITE_ALIASES[cleaned] ?? cleaned;
+}
 
 const PRICE_CONFIG: Record<string, { purchase_type: "tier" | "addon" | "seats"; tier?: string; addon_key?: string }> = {
   price_1UafjLKWNmTjTb7F2pdeCWv8: { purchase_type: "tier", tier: "pro" },
@@ -66,7 +85,50 @@ Deno.serve(async (req: Request) => {
     const safeOrigin = ALLOWED_ORIGINS.has(reqOrigin) ? reqOrigin : "https://macrostack.co.uk";
 
     const adminDb = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } });
-    const { data: profile } = await adminDb.from("profiles").select("stripe_customer_id").eq("id", user.id).maybeSingle();
+    const { data: profile, error: profErr } = await adminDb
+      .from("profiles")
+      .select("stripe_customer_id, is_banned, role")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profErr) {
+      console.error("[stripe-checkout] Profile lookup error:", profErr.message);
+      return jsonResponse({ error: "Unable to verify account status." }, 500);
+    }
+
+    if (profile?.is_banned === true) {
+      return jsonResponse({ error: "Account access is restricted." }, 403);
+    }
+
+    if (config.purchase_type !== "tier" && profile?.role !== "trainer") {
+      return jsonResponse({ error: "Trainer workspace licences require a coach account." }, 403);
+    }
+
+    if (config.purchase_type === "addon" && config.addon_key) {
+      const { data: licenseRow, error: licErr } = await adminDb
+        .from("trainer_licenses")
+        .select("add_ons, is_active")
+        .eq("trainer_id", user.id)
+        .maybeSingle();
+
+      if (licErr) {
+        console.error("[stripe-checkout] License lookup error:", licErr.message);
+        return jsonResponse({ error: "Unable to verify existing bolt-ons." }, 500);
+      }
+
+      const activeSuites = Array.isArray(licenseRow?.add_ons)
+        ? (licenseRow.add_ons as unknown[])
+            .filter((item): item is string => typeof item === "string")
+            .map(normaliseSuiteKey)
+        : [];
+
+      if (licenseRow?.is_active !== false && activeSuites.includes(normaliseSuiteKey(config.addon_key))) {
+        return jsonResponse(
+          { error: "This bolt-on is already active on your account. Use Manage Billing to make changes." },
+          409
+        );
+      }
+    }
 
     const stripe = new Stripe(stripeSecretKey, { apiVersion: "2025-03-31.basil", httpClient: Stripe.createFetchHttpClient() });
 

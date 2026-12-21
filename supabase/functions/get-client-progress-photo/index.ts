@@ -88,6 +88,25 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Account access is restricted" }, 403);
     }
 
+    const { data: rateAllowed, error: rateErr } = await adminDb.rpc(
+      "increment_rate_limit",
+      {
+        p_user_id: user.id,
+        p_endpoint: "get-client-progress-photo",
+        p_limit: 60,
+        p_window_seconds: 60,
+      }
+    );
+
+    if (rateErr) {
+      console.error("[get-client-progress-photo] Rate limit error:", rateErr.message);
+      return jsonResponse({ error: "Service temporarily unavailable" }, 503);
+    }
+
+    if (rateAllowed === false) {
+      return jsonResponse({ error: "Too many requests. Please wait a moment." }, 429);
+    }
+
     // Fetch photo metadata via service_role
     const { data: photo, error: photoErr } = await adminDb
       .from("progress_photos")

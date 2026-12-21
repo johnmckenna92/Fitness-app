@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -9,7 +9,6 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import Toast from "react-native-toast-message";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { HybridMetricInput } from "../../components/HybridMetricInput";
 import { WeekdayPillSelector } from "../../components/training/WeekdayPillSelector";
@@ -35,6 +34,12 @@ export default function MetricsScreen() {
   const [weightState, setWeightState] = useState<WeightInputState>(data.weightState);
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(data.activityLevel);
   const [trainingDays, setTrainingDays] = useState<number[]>(data.trainingDays);
+  const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    height?: string;
+    weight?: string;
+    activityLevel?: string;
+  }>({});
 
   const toggleTrainingDay = (dayId: number) => {
     setTrainingDays((prev) =>
@@ -47,31 +52,41 @@ export default function MetricsScreen() {
   const handleNext = () => {
     const stdH = standardizeHeight(heightState);
     const stdW = standardizeWeight(weightState);
+    const nextErrors: { height?: string; weight?: string; activityLevel?: string } = {};
 
     if (stdH <= 0 || isNaN(stdH)) {
-      Toast.show({ type: "error", text1: "Invalid Height", text2: "Please enter a valid height." });
-      return;
+      nextErrors.height = "Enter a valid height.";
     }
     if (stdW <= 0 || isNaN(stdW)) {
-      Toast.show({ type: "error", text1: "Invalid Weight", text2: "Please enter a valid weight." });
-      return;
+      nextErrors.weight = "Enter a valid weight.";
     }
     if (!activityLevel) {
-      Toast.show({ type: "error", text1: "Select Activity Level", text2: "Needed for your calorie estimate." });
+      nextErrors.activityLevel = "Select your activity level for your calorie estimate.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
+    setFieldErrors({});
     updateData({ heightState, weightState, activityLevel, trainingDays });
     router.push("/(onboarding)/dietary" as any);
   };
 
+  const hasValidationErrors = Boolean(
+    fieldErrors.height || fieldErrors.weight || fieldErrors.activityLevel
+  );
+
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 24 }]}
+        ref={scrollViewRef}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -84,9 +99,21 @@ export default function MetricsScreen() {
 
         <HybridMetricInput
           heightState={heightState}
-          setHeightState={setHeightState}
+          setHeightState={(next) => {
+            if (fieldErrors.height) {
+              setFieldErrors((prev) => ({ ...prev, height: undefined }));
+            }
+            setHeightState(next);
+          }}
           weightState={weightState}
-          setWeightState={setWeightState}
+          setWeightState={(next) => {
+            if (fieldErrors.weight) {
+              setFieldErrors((prev) => ({ ...prev, weight: undefined }));
+            }
+            setWeightState(next);
+          }}
+          heightError={fieldErrors.height}
+          weightError={fieldErrors.weight}
         />
 
         <View style={styles.sectionBlock}>
@@ -105,10 +132,19 @@ export default function MetricsScreen() {
                     styles.activityCard,
                     {
                       backgroundColor: isSelected ? colors.primarySoft : colors.surface,
-                      borderColor: isSelected ? colors.primary : colors.cardBorder,
+                      borderColor: isSelected
+                        ? colors.primary
+                        : fieldErrors.activityLevel
+                          ? colors.destructive
+                          : colors.cardBorder,
                     },
                   ]}
-                  onPress={() => setActivityLevel(item.id as ActivityLevel)}
+                  onPress={() => {
+                    if (fieldErrors.activityLevel) {
+                      setFieldErrors((prev) => ({ ...prev, activityLevel: undefined }));
+                    }
+                    setActivityLevel(item.id as ActivityLevel);
+                  }}
                   activeOpacity={0.75}
                 >
                   <View style={styles.cardHeaderRow}>
@@ -166,6 +202,31 @@ export default function MetricsScreen() {
           </AppText>
           <WeekdayPillSelector selectedDays={trainingDays} onToggleDay={toggleTrainingDay} />
         </View>
+      </ScrollView>
+
+      <View
+        style={[
+          styles.footer,
+          {
+            backgroundColor: colors.background,
+            borderTopColor: colors.borderSubtle,
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ]}
+      >
+        {hasValidationErrors ? (
+          <View
+            style={[
+              styles.inlineErrorBox,
+              { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+            ]}
+          >
+            <Ionicons name="alert-circle" size={16} color={colors.destructive} />
+            <AppText style={[styles.inlineErrorText, { color: colors.destructive }]}>
+              Please complete the highlighted fields above to continue.
+            </AppText>
+          </View>
+        ) : null}
 
         <View style={styles.buttonRow}>
           <TouchableOpacity
@@ -186,7 +247,7 @@ export default function MetricsScreen() {
             <Ionicons name="arrow-forward" size={18} color={colors.onPrimary} />
           </TouchableOpacity>
         </View>
-      </ScrollView>
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -215,7 +276,10 @@ const styles = StyleSheet.create({
   radioCircle: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, justifyContent: "center", alignItems: "center" },
   radioDot: { width: 10, height: 10, borderRadius: 5 },
   activityDesc: { fontFamily: FONT_FAMILY.regular, fontSize: 13, lineHeight: 18 },
-  buttonRow: { flexDirection: "row", gap: 12, marginTop: 4 },
+  footer: { paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1, gap: 10 },
+  inlineErrorBox: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 },
+  inlineErrorText: { flex: 1, fontFamily: FONT_FAMILY.semibold, fontSize: 12.5, lineHeight: 17 },
+  buttonRow: { flexDirection: "row", gap: 12 },
   primaryBtn: { minHeight: 50, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 18, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   primaryBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
   secondaryBtn: { borderWidth: 1, minHeight: 50, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 16, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },

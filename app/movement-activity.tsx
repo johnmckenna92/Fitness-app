@@ -1,22 +1,18 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { Activity, ChevronLeft, ChevronRight, Flame, Footprints, Heart, Moon, Plus, RefreshCw, Shield, Trash2, X } from "lucide-react-native";
+import { Activity, ChevronLeft, ChevronRight, Flame, Footprints, Heart, Moon, RefreshCw, Shield, Trash2 } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { showAppAlert } from "../components/CustomAlert";
 import { AppText as Text } from "../components/ui/AppText";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
@@ -28,7 +24,6 @@ import {
   getDailyMetricsRange,
   getWorkoutsForDate,
   getWorkoutsRange,
-  insertManualWorkout,
   LocalDailyHealthRow,
   LocalWorkoutRow,
   toLocalHealthDateKey,
@@ -41,8 +36,6 @@ import {
   syncFullHealthConnectToLocalStore,
   WearableSyncStatus,
 } from "../utils/wearableSync";
-
-const WORKOUT_TYPES = ["Strength", "Running", "Cycling", "Walking", "HIIT", "Mobility"];
 
 function formatMovementDateLabel(dateStr: string, todayStr: string): string {
   const parsed = parseLocalDateString(dateStr);
@@ -58,9 +51,9 @@ export default function MovementActivityScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { profile } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
 
-  const todayStr = getLocalDateString();
+  const [todayStr, setTodayStr] = useState<string>(() => getLocalDateString());
   const [viewDate, setViewDate] = useState<string>(() => useAppStore.getState().selectedDate || getLocalDateString());
   const localSteps = useAppStore((s) => s.localSteps);
   const dailyStepsByDate = useAppStore((s) => s.dailyStepsByDate);
@@ -74,17 +67,10 @@ export default function MovementActivityScreen() {
   const [syncing, setSyncing] = useState(false);
   const [sdkStatus, setSdkStatus] = useState<WearableSyncStatus | null>(null);
   const [connectingHealth, setConnectingHealth] = useState(false);
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
 
   const shareWithCoach = Boolean((profile as any)?.share_activity_with_coach);
   const lastFocusSyncRef = useRef<number>(0);
-
-  const [workoutSheetOpen, setWorkoutSheetOpen] = useState(false);
-  const [wType, setWType] = useState("Strength");
-  const [wTitle, setWTitle] = useState("");
-  const [wDuration, setWDuration] = useState("45");
-  const [wKcal, setWKcal] = useState("280");
-  const [wAvgHr, setWAvgHr] = useState("");
-  const [isSavingWorkout, setIsSavingWorkout] = useState(false);
 
   const loadLocal = useCallback(async () => {
     if (!userId) return;
@@ -133,6 +119,9 @@ export default function MovementActivityScreen() {
   useFocusEffect(
     useCallback(() => {
       if (!userId) return;
+      useAppStore.getState().syncCalendarDayOnResume();
+      const freshToday = getLocalDateString();
+      setTodayStr(freshToday);
       void loadLocal();
 
       const now = Date.now();
@@ -160,6 +149,7 @@ export default function MovementActivityScreen() {
   const handleSyncNow = async (interactive: boolean) => {
     if (!userId || syncing) return;
     setSyncing(true);
+    setInlineNotice(null);
     try {
       const res = await syncFullHealthConnectToLocalStore(userId, { interactive, days: 14 });
       setSdkStatus(res.status);
@@ -170,7 +160,7 @@ export default function MovementActivityScreen() {
       if (res.status === "synced") {
         triggerSaveTick();
       } else if (res.status === "permission_required") {
-        Toast.show({ type: "info", text1: "Permissions Needed", text2: "Grant Health Connect access to sync activity." });
+        setInlineNotice("Grant Health Connect access to sync activity.");
       }
     } finally {
       setSyncing(false);
@@ -180,6 +170,7 @@ export default function MovementActivityScreen() {
   const handleConnectHealth = async () => {
     if (connectingHealth) return;
     setConnectingHealth(true);
+    setInlineNotice(null);
     try {
       const granted = await requestAllHealthConnectPermissions();
       if (granted && userId) {
@@ -190,49 +181,10 @@ export default function MovementActivityScreen() {
       } else {
         const check = await fetchLiveWearableData({ interactive: false });
         setSdkStatus(check.status);
-        Toast.show({
-          type: "info",
-          text1: "Permissions Needed",
-          text2: "Open Health Connect Settings if the prompt did not appear.",
-        });
+        setInlineNotice("Open Health Connect Settings if the prompt did not appear.");
       }
     } finally {
       setConnectingHealth(false);
-    }
-  };
-
-  const parsedDuration = parseInt(wDuration.trim(), 10);
-  const parsedKcal = wKcal.trim() === "" ? 0 : parseInt(wKcal.trim(), 10);
-  const parsedHr = wAvgHr.trim() === "" ? null : parseInt(wAvgHr.trim(), 10);
-
-  const isDurationValid = Number.isFinite(parsedDuration) && parsedDuration >= 1 && parsedDuration <= 600;
-  const isKcalValid = Number.isFinite(parsedKcal) && parsedKcal >= 0 && parsedKcal <= 5000;
-  const isHrValid = parsedHr === null || (Number.isFinite(parsedHr) && parsedHr >= 30 && parsedHr <= 230);
-  const isWorkoutFormValid = isDurationValid && isKcalValid && isHrValid;
-
-  const handleSaveWorkout = async () => {
-    if (!userId || !isWorkoutFormValid || isSavingWorkout) return;
-    setIsSavingWorkout(true);
-    try {
-      const created = await insertManualWorkout(userId, {
-        exercise_type: wType,
-        title: wTitle.trim() || `${wType} Session`,
-        duration_minutes: parsedDuration,
-        active_kcal: wKcal.trim() === "" ? null : parsedKcal,
-        avg_hr_bpm: parsedHr,
-        dateStr: viewDate,
-      });
-      if (created) {
-        setWorkoutSheetOpen(false);
-        setWTitle("");
-        await loadLocal();
-        if (shareWithCoach && profile) {
-          await syncDailyActivitySummariesIfConsented(userId, profile as any);
-        }
-        triggerSaveTick();
-      }
-    } finally {
-      setIsSavingWorkout(false);
     }
   };
 
@@ -325,7 +277,13 @@ export default function MovementActivityScreen() {
         </TouchableOpacity>
       </View>
 
-      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(insets.bottom, 24) + 20 }]} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 24 }]} showsVerticalScrollIndicator={false}>
+        {inlineNotice ? (
+          <View style={[styles.noticeBanner, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+            <Text style={[styles.noticeBannerText, { color: colors.primaryText }]}>{inlineNotice}</Text>
+          </View>
+        ) : null}
+
         {/* Date Switcher */}
         <View style={[styles.dateBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <TouchableOpacity
@@ -347,7 +305,7 @@ export default function MovementActivityScreen() {
                 accessibilityLabel="Jump to today"
                 style={[styles.todayPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
               >
-                <Text style={[styles.todayPillText, { color: colors.primaryText }]}>Today</Text>
+                <Text style={[styles.todayPillText, { color: colors.primaryText }]}>Go to Today</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -363,23 +321,6 @@ export default function MovementActivityScreen() {
             <ChevronRight size={16} color={colors.text} />
           </TouchableOpacity>
         </View>
-
-        {/* Prominent Top Log Workout CTA */}
-        <TouchableOpacity
-          onPress={() => setWorkoutSheetOpen(true)}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel="Log manual workout"
-          style={[
-            styles.topLogWorkoutBtn,
-            { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
-          ]}
-        >
-          <Plus size={16} color={colors.primaryText} />
-          <Text style={[styles.topLogWorkoutText, { color: colors.primaryText }]}>
-            Log Workout
-          </Text>
-        </TouchableOpacity>
 
         {/* Steps Card */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -452,11 +393,11 @@ export default function MovementActivityScreen() {
           </View>
         </View>
 
-        {/* Workouts (Selected Day Only) */}
+        {/* Synced Activity (Selected Day Only) */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardTop}>
             <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>
-              {isToday ? "TODAY'S WORKOUTS (LOCAL)" : `WORKOUTS · ${formattedShortViewDate.toUpperCase()}`}
+              {isToday ? "SYNCED ACTIVITY" : `SYNCED ACTIVITY · ${formattedShortViewDate.toUpperCase()}`}
             </Text>
           </View>
           {dayWorkouts.length === 0 ? (
@@ -554,125 +495,6 @@ export default function MovementActivityScreen() {
           <ChevronRight size={18} color={colors.textMuted} />
         </TouchableOpacity>
       </ScrollView>
-
-      <Modal
-        visible={workoutSheetOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setWorkoutSheetOpen(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalBackdrop}
-        >
-          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder, maxHeight: "88%" }]}>
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={[styles.modalScrollContent, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]}
-            >
-              <View style={styles.modalHeader}>
-                <Text style={[styles.sheetTitle, { color: colors.text }]}>Log Manual Workout</Text>
-                <TouchableOpacity
-                  onPress={() => setWorkoutSheetOpen(false)}
-                  accessibilityLabel="Close log workout modal"
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  style={[styles.modalCloseBtn, { backgroundColor: colors.surfaceSubtle }]}
-                >
-                  <X size={18} color={colors.textSecondary} />
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.chipsWrap}>
-                {WORKOUT_TYPES.map((t) => (
-                  <TouchableOpacity
-                    key={t}
-                    onPress={() => setWType(t)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: wType === t ? colors.primarySoft : colors.surfaceSubtle,
-                        borderColor: wType === t ? colors.primary : colors.borderSubtle,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.chipText, { color: wType === t ? colors.primaryText : colors.textSecondary }]}>
-                      {t}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>SESSION TITLE</Text>
-                <TextInput
-                  value={wTitle}
-                  onChangeText={setWTitle}
-                  maxLength={80}
-                  placeholder="e.g. Lower Body Hypertrophy"
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
-                />
-              </View>
-
-              <View style={styles.inputRow}>
-                <View style={[styles.fieldGroup, styles.inputFlex]}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>DURATION (MINS)</Text>
-                  <TextInput
-                    value={wDuration}
-                    onChangeText={setWDuration}
-                    keyboardType="number-pad"
-                    maxLength={3}
-                    placeholder="45"
-                    placeholderTextColor={colors.textMuted}
-                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: isDurationValid ? colors.inputBorder : colors.destructive, color: colors.text }]}
-                  />
-                </View>
-                <View style={[styles.fieldGroup, styles.inputFlex]}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>ACTIVE KCAL</Text>
-                  <TextInput
-                    value={wKcal}
-                    onChangeText={setWKcal}
-                    keyboardType="number-pad"
-                    maxLength={4}
-                    placeholder="280"
-                    placeholderTextColor={colors.textMuted}
-                    style={[styles.input, { backgroundColor: colors.inputBg, borderColor: isKcalValid ? colors.inputBorder : colors.destructive, color: colors.text }]}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.fieldGroup}>
-                <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>AVG HR (BPM)</Text>
-                <TextInput
-                  value={wAvgHr}
-                  onChangeText={setWAvgHr}
-                  keyboardType="number-pad"
-                  maxLength={3}
-                  placeholder="Optional, e.g. 138"
-                  placeholderTextColor={colors.textMuted}
-                  style={[styles.input, { backgroundColor: colors.inputBg, borderColor: isHrValid ? colors.inputBorder : colors.destructive, color: colors.text }]}
-                />
-              </View>
-
-              <TouchableOpacity
-                onPress={() => void handleSaveWorkout()}
-                disabled={!isWorkoutFormValid || isSavingWorkout}
-                activeOpacity={0.85}
-                style={[styles.saveBtn, { backgroundColor: colors.primary, opacity: !isWorkoutFormValid || isSavingWorkout ? 0.5 : 1 }]}
-              >
-                {isSavingWorkout ? (
-                  <ActivityIndicator size="small" color={isDark ? colors.background : colors.onPrimary} />
-                ) : (
-                  <Text style={[styles.saveBtnText, { color: isDark ? colors.background : colors.onPrimary }]}>
-                    Save Workout Locally
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
     </View>
   );
 }
@@ -689,8 +511,8 @@ const styles = StyleSheet.create({
   dateLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
   todayPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1 },
   todayPillText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11 },
-  topLogWorkoutBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 46, borderRadius: 14, borderWidth: 1, paddingHorizontal: 16, paddingVertical: 10 },
-  topLogWorkoutText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
+  noticeBanner: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10 },
+  noticeBannerText: { fontFamily: FONT_FAMILY.semibold, fontSize: 12.5 },
   card: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 12 },
   trendRow: { flexDirection: "row", gap: 8 },
   trendTile: { flex: 1, borderRadius: 14, borderWidth: 1, padding: 10, gap: 4 },

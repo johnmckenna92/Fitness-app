@@ -7,6 +7,8 @@ import { CustomAlert, showAppAlert } from "../../components/CustomAlert";
 import { PlannerView } from "../../components/planner/PlannerView";
 import { ShopView } from "../../components/planner/ShopView";
 import { AppText } from "../../components/ui/AppText";
+import { PendingSyncPill } from "../../components/ui/PendingSyncPill";
+import { ProfileAvatarButton } from "../../components/ui/ProfileAvatarButton";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
@@ -203,12 +205,55 @@ export default function PlannerAndShopScreen() {
     if (!userId || isAutoFilling) return;
     setIsAutoFilling(true);
     try {
+      const avoidRecipeIds = Array.from(
+        new Set(
+          plan.meals
+            .filter((m) => m.dayIndex !== dayIndex && m.recipeId)
+            .map((m) => String(m.recipeId))
+        )
+      );
+
+      // Compute training day status for the target weekday (0=Mon..6=Sun)
+      const jsWeekday = (dayIndex + 1) % 7; // Convert Mon=0..Sun=6 to JS Sun=0..Sat=6
+      const todayMonIndex = (new Date().getDay() + 6) % 7;
+      const profileTrainingDays = Array.isArray(profile?.training_days) ? profile.training_days : [1, 3, 5];
+      const dayIsTrainingDay =
+        dayIndex === todayMonIndex ? isTrainingDay : profileTrainingDays.includes(jsWeekday);
+
+      const baseCal = Number(profile?.target_calories) || effectiveTargets.calories;
+      const basePro = Number(profile?.target_protein) || effectiveTargets.protein;
+      const baseCarbs = Number(profile?.target_carbs) || effectiveTargets.carbs;
+      const baseFats = Number(profile?.target_fats) || effectiveTargets.fats;
+      const dayTargets =
+        dayIndex === todayMonIndex
+          ? effectiveTargets
+          : (() => {
+              const cals = dayIsTrainingDay
+                ? Math.round(baseCal + baseCarbs * 0.15 * 4)
+                : Math.round(baseCal - baseCarbs * 0.2 * 4);
+              const carbs = dayIsTrainingDay
+                ? Math.round(baseCarbs * 1.15)
+                : Math.round(baseCarbs * 0.8);
+              return {
+                ...effectiveTargets,
+                calories: cals,
+                protein: basePro,
+                carbs,
+                fats: baseFats,
+                target_calories: cals,
+                target_protein: basePro,
+                target_carbs: carbs,
+                target_fats: baseFats,
+              };
+            })();
+
       const inst = await getOrGenerateDailyInstance({
         userId,
         dateStr,
-        isTrainingDay,
-        effectiveTargets,
+        isTrainingDay: dayIsTrainingDay,
+        effectiveTargets: dayTargets,
         forceRegenerate: true,
+        avoidRecipeIds,
       });
       if (!inst || !Array.isArray(inst.slots) || inst.slots.length === 0) {
         Toast.show({ type: "info", text1: "No Suggestions Available", text2: "Check your dietary filters and try again." });
@@ -217,23 +262,42 @@ export default function PlannerAndShopScreen() {
       const nowIso = new Date().toISOString();
       const generatedForDay: PlannedMealItem[] = inst.slots
         .filter((s) => s.recipe_id)
-        .map((s, idx) => ({
-          id: `plan_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-          recipeId: String(s.recipe_id!),
-          title: s.title,
-          imageUrl: s.image_url || undefined,
-          dayIndex,
-          mealType: s.meal_type,
-          slotId: (s as any).user_slot_id || undefined,
-          slotLabel: s.label,
-          servings: Math.max(0.5, Number(s.servings) || 1),
-          calories: Number(s.calories) || 0,
-          protein: Number(s.protein) || 0,
-          carbs: Number(s.carbs) || 0,
-          fats: Number(s.fats) || 0,
-          ingredients: Array.isArray(s.ingredients) ? s.ingredients : [],
-          addedAt: nowIso,
-        }));
+        .map((s: any, idx) => {
+          const mult = Math.max(0.5, Number(s.servings) || 1);
+          const perServingCal =
+            typeof s.base_calories === "number" && s.base_calories > 0
+              ? Math.round(s.base_calories)
+              : Math.round((Number(s.calories) || 0) / mult);
+          const perServingPro =
+            typeof s.base_protein === "number" && s.base_protein >= 0
+              ? Math.round(s.base_protein)
+              : Math.round((Number(s.protein) || 0) / mult);
+          const perServingCarb =
+            typeof s.base_carbs === "number" && s.base_carbs >= 0
+              ? Math.round(s.base_carbs)
+              : Math.round((Number(s.carbs) || 0) / mult);
+          const perServingFat =
+            typeof s.base_fats === "number" && s.base_fats >= 0
+              ? Math.round(s.base_fats)
+              : Math.round((Number(s.fats) || 0) / mult);
+          return {
+            id: `plan_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            recipeId: String(s.recipe_id!),
+            title: s.title,
+            imageUrl: s.image_url || undefined,
+            dayIndex,
+            mealType: s.meal_type,
+            slotId: s.user_slot_id || undefined,
+            slotLabel: s.label,
+            servings: mult,
+            calories: perServingCal,
+            protein: perServingPro,
+            carbs: perServingCarb,
+            fats: perServingFat,
+            ingredients: Array.isArray(s.ingredients) ? s.ingredients : [],
+            addedAt: nowIso,
+          };
+        });
 
       const keptMeals = plan.meals.filter((m) => m.dayIndex !== dayIndex);
       const updated = await saveWeeklyMealPlan(
@@ -253,6 +317,25 @@ export default function PlannerAndShopScreen() {
 
   const handleSwapMeal = async (mealId: string, candidate: SwapCandidate) => {
     if (!userId) return;
+    const mult = Math.max(0.5, Number(candidate.servings) || 1);
+    const candAny = candidate as any;
+    const perServingCal =
+      typeof candAny.base_calories === "number" && candAny.base_calories > 0
+        ? Math.round(candAny.base_calories)
+        : Math.round((Number(candidate.calories) || 0) / mult);
+    const perServingPro =
+      typeof candAny.base_protein === "number" && candAny.base_protein >= 0
+        ? Math.round(candAny.base_protein)
+        : Math.round((Number(candidate.protein) || 0) / mult);
+    const perServingCarb =
+      typeof candAny.base_carbs === "number" && candAny.base_carbs >= 0
+        ? Math.round(candAny.base_carbs)
+        : Math.round((Number(candidate.carbs) || 0) / mult);
+    const perServingFat =
+      typeof candAny.base_fats === "number" && candAny.base_fats >= 0
+        ? Math.round(candAny.base_fats)
+        : Math.round((Number(candidate.fats) || 0) / mult);
+
     const nextMeals = plan.meals.map((m) =>
       m.id === mealId
         ? {
@@ -260,11 +343,11 @@ export default function PlannerAndShopScreen() {
             recipeId: String(candidate.recipe_id),
             title: candidate.title,
             imageUrl: candidate.image_url || undefined,
-            servings: Math.max(0.5, Number(candidate.servings) || 1),
-            calories: candidate.calories,
-            protein: candidate.protein,
-            carbs: candidate.carbs,
-            fats: candidate.fats,
+            servings: mult,
+            calories: perServingCal,
+            protein: perServingPro,
+            carbs: perServingCarb,
+            fats: perServingFat,
             ingredients: candidate.ingredients,
           }
         : m
@@ -393,9 +476,12 @@ export default function PlannerAndShopScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <AppText style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-          Planner &amp; Shop
-        </AppText>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+          <AppText style={[styles.headerTitle, { color: colors.text, flex: 1 }]} numberOfLines={1}>
+            Planner &amp; Shop
+          </AppText>
+          <ProfileAvatarButton />
+        </View>
 
         <View
           style={[
@@ -429,6 +515,12 @@ export default function PlannerAndShopScreen() {
           })}
         </View>
       </View>
+
+      {activeSegment === "shop" && userId ? (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 6 }}>
+          <PendingSyncPill userId={userId} />
+        </View>
+      ) : null}
 
       {activeSegment === "planner" ? (
         <PlannerView

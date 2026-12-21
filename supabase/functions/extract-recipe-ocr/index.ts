@@ -167,8 +167,9 @@ STRICT CONSTRAINTS:
     try {
       recipe = JSON.parse(output);
     } catch {
+      console.error("[extract-recipe-ocr] Failed to parse structured output");
       return Response.json(
-        { error: "Failed to parse Gemini output as JSON.", raw_output: output },
+        { error: "Unable to extract recipe details. Please try clearer photos." },
         { status: 500, headers: corsHeaders }
       );
     }
@@ -195,8 +196,9 @@ STRICT CONSTRAINTS:
       headers: corsHeaders,
     });
   } catch (err: any) {
+    console.error("[extract-recipe-ocr] Unexpected error:", err);
     return Response.json(
-      { error: err?.message || "An unexpected error occurred." },
+      { error: "Unable to extract recipe details right now. Please try again." },
       { status: 500, headers: corsHeaders }
     );
   }

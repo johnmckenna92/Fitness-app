@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs, router } from "expo-router";
 import React from "react";
-import { Pressable, StyleSheet, TouchableOpacity, View } from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { AppText } from "../../components/ui/AppText";
@@ -35,31 +35,6 @@ function handleTabNavigationWithDirtyGuard(routeName: string, isFocused: boolean
     return false;
   }
 
-  if (routeName === "profile") {
-    if (getProfileDirtyState()) {
-      showAppAlert(
-        "Discard unsaved changes?",
-        "You have unsaved changes on your profile. Are you sure you want to discard them?",
-        [
-          { text: "Keep Editing", style: "cancel" },
-          {
-            text: "Discard & Leave",
-            style: "destructive",
-            onPress: () => {
-              resetProfileDirtyState();
-              router.replace("/(tabs)/profile" as any);
-            },
-          },
-        ]
-      );
-      return false;
-    }
-    if (!isFocused) {
-      router.replace("/(tabs)/profile" as any);
-      return false;
-    }
-  }
-
   return true;
 }
 
@@ -67,121 +42,145 @@ type ExpoTabBarProps = Parameters<
   NonNullable<React.ComponentProps<typeof Tabs>["tabBar"]>
 >[0];
 
+const VISIBLE_TAB_ROUTES = new Set(["index", "recipes", "log-food", "shopping-list", "training"]);
+
 function CustomTabBar({ state, descriptors, emitter, navigateToTab }: ExpoTabBarProps) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const bottomPad = Math.max(insets.bottom, 8);
+  const visibleRoutes = state.routes.filter((route) => {
+    if (!VISIBLE_TAB_ROUTES.has(route.name)) return false;
+    const opts = descriptors[route.key]?.options as { hidden?: boolean; href?: unknown } | undefined;
+    if (opts?.hidden || opts?.href === null) return false;
+    return true;
+  });
+  const focusedRouteKey = state.routes[state.index]?.key;
+
+  const createPressHandlers = (
+    routeKey: string,
+    routeName: string,
+    isFocused: boolean,
+    isCenterAdd: boolean
+  ) => ({
+    onPress: () => {
+      triggerHaptic(isCenterAdd ? "light" : "selection");
+      if (!handleTabNavigationWithDirtyGuard(routeName, isFocused)) {
+        return;
+      }
+      const event = emitter.emit({
+        type: "tabPress",
+        target: routeKey,
+        canPreventDefault: true,
+      });
+      if (!isFocused && !event.defaultPrevented) {
+        navigateToTab(routeKey);
+      }
+    },
+    onLongPress: () => {
+      emitter.emit({
+        type: "tabLongPress",
+        target: routeKey,
+      });
+    },
+  });
+
+  const centerRoute = visibleRoutes.find((route) => route.name === "log-food");
+  const isCenterFocused = centerRoute ? focusedRouteKey === centerRoute.key : false;
+  const centerOptions = centerRoute ? descriptors[centerRoute.key]?.options : undefined;
+  const centerHandlers = centerRoute
+    ? createPressHandlers(centerRoute.key, centerRoute.name, isCenterFocused, true)
+    : undefined;
 
   return (
-    <View
-      style={[
-        styles.tabBar,
-        {
-          backgroundColor: colors.tabBar,
-          borderTopColor: colors.tabBarBorder,
-          paddingBottom: bottomPad,
-          height: 58 + bottomPad,
-        },
-      ]}
-    >
-      {state.routes.map((route, index) => {
-        const { options } = descriptors[route.key];
-        const isFocused = state.index === index;
-        const isCenterAdd = route.name === "log-food";
-
-        const onPress = () => {
-          triggerHaptic(isCenterAdd ? "light" : "selection");
-          if (!handleTabNavigationWithDirtyGuard(route.name, isFocused)) {
-            return;
+    <View style={styles.tabBarOuter} pointerEvents="box-none">
+      <View
+        style={[
+          styles.tabBar,
+          {
+            backgroundColor: colors.tabBar,
+            borderTopColor: colors.tabBarBorder,
+            paddingBottom: bottomPad,
+            height: 60 + bottomPad,
+          },
+        ]}
+      >
+        {visibleRoutes.map((route) => {
+          if (route.name === "log-food") {
+            return <View key={route.key} style={styles.tabSlot} pointerEvents="none" />;
           }
-          const event = emitter.emit({
-            type: "tabPress",
-            target: route.key,
-            canPreventDefault: true,
-          });
-          if (!isFocused && !event.defaultPrevented) {
-            navigateToTab(route.key);
-          }
-        };
 
-        const onLongPress = () => {
-          emitter.emit({
-            type: "tabLongPress",
-            target: route.key,
-          });
-        };
-
-        if (isCenterAdd) {
-          return (
-            <View key={route.key} style={styles.tabSlot}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={isFocused ? { selected: true } : {}}
-                accessibilityLabel={options.tabBarAccessibilityLabel ?? "Add Food"}
-                onPress={onPress}
-                onLongPress={onLongPress}
-                hitSlop={{ top: 8, bottom: 4, left: 8, right: 8 }}
-                style={({ pressed }) => [
-                  styles.centerCutoutRing,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: isFocused ? colors.primaryBorder : "transparent",
-                    borderWidth: isFocused ? 1.5 : 0,
-                    transform: [{ scale: pressed ? 0.93 : 1 }],
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.centerActionCircle,
-                    {
-                      backgroundColor: colors.primary,
-                    },
-                  ]}
-                >
-                  <Ionicons name="add" size={28} color={colors.onPrimary} />
-                </View>
-              </Pressable>
-            </View>
+          const { options } = descriptors[route.key];
+          const isFocused = focusedRouteKey === route.key;
+          const { onPress, onLongPress } = createPressHandlers(
+            route.key,
+            route.name,
+            isFocused,
+            false
           );
-        }
+          const tintColor = isFocused ? colors.primary : colors.textMuted;
+          const label = typeof options.title === "string" ? options.title : route.name;
 
-        const tintColor = isFocused ? colors.primary : colors.textMuted;
-        const label = typeof options.title === "string" ? options.title : route.name;
+          return (
+            <TouchableOpacity
+              key={route.key}
+              activeOpacity={0.72}
+              accessibilityRole="button"
+              accessibilityState={isFocused ? { selected: true } : {}}
+              accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
+              onPress={onPress}
+              onLongPress={onLongPress}
+              style={styles.tabSlot}
+            >
+              <View style={styles.iconWrap}>
+                {options.tabBarIcon?.({
+                  focused: isFocused,
+                  color: tintColor,
+                  size: 22,
+                })}
+              </View>
+              <Text
+                allowFontScaling={false}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                style={[styles.tabLabel, { color: tintColor }]}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
 
-        return (
-          <Pressable
-            key={route.key}
-            accessibilityRole="button"
-            accessibilityState={isFocused ? { selected: true } : {}}
-            accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
-            onPress={onPress}
-            onLongPress={onLongPress}
-            style={({ pressed }) => [
-              styles.tabSlot,
+      {centerRoute && centerHandlers ? (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={isCenterFocused ? { selected: true } : {}}
+          accessibilityLabel={centerOptions?.tabBarAccessibilityLabel ?? "Add Food"}
+          onPress={centerHandlers.onPress}
+          onLongPress={centerHandlers.onLongPress}
+          hitSlop={{ top: 8, bottom: 6, left: 8, right: 8 }}
+          style={[
+            styles.centerCutoutRing,
+            {
+              backgroundColor: colors.tabBar,
+              borderColor: isCenterFocused ? colors.primary : colors.tabBarBorder,
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.centerActionCircle,
               {
-                opacity: pressed ? 0.72 : 1,
-                transform: [{ scale: pressed ? 0.96 : 1 }],
+                backgroundColor: colors.primary,
               },
             ]}
           >
-            <View style={styles.iconWrap}>
-              {options.tabBarIcon?.({
-                focused: isFocused,
-                color: tintColor,
-                size: 22,
-              })}
-            </View>
-            <AppText
-              allowFontScaling={false}
-              numberOfLines={1}
-              style={[styles.tabLabel, { color: tintColor }]}
-            >
-              {label}
-            </AppText>
-          </Pressable>
-        );
-      })}
+            <Ionicons name="add" size={28} color={colors.onPrimary} />
+          </View>
+        </TouchableOpacity>
+      ) : null}
     </View>
   );
 }
@@ -222,7 +221,7 @@ export default function TabLayout() {
             marginBottom: 24,
           }}
         >
-          Trainers must access the MacroStack Web Admin Dashboard to manage clients and customise home layouts. The mobile dashboard is reserved for client accounts.
+          Trainers must access the MacroStack Web Admin Dashboard to manage clients and programmes. The mobile dashboard is reserved for client accounts.
         </AppText>
         <TouchableOpacity
           onPress={() => signOut()}
@@ -243,6 +242,7 @@ export default function TabLayout() {
 
   return (
     <Tabs
+      backBehavior="history"
       tabBar={(props) => <CustomTabBar {...props} />}
       screenOptions={{
         headerShown: false,
@@ -295,13 +295,12 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="profile"
+        name="training"
         options={{
-          title: "Profile",
-          popToTopOnBlur: true,
+          title: "Training",
           tabBarIcon: ({ color, focused }) => (
             <Ionicons
-              name={focused ? "person" : "person-outline"}
+              name={focused ? "barbell" : "barbell-outline"}
               size={22}
               color={color as string}
             />
@@ -313,15 +312,24 @@ export default function TabLayout() {
 }
 
 const styles = StyleSheet.create({
+  tabBarOuter: {
+    width: "100%",
+    paddingTop: 22,
+    marginTop: -22,
+    backgroundColor: "transparent",
+  },
   tabBar: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     borderTopWidth: 1,
     paddingTop: 6,
-    overflow: "visible",
   },
   tabSlot: {
     flex: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -338,11 +346,15 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   centerCutoutRing: {
-    marginTop: -22,
-    width: 62,
-    height: 62,
-    borderRadius: 31,
-    padding: 3,
+    position: "absolute",
+    top: 0,
+    alignSelf: "center",
+    zIndex: 10,
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    padding: 5,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -352,5 +364,10 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
+    elevation: 6,
+    shadowColor: "#000000",
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
   },
 });

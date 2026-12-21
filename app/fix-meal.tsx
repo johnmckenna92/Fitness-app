@@ -18,13 +18,16 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
 import { useAuth } from "../ctx/AuthContext";
+import { useSystemStatus } from "../ctx/SystemStatusContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { fixMyMeal } from "../lib/gemini";
 import { buildLocalHealthRagSnapshot } from "../services/localHealthRagService";
 import { FormattedMarkdown } from "../components/FormattedMarkdown";
+import { AutomationPausedBanner } from "../components/maintenance/AutomationPausedBanner";
 import { AppText as AppTextComp } from "../components/ui/AppText";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
+import { EdgeFunctionError } from "../utils/edgeFunctionError";
 import { prepareImageForUpload } from "../utils/mediaUpload";
 import { setIsIntentionalBackground } from "./_layout";
 
@@ -39,6 +42,7 @@ export default function FixMealScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { suppressLockForPicker, profile } = useAuth();
+  const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
   const { hasProAccess: isProUser, isActiveTrainerLinked } = useEntitlements();
   const { colors } = useTheme();
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
@@ -125,6 +129,8 @@ export default function FixMealScreen() {
   const handleSubmit = async () => {
     Keyboard.dismiss();
 
+    if (systemStatus.ai_paused) return;
+
     if (!isProUser) {
       router.push("/subscription" as any);
       return;
@@ -152,6 +158,10 @@ export default function FixMealScreen() {
         scrollViewRef.current?.scrollTo({ y: 240, animated: true });
       }, 150);
     } catch (err: any) {
+      if (err instanceof EdgeFunctionError && err.status === 503 && err.code === "MAINTENANCE_PAUSED") {
+        markAiPausedLocally();
+        return;
+      }
       if (err?.isExpectedGuard) {
         console.warn("Fix meal guardrail:", err?.status, err?.message);
       } else {
@@ -167,7 +177,7 @@ export default function FixMealScreen() {
     }
   };
 
-  const canSubmit = !isLoading && (input.trim().length > 0 || Boolean(photoBase64));
+  const canSubmit = !isLoading && !systemStatus.ai_paused && (input.trim().length > 0 || Boolean(photoBase64));
   const ctaTextColor = colors.onPrimary;
   const submitBgColor = isLoading
     ? colors.surfaceSubtle
@@ -227,6 +237,7 @@ export default function FixMealScreen() {
 
         {/* Input Card */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          {systemStatus.ai_paused && <AutomationPausedBanner />}
           <View style={styles.cardHeader}>
             <Ionicons name="fast-food-outline" size={18} color={colors.primary} />
             <Text style={[styles.cardTitle, { color: colors.text }]}>What do you want to eat?</Text>

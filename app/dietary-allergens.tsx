@@ -1,4 +1,3 @@
-import { Ionicons } from "@expo/vector-icons";
 import { router, useNavigation } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -12,10 +11,10 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { showAppAlert } from "../components/CustomAlert";
 import { DietaryAllergensForm } from "../components/dietary/DietaryAllergensForm";
 import { AppText } from "../components/ui/AppText";
+import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
@@ -42,6 +41,7 @@ export default function DietaryAllergensScreen() {
     Array.isArray(profile?.hard_exclusions) ? profile.hard_exclusions : []
   );
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isExclusionFocused, setIsExclusionFocused] = useState(false);
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
@@ -108,6 +108,7 @@ export default function DietaryAllergensScreen() {
 
   const handleSave = async () => {
     if (!session?.user?.id || isSaving) return;
+    setSaveError(null);
     setIsSaving(true);
     try {
       const { error } = await supabase
@@ -120,29 +121,21 @@ export default function DietaryAllergensScreen() {
       await refreshProfile();
       triggerSaveTick();
     } catch (err: any) {
-      Toast.show({ type: "error", text1: "Save Failed", text2: err?.message || "Could not save preferences." });
+      setSaveError(err?.message || "Could not save preferences. Please try again.");
     } finally {
       setIsSaving(false);
     }
   };
   return (
     <KeyboardAvoidingView
-      style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}
+      style={[styles.container, { backgroundColor: colors.background }]}
       behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={0}
     >
-      <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
-        <TouchableOpacity
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
-          accessibilityLabel="Back"
-          accessibilityRole="button"
-          style={[styles.iconBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-        >
-          <Ionicons name="arrow-back" size={18} color={colors.text} />
-        </TouchableOpacity>
-        <AppText style={[styles.headerTitle, { color: colors.text }]}>Dietary & Allergens</AppText>
-        <View style={styles.headerSpacer} />
-      </View>
+      <ScreenHeader
+        title="Dietary & Allergens"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)"))}
+      />
 
       <ScrollView
         ref={scrollViewRef}
@@ -153,15 +146,34 @@ export default function DietaryAllergensScreen() {
         <DietaryAllergensForm
           userId={profile?.id}
           dietaryPreferences={dietaryPreferences}
-          onChangeDietaryPreferences={setDietaryPreferences}
+          onChangeDietaryPreferences={(next) => {
+            if (saveError) setSaveError(null);
+            setDietaryPreferences(next);
+          }}
           hardExclusions={hardExclusions}
-          onChangeHardExclusions={setHardExclusions}
+          onChangeHardExclusions={(next) => {
+            if (saveError) setSaveError(null);
+            setHardExclusions(next);
+          }}
           onFocusExclusionInput={() => {
             setIsExclusionFocused(true);
             scrollExclusionsIntoView();
           }}
           onBlurExclusionInput={() => setIsExclusionFocused(false)}
         />
+
+        {saveError ? (
+          <View
+            style={[
+              styles.errorBanner,
+              { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+            ]}
+          >
+            <AppText style={[styles.errorBannerText, { color: colors.destructive }]}>
+              {saveError}
+            </AppText>
+          </View>
+        ) : null}
 
         <TouchableOpacity onPress={handleSave} disabled={isSaving} style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
           {isSaving ? (
@@ -177,22 +189,18 @@ export default function DietaryAllergensScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1 },
-  iconBtn: { width: 38, height: 38, borderRadius: 19, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  headerTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 16 },
-  headerSpacer: { width: 38 },
   scroll: { padding: 20, gap: 16 },
-  card: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 12 },
-  eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7 },
-  chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
-  chipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
-  inputRow: { flexDirection: "row", gap: 8 },
-  input: { flex: 1, height: 46, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, fontFamily: FONT_FAMILY.medium, fontSize: 14 },
-  addBtn: { paddingHorizontal: 16, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  addBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
-  suggestionsBlock: { gap: 6 },
-  suggestionsLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
+  errorBanner: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  errorBannerText: {
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
   saveBtn: { height: 48, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   saveBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
 });

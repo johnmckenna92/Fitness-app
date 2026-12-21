@@ -55,6 +55,12 @@ import {
   shouldFetchMonthlyHeadline,
 } from "../services/monthlyReviewService";
 import {
+  MEASUREMENT_SITE_MAP,
+  MeasurementUnit,
+  formatMeasurementDelta,
+  formatMeasurementValue,
+} from "../constants/bodyMeasurements";
+import {
   MonthlyReview,
   MonthlyReviewStatus,
   ProgressPhoto,
@@ -245,9 +251,9 @@ export default function MonthlyReviewScreen() {
       } else {
         setHeadlineText("");
       }
-    } catch (err: any) {
+    } catch {
       if (requestSeqRef.current !== seq) return;
-      setLoadError(err?.message || "Unable to load monthly statement.");
+      setLoadError("Unable to load monthly statement right now. Please try again.");
     } finally {
       if (requestSeqRef.current === seq) {
         setIsLoading(false);
@@ -539,6 +545,93 @@ export default function MonthlyReviewScreen() {
                   </View>
                 </View>
 
+                {review.measurement_summary &&
+                Array.isArray(review.measurement_summary.sites) &&
+                review.measurement_summary.sites.length > 0 ? (
+                  <View
+                    style={[
+                      styles.subPanel,
+                      { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+                    ]}
+                  >
+                    <View style={styles.subPanelHeader}>
+                      <TrendingUp size={15} color={colors.primaryText} />
+                      <AppText style={[styles.subPanelTitle, { color: colors.text }]}>
+                        Body Measurements
+                      </AppText>
+                    </View>
+                    <View style={styles.kpiGrid}>
+                      {review.measurement_summary.sites.slice(0, 4).map((item) => {
+                        const meta = MEASUREMENT_SITE_MAP[item.site];
+                        const mUnit: MeasurementUnit = weightUnit === "kg" ? "cm" : "in";
+                        const deltaLabel =
+                          item.delta_cm !== null
+                            ? formatMeasurementDelta(item.delta_cm, mUnit)
+                            : formatMeasurementValue(item.end_cm, mUnit);
+                        return (
+                          <View
+                            key={item.site}
+                            style={[
+                              styles.localMetricTile,
+                              { backgroundColor: colors.card, borderColor: colors.borderSubtle },
+                            ]}
+                          >
+                            <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
+                              {(meta?.shortLabel ?? item.site).toUpperCase()}
+                            </AppText>
+                            <AppText style={[styles.activityVal, { color: colors.text }]}>
+                              {deltaLabel}
+                            </AppText>
+                            <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                              {item.delta_cm !== null
+                                ? `${formatMeasurementValue(item.end_cm, mUnit)} end`
+                                : "Single check-in"}
+                            </AppText>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ) : null}
+
+                {review.training_summary && review.training_summary.total_sessions > 0 ? (
+                  <View
+                    style={[
+                      styles.subPanel,
+                      { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+                    ]}
+                  >
+                    <View style={styles.subPanelHeader}>
+                      <Award size={15} color={colors.primaryText} />
+                      <AppText style={[styles.subPanelTitle, { color: colors.text }]}>
+                        Completed Training
+                      </AppText>
+                    </View>
+                    <View style={styles.kpiGrid}>
+                      <View style={[styles.localMetricTile, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
+                        <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>SESSIONS</AppText>
+                        <AppText style={[styles.activityVal, { color: colors.text }]}>
+                          {review.training_summary.total_sessions}
+                        </AppText>
+                        <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                          {review.training_summary.resistance_sessions} resistance · {review.training_summary.class_conditioning_sessions + review.training_summary.cardio_sessions} class/cardio
+                        </AppText>
+                      </View>
+                      <View style={[styles.localMetricTile, { backgroundColor: colors.card, borderColor: colors.borderSubtle }]}>
+                        <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>TRAINING TIME</AppText>
+                        <AppText style={[styles.activityVal, { color: colors.text }]}>
+                          {review.training_summary.total_minutes.toLocaleString("en-GB")} min
+                        </AppText>
+                        {review.training_summary.pb_count > 0 ? (
+                          <AppText style={[styles.localMetricSub, { color: colors.primaryText }]}>
+                            {review.training_summary.pb_count} personal {review.training_summary.pb_count === 1 ? "best" : "bests"}
+                          </AppText>
+                        ) : null}
+                      </View>
+                    </View>
+                  </View>
+                ) : null}
+
                 <View style={[styles.subPanel, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                   <View style={styles.subPanelHeader}>
                     <Activity size={15} color={colors.primaryText} />
@@ -681,6 +774,12 @@ export default function MonthlyReviewScreen() {
                     <AppText style={[styles.kpiValue, { color: colors.text }]}>
                       {review.avg_calories.toLocaleString("en-GB")}
                     </AppText>
+                    {review.target_deltas ? (
+                      <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                        {review.target_deltas.avg_calories_delta >= 0 ? "+" : ""}
+                        {review.target_deltas.avg_calories_delta} vs {review.target_deltas.target_calories.toLocaleString("en-GB")}
+                      </AppText>
+                    ) : null}
                   </View>
                   <View style={[styles.kpiTile, { backgroundColor: colors.surfaceSubtle }]}>
                     <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
@@ -689,6 +788,12 @@ export default function MonthlyReviewScreen() {
                     <AppText style={[styles.kpiValue, { color: colors.text }]}>
                       {review.avg_protein} g
                     </AppText>
+                    {review.target_deltas ? (
+                      <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                        {review.target_deltas.avg_protein_delta >= 0 ? "+" : ""}
+                        {review.target_deltas.avg_protein_delta} g vs {review.target_deltas.target_protein} g
+                      </AppText>
+                    ) : null}
                   </View>
                   <View style={[styles.kpiTile, { backgroundColor: colors.surfaceSubtle }]}>
                     <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>
@@ -709,10 +814,30 @@ export default function MonthlyReviewScreen() {
                       </AppText>
                     </View>
                     <AppText style={[styles.dayName, { color: colors.text }]}>
-                      {review.strongest_day_label || "—"}
+                      {review.weekday_stats?.strongest?.label || review.strongest_day_label || "—"}
                     </AppText>
+                    {review.weekday_stats?.strongest ? (
+                      <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                        {review.weekday_stats.strongest.on_track_pct}% on-track · {review.weekday_stats.strongest.avg_calories.toLocaleString("en-GB")} kcal avg
+                      </AppText>
+                    ) : null}
                   </View>
-                  {review.trickiest_day_label ? (
+                  {review.weekday_stats?.uniformly_consistent ? (
+                    <View style={[styles.dayCard, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                      <View style={styles.subPanelHeader}>
+                        <CheckCircle2 size={14} color={colors.primaryText} />
+                        <AppText style={[styles.kpiLabel, { color: colors.primaryText }]}>
+                          WEEKLY RHYTHM
+                        </AppText>
+                      </View>
+                      <AppText style={[styles.dayName, { color: colors.text }]}>
+                        Consistent across the week
+                      </AppText>
+                      <AppText style={[styles.localMetricSub, { color: colors.textSecondary }]}>
+                        No single weekday lagged behind
+                      </AppText>
+                    </View>
+                  ) : review.trickiest_day_label ? (
                     <View style={[styles.dayCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                       <View style={styles.subPanelHeader}>
                         <Calendar size={14} color={colors.warning} />
@@ -721,8 +846,13 @@ export default function MonthlyReviewScreen() {
                         </AppText>
                       </View>
                       <AppText style={[styles.dayName, { color: colors.text }]}>
-                        {review.trickiest_day_label}
+                        {review.weekday_stats?.trickiest?.label || review.trickiest_day_label}
                       </AppText>
+                      {review.weekday_stats?.trickiest ? (
+                        <AppText style={[styles.localMetricSub, { color: colors.textMuted }]}>
+                          {review.weekday_stats.trickiest.on_track_pct}% on-track · {review.weekday_stats.trickiest.avg_calories.toLocaleString("en-GB")} kcal avg
+                        </AppText>
+                      ) : null}
                     </View>
                   ) : null}
                 </View>
@@ -898,15 +1028,34 @@ export default function MonthlyReviewScreen() {
                   <View style={[styles.focusBadge, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
                     <Target size={15} color={colors.primaryText} />
                     <AppText style={[styles.focusBadgeText, { color: colors.primaryText }]}>
-                      {review.next_month_focus.metric_label}
+                      {review.next_month_focus.metric_label.replace(/\bConsistency\b/g, "consistency")}
                     </AppText>
                   </View>
                 ) : null}
 
                 <AppText style={[styles.headlineBody, { color: colors.textSecondary }]}>
-                  {review.next_month_focus?.detail ||
-                    "Repeat your highest-consistency meals and anchor protein early in the day."}
+                  {(
+                    review.next_month_focus?.detail ||
+                    "Repeat your highest-consistency meals and anchor protein early in the day."
+                  ).replace(/(\S+\s+)Consistency\b/g, "$1consistency")}
                 </AppText>
+
+                {review.month_takeaway ? (
+                  <View style={{ gap: 8 }}>
+                    <View style={[styles.subPanel, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                      <AppText style={[styles.kpiLabel, { color: colors.primaryText }]}>WHAT WENT WELL</AppText>
+                      <AppText style={[styles.mutedBody, { color: colors.text }]}>{review.month_takeaway.went_well}</AppText>
+                    </View>
+                    <View style={[styles.subPanel, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                      <AppText style={[styles.kpiLabel, { color: colors.textMuted }]}>WHERE IT SLIPPED</AppText>
+                      <AppText style={[styles.mutedBody, { color: colors.textSecondary }]}>{review.month_takeaway.slipped}</AppText>
+                    </View>
+                    <View style={[styles.subPanel, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                      <AppText style={[styles.kpiLabel, { color: colors.primaryText }]}>FOCUS FOR NEXT MONTH</AppText>
+                      <AppText style={[styles.mutedBody, { color: colors.text }]}>{review.month_takeaway.next_focus}</AppText>
+                    </View>
+                  </View>
+                ) : null}
 
                 <View style={[styles.subPanel, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                   <View style={styles.subPanelHeader}>
@@ -964,20 +1113,18 @@ export default function MonthlyReviewScreen() {
               {activeCardIndex + 1} / {CARD_TITLES.length}
             </AppText>
 
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() =>
-                activeCardIndex < CARD_TITLES.length - 1
-                  ? goToCard(activeCardIndex + 1)
-                  : setShareModalVisible(true)
-              }
-              style={[styles.deckNavBtn, { backgroundColor: colors.primary, borderColor: colors.primary }]}
-            >
-              <AppText style={[styles.deckNavText, { color: colors.onPrimary }]}>
-                {activeCardIndex < CARD_TITLES.length - 1 ? "Next" : "Share"}
-              </AppText>
-              <ChevronRight size={16} color={colors.onPrimary} />
-            </TouchableOpacity>
+            {activeCardIndex < CARD_TITLES.length - 1 ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => goToCard(activeCardIndex + 1)}
+                style={[styles.deckNavBtn, { backgroundColor: colors.primary, borderColor: colors.primary }]}
+              >
+                <AppText style={[styles.deckNavText, { color: colors.onPrimary }]}>Next</AppText>
+                <ChevronRight size={16} color={colors.onPrimary} />
+              </TouchableOpacity>
+            ) : (
+              <View style={{ width: 84 }} />
+            )}
           </View>
         </View>
       )}
@@ -988,7 +1135,6 @@ export default function MonthlyReviewScreen() {
           onClose={() => setShareModalVisible(false)}
           review={review}
           monthLabel={monthLabel}
-          weightUnit={weightUnit}
         />
       ) : null}
     </View>

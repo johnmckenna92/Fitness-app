@@ -13,7 +13,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { RecipeSwipeDeck } from "../../components/RecipeSwipeDeck";
 import { AppText } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
@@ -51,7 +50,11 @@ export default function TargetsAndTasteScreen() {
   const { data } = useOnboarding();
   const { colors } = useTheme();
 
+  const isCoachLocked = Boolean(isActiveTrainerLinked && !profile?.self_managed_macros);
   const coachName = profile?.trainer?.full_name?.trim() || "Your Coach";
+  const hasCoachAssignedTargets = Boolean(
+    profile?.target_calories && profile?.target_protein != null && profile?.target_carbs != null && profile?.target_fats != null
+  );
 
   const computed = useMemo(() => {
     const heightCm = standardizeHeight(data.heightState);
@@ -81,6 +84,13 @@ export default function TargetsAndTasteScreen() {
   );
   const [showAdjust, setShowAdjust] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [macroErrors, setMacroErrors] = useState<{
+    calories?: string;
+    protein?: string;
+    carbs?: string;
+    fats?: string;
+  }>({});
   const [phase, setPhase] = useState<"targets" | "taste">("targets");
 
   const [deckLoading, setDeckLoading] = useState(false);
@@ -99,6 +109,8 @@ export default function TargetsAndTasteScreen() {
             dietaryPreferences: data.dietaryPreferences,
             hardExclusions: data.hardExclusions,
             strictDietaryFilter: true,
+            varietySeed: session?.user?.id || "guest",
+            tieredVariety: true,
           }),
           getUserPreferences(session?.user?.id),
         ]);
@@ -131,6 +143,31 @@ export default function TargetsAndTasteScreen() {
     const userId = session?.user?.id;
     if (!userId || isSaving) return;
 
+    setSaveError(null);
+    if (!isCoachLocked) {
+      const calVal = parseInt(calories, 10);
+      const protVal = parseInt(protein, 10);
+      const carbVal = parseInt(carbs, 10);
+      const fatVal = parseInt(fats, 10);
+      const nextMacroErrors: {
+        calories?: string;
+        protein?: string;
+        carbs?: string;
+        fats?: string;
+      } = {};
+      if (!Number.isFinite(calVal) || calVal < 1200) nextMacroErrors.calories = "Min 1200 kcal";
+      if (!Number.isFinite(protVal) || protVal < 40) nextMacroErrors.protein = "Min 40g";
+      if (!Number.isFinite(carbVal) || carbVal < 20) nextMacroErrors.carbs = "Min 20g";
+      if (!Number.isFinite(fatVal) || fatVal < 20) nextMacroErrors.fats = "Min 20g";
+      if (Object.keys(nextMacroErrors).length > 0) {
+        setMacroErrors(nextMacroErrors);
+        setShowAdjust(true);
+        setSaveError("Please check the highlighted macro targets above.");
+        return;
+      }
+      setMacroErrors({});
+    }
+
     setIsSaving(true);
     try {
       const stdHeightCm = standardizeHeight(data.heightState);
@@ -157,7 +194,7 @@ export default function TargetsAndTasteScreen() {
         hard_exclusions: normalizedExcl,
       };
 
-      if (!isActiveTrainerLinked) {
+      if (!isCoachLocked) {
         updatePayload.target_calories = Math.max(1200, parseInt(calories, 10) || computed.calories);
         updatePayload.target_protein = Math.max(40, parseInt(protein, 10) || computed.protein);
         updatePayload.target_carbs = Math.max(20, parseInt(carbs, 10) || computed.carbs);
@@ -195,12 +232,9 @@ export default function TargetsAndTasteScreen() {
       await refreshProfile();
       triggerSaveTick();
       setPhase("taste");
-    } catch (err: any) {
-      Toast.show({
-        type: "error",
-        text1: "Setup Error",
-        text2: err?.message || "Could not save your profile. Please try again.",
-      });
+    } catch (err) {
+      console.error("[onboarding/targets] Save targets error:", err);
+      setSaveError("Could not save your profile right now. Please try again.");
     } finally {
       setIsSaving(false);
     }
@@ -223,7 +257,7 @@ export default function TargetsAndTasteScreen() {
       console.warn("[onboarding/targets] Finish calibration warning:", err);
     }
     setTimeout(() => {
-      router.replace("/(tabs)");
+      router.replace("/(onboarding)/permissions" as any);
     }, status === "completed" ? 650 : 150);
   };
 
@@ -349,29 +383,26 @@ export default function TargetsAndTasteScreen() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
       <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingBottom: Math.max(insets.bottom, 24) + 24 },
-        ]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
           <AppText style={[styles.title, { color: colors.text }]}>
-            {isActiveTrainerLinked ? "Coaching Targets" : "Your Daily Targets"}
+            {isCoachLocked ? "Your Coach's Assigned Targets" : "Your Daily Targets"}
           </AppText>
           <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>
-            {isActiveTrainerLinked
+            {isCoachLocked
               ? "Your coach manages your daily calorie and macro targets."
               : "Calculated from your stats and goal. You can fine-tune these anytime."}
           </AppText>
         </View>
 
-        {isActiveTrainerLinked ? (
+        {isCoachLocked ? (
           <View style={[styles.coachCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <View style={styles.coachHeaderRow}>
               <View style={[styles.coachIconCircle, { backgroundColor: colors.primarySoft }]}>
@@ -379,15 +410,40 @@ export default function TargetsAndTasteScreen() {
               </View>
               <View style={{ flex: 1, flexShrink: 1 }}>
                 <AppText style={[styles.coachTitle, { color: colors.text }]}>
-                  Targets Managed by {coachName}
+                  Managed by {coachName}
                 </AppText>
                 <AppText style={[styles.coachBadge, { color: colors.primaryText }]}>
                   COACH-LINKED ACCOUNT
                 </AppText>
               </View>
             </View>
+            {hasCoachAssignedTargets ? (
+              <>
+                <AppText style={[styles.kcalDisplay, { color: colors.text }]}>
+                  {profile?.target_calories} kcal
+                </AppText>
+                <View style={styles.macroSummaryRow}>
+                  <View style={[styles.macroPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                    <AppText style={[styles.macroPillVal, { color: colors.text }]}>{profile?.target_protein}g</AppText>
+                    <AppText style={[styles.macroPillLabel, { color: colors.textSecondary }]}>Protein</AppText>
+                  </View>
+                  <View style={[styles.macroPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                    <AppText style={[styles.macroPillVal, { color: colors.text }]}>{profile?.target_carbs}g</AppText>
+                    <AppText style={[styles.macroPillLabel, { color: colors.textSecondary }]}>Carbs</AppText>
+                  </View>
+                  <View style={[styles.macroPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                    <AppText style={[styles.macroPillVal, { color: colors.text }]}>{profile?.target_fats}g</AppText>
+                    <AppText style={[styles.macroPillLabel, { color: colors.textSecondary }]}>Fats</AppText>
+                  </View>
+                </View>
+              </>
+            ) : (
+              <AppText style={[styles.coachDesc, { color: colors.textSecondary }]}>
+                Your coach will set your targets shortly.
+              </AppText>
+            )}
             <AppText style={[styles.coachDesc, { color: colors.textSecondary }]}>
-              Your daily calories, protein, carbs, and fats are set by {coachName}. Next up is a quick 8-dish taste check-in to tailor your recipe ideas.
+              Next up is a quick 8-dish taste check-in to tailor your recipe ideas.
             </AppText>
           </View>
         ) : (
@@ -430,26 +486,67 @@ export default function TargetsAndTasteScreen() {
             {showAdjust && (
               <View style={[styles.adjustGrid, { borderTopColor: colors.borderSubtle }]}>
                 {[
-                  { label: "Calories (kcal)", val: calories, set: setCalories },
-                  { label: "Protein (g)", val: protein, set: setProtein },
-                  { label: "Carbs (g)", val: carbs, set: setCarbs },
-                  { label: "Fats (g)", val: fats, set: setFats },
+                  { key: "calories" as const, label: "Calories (kcal)", val: calories, set: setCalories, err: macroErrors.calories },
+                  { key: "protein" as const, label: "Protein (g)", val: protein, set: setProtein, err: macroErrors.protein },
+                  { key: "carbs" as const, label: "Carbs (g)", val: carbs, set: setCarbs, err: macroErrors.carbs },
+                  { key: "fats" as const, label: "Fats (g)", val: fats, set: setFats, err: macroErrors.fats },
                 ].map((item) => (
                   <View key={item.label} style={styles.adjustCol}>
                     <AppText style={[styles.adjustLabel, { color: colors.textSecondary }]}>{item.label}</AppText>
                     <TextInput
-                      style={[styles.adjustInput, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                      style={[
+                        styles.adjustInput,
+                        {
+                          backgroundColor: colors.inputBg,
+                          borderColor: item.err ? colors.destructive : colors.inputBorder,
+                          color: colors.text,
+                        },
+                      ]}
                       value={item.val}
-                      onChangeText={(t) => item.set(t.replace(/[^0-9]/g, ""))}
+                      onChangeText={(t) => {
+                        if (item.err) {
+                          setMacroErrors((prev) => ({ ...prev, [item.key]: undefined }));
+                        }
+                        if (saveError) setSaveError(null);
+                        item.set(t.replace(/[^0-9]/g, ""));
+                      }}
                       keyboardType="numeric"
                       maxLength={5}
                     />
+                    {item.err ? (
+                      <AppText style={[styles.adjustErrorText, { color: colors.destructive }]}>
+                        {item.err}
+                      </AppText>
+                    ) : null}
                   </View>
                 ))}
               </View>
             )}
           </View>
         )}
+      </ScrollView>
+
+      <View
+        style={[
+          styles.footer,
+          {
+            backgroundColor: colors.background,
+            borderTopColor: colors.borderSubtle,
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ]}
+      >
+        {saveError ? (
+          <View
+            style={[
+              styles.inlineErrorBox,
+              { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+            ]}
+          >
+            <Ionicons name="alert-circle" size={16} color={colors.destructive} />
+            <AppText style={[styles.inlineErrorText, { color: colors.destructive }]}>{saveError}</AppText>
+          </View>
+        ) : null}
 
         <View style={styles.buttonRow}>
           <TouchableOpacity
@@ -480,7 +577,7 @@ export default function TargetsAndTasteScreen() {
             )}
           </TouchableOpacity>
         </View>
-      </ScrollView>
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -511,7 +608,11 @@ const styles = StyleSheet.create({
   adjustCol: { width: "48%", flexGrow: 1, gap: 6 },
   adjustLabel: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   adjustInput: { minHeight: 46, borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, fontFamily: FONT_FAMILY.bold, fontSize: 16, fontVariant: ["tabular-nums"] },
-  buttonRow: { flexDirection: "row", gap: 12, marginTop: 4 },
+  adjustErrorText: { fontFamily: FONT_FAMILY.semibold, fontSize: 11.5, lineHeight: 15 },
+  footer: { paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1, gap: 10 },
+  inlineErrorBox: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 },
+  inlineErrorText: { flex: 1, fontFamily: FONT_FAMILY.semibold, fontSize: 12.5, lineHeight: 17 },
+  buttonRow: { flexDirection: "row", gap: 12 },
   primaryBtn: { minHeight: 50, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   primaryBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 15, flexShrink: 1 },
   secondaryBtn: { minHeight: 50, borderWidth: 1, borderRadius: 14, paddingHorizontal: 16, paddingVertical: 14, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6 },

@@ -18,6 +18,7 @@ export type FeatureKey =
   | 'web_recipe_importer'
   | 'ai_meal_planner'
   | 'grocery_analytics'
+  | 'flex_stack_builder'
   | 'telemetry_flags'
   | 'push_triggers'
   | TrainerModuleKey;
@@ -37,6 +38,7 @@ const TIER_FEATURE_MATRIX: Record<SubscriptionTier, FeatureKey[]> = {
     'web_recipe_importer',
     'ai_meal_planner',
     'grocery_analytics',
+    'flex_stack_builder',
     'smart_kitchen',
     'coach_automation',
     'adaptive_performance',
@@ -50,6 +52,7 @@ const TIER_FEATURE_MATRIX: Record<SubscriptionTier, FeatureKey[]> = {
     'web_recipe_importer',
     'ai_meal_planner',
     'grocery_analytics',
+    'flex_stack_builder',
     'smart_kitchen',
     'coach_automation',
     'adaptive_performance',
@@ -136,15 +139,15 @@ export function useEntitlements(): EntitlementsResult {
     count?: number
   ): string => {
     if (isActiveTrainerLinked) {
-      return 'Daily limit reached. Check back tomorrow or contact your coach.';
+      return `You have used all ${count ?? "daily"} discovery swipes for today. Come back tomorrow for fresh matches, or browse the recipe grid now.`;
     }
     if (limitType === 'recipes' && count !== undefined) {
       return `You have reached your weekly limit of ${count} recipes added to your shopping list. Upgrade to Pro to unlock unlimited recipes.`;
     }
     if (limitType === 'swipes') {
-      return 'Daily Limit Reached. Come back tomorrow to load more, or upgrade to Pro for higher limits.';
+      return `You have used all ${count ?? "daily"} discovery swipes for today. Come back tomorrow for fresh matches, or browse the recipe grid now.`;
     }
-    return 'Daily limit reached. Upgrade to Pro for higher limits.';
+    return 'You have reached your daily limit. Upgrade to Pro for higher limits.';
   };
 
   return {

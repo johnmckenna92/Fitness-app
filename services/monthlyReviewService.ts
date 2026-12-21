@@ -72,7 +72,7 @@ export function buildLocalFallbackHeadline(review: MonthlyReview): string {
         ? "Body weight held steady across the month."
         : `Body weight shifted by ${review.weight_delta_kg > 0 ? "+" : ""}${review.weight_delta_kg.toFixed(1)} kg across the month.`
       : `Your longest logging run reached ${review.longest_streak_days} consecutive days.`;
-  return `In ${label}, you recorded ${review.on_track_days} On-Track Days across ${review.days_logged} logged days (${review.consistency_pct}% Consistency). ${deltaNote}`;
+  return `In ${label}, you recorded ${review.on_track_days} On-Track Days across ${review.days_logged} logged days (${review.consistency_pct}% consistency). ${deltaNote}`;
 }
 
 export async function computeMonthlyReview(

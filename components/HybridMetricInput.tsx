@@ -21,6 +21,8 @@ export interface HybridMetricInputProps {
   setHeightState: React.Dispatch<React.SetStateAction<HeightInputState>>;
   weightState: WeightInputState;
   setWeightState: React.Dispatch<React.SetStateAction<WeightInputState>>;
+  heightError?: string | null;
+  weightError?: string | null;
 }
 
 export function HybridMetricInput({
@@ -28,6 +30,8 @@ export function HybridMetricInput({
   setHeightState,
   weightState,
   setWeightState,
+  heightError,
+  weightError,
 }: HybridMetricInputProps) {
   const { colors } = useTheme();
   const handleHeightUnitToggle = (newUnit: HeightUnit) => {
@@ -105,11 +109,20 @@ export function HybridMetricInput({
     }
   };
 
-  const inputStyle = [
+  const heightInputStyle = [
     styles.input,
     {
       backgroundColor: colors.inputBg,
-      borderColor: colors.inputBorder,
+      borderColor: heightError ? colors.destructive : colors.inputBorder,
+      color: colors.text,
+    },
+  ];
+
+  const weightInputStyle = [
+    styles.input,
+    {
+      backgroundColor: colors.inputBg,
+      borderColor: weightError ? colors.destructive : colors.inputBorder,
       color: colors.text,
     },
   ];
@@ -117,9 +130,17 @@ export function HybridMetricInput({
   return (
     <View style={styles.container}>
       {/* Height Section */}
-      <View style={[styles.sectionCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+      <View
+        style={[
+          styles.sectionCard,
+          {
+            backgroundColor: colors.card,
+            borderColor: heightError ? colors.destructive : colors.cardBorder,
+          },
+        ]}
+      >
         <View style={styles.sectionHeader}>
-          <AppText style={[styles.sectionTitle, { color: colors.text }]}>Height</AppText>
+          <AppText style={[styles.sectionTitle, { color: colors.text }]}>Height *</AppText>
           <View style={[styles.toggleContainer, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <TouchableOpacity
               activeOpacity={0.7}
@@ -146,7 +167,7 @@ export function HybridMetricInput({
           <View style={styles.rowInputs}>
             <View style={styles.splitInputContainer}>
               <TextInput
-                style={inputStyle}
+                style={heightInputStyle}
                 value={heightState.feet}
                 onChangeText={(text) => setHeightState((p) => ({ ...p, feet: text.replace(/[^0-9]/g, "") }))}
                 placeholder="5"
@@ -158,7 +179,7 @@ export function HybridMetricInput({
             </View>
             <View style={styles.splitInputContainer}>
               <TextInput
-                style={inputStyle}
+                style={heightInputStyle}
                 value={heightState.inches}
                 onChangeText={(text) => setHeightState((p) => ({ ...p, inches: text.replace(/[^0-9.]/g, "") }))}
                 placeholder="10"
@@ -172,7 +193,7 @@ export function HybridMetricInput({
         ) : (
           <View style={styles.singleInputContainer}>
             <TextInput
-              style={inputStyle}
+              style={heightInputStyle}
               value={heightState.cm}
               onChangeText={(text) => setHeightState((p) => ({ ...p, cm: text.replace(/[^0-9.]/g, "") }))}
               placeholder="178"
@@ -183,12 +204,25 @@ export function HybridMetricInput({
             <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>cm</AppText>
           </View>
         )}
+        {heightError ? (
+          <AppText style={[styles.fieldErrorText, { color: colors.destructive }]}>
+            {heightError}
+          </AppText>
+        ) : null}
       </View>
 
       {/* Weight Section */}
-      <View style={[styles.sectionCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+      <View
+        style={[
+          styles.sectionCard,
+          {
+            backgroundColor: colors.card,
+            borderColor: weightError ? colors.destructive : colors.cardBorder,
+          },
+        ]}
+      >
         <View style={styles.sectionHeader}>
-          <AppText style={[styles.sectionTitle, { color: colors.text }]}>Weight</AppText>
+          <AppText style={[styles.sectionTitle, { color: colors.text }]}>Weight *</AppText>
           <View style={[styles.toggleContainer, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <TouchableOpacity
               activeOpacity={0.7}
@@ -224,7 +258,7 @@ export function HybridMetricInput({
           <View style={styles.rowInputs}>
             <View style={styles.splitInputContainer}>
               <TextInput
-                style={inputStyle}
+                style={weightInputStyle}
                 value={weightState.stone || ""}
                 onChangeText={(text) => setWeightState((p) => ({ ...p, stone: text.replace(/[^0-9]/g, "") }))}
                 placeholder="11"
@@ -236,7 +270,7 @@ export function HybridMetricInput({
             </View>
             <View style={styles.splitInputContainer}>
               <TextInput
-                style={inputStyle}
+                style={weightInputStyle}
                 value={weightState.pounds || ""}
                 onChangeText={(text) => setWeightState((p) => ({ ...p, pounds: text.replace(/[^0-9.]/g, "") }))}
                 placeholder="4"
@@ -250,7 +284,7 @@ export function HybridMetricInput({
         ) : (
           <View style={styles.singleInputContainer}>
             <TextInput
-              style={inputStyle}
+              style={weightInputStyle}
               value={weightState.value}
               onChangeText={(text) => setWeightState((p) => ({ ...p, value: text.replace(/[^0-9.]/g, "") }))}
               placeholder={weightState.unit === "kg" ? "70.0" : "155.0"}
@@ -261,6 +295,11 @@ export function HybridMetricInput({
             <AppText style={[styles.unitSuffix, { color: colors.textMuted }]}>{weightState.unit}</AppText>
           </View>
         )}
+        {weightError ? (
+          <AppText style={[styles.fieldErrorText, { color: colors.destructive }]}>
+            {weightError}
+          </AppText>
+        ) : null}
       </View>
     </View>
   );
@@ -287,4 +326,5 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   unitSuffix: { position: "absolute", right: 14, fontFamily: FONT_FAMILY.semibold, fontSize: 14 },
+  fieldErrorText: { fontFamily: FONT_FAMILY.semibold, fontSize: 12, lineHeight: 16, marginTop: 8 },
 });

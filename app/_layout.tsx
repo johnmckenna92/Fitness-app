@@ -6,14 +6,15 @@ import {
   AppState,
   AppStateStatus,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { Stack, router, useSegments, useRootNavigationState } from 'expo-router';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../ctx/AuthContext';
+import { SystemStatusProvider, useSystemStatus } from '../ctx/SystemStatusContext';
 import { ThemeProvider, useTheme } from '../ctx/ThemeContext';
+import { MaintenanceLockoutView } from '../components/maintenance/MaintenanceLockoutView';
 import { StatusBar } from 'expo-status-bar';
 import Toast, { BaseToast, ErrorToast, ToastConfig } from 'react-native-toast-message';
 import { BottomSheetModal } from '../components/BottomSheetModal';
@@ -24,7 +25,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { ShieldCheck } from 'lucide-react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
+import { hasAuthCallbackParams, parseAuthDeepLink } from '../utils/authDeepLink';
 import { useFonts } from 'expo-font';
 import {
   PlusJakartaSans_400Regular,
@@ -40,13 +43,27 @@ import { getEffectiveTier } from '../utils/entitlements';
 import {
   configureNotificationHandler,
   getNotificationsModule,
-  registerDevicePushToken,
+  registerDevicePushTokenWithStatus,
   syncLocalWeighInReminder,
+  syncWeeklyTasteCheckInReminder,
 } from '../services/pushNotificationService';
+import { AppText } from '../components/ui/AppText';
+import {
+  flushOfflineQueue,
+  isAuthRevocationError,
+  isNetworkOrTimeoutError,
+  subscribeNetInfoAutoFlush,
+} from '../services/offlineSyncEngine';
+import { getCalibrationEligibility } from '../services/tasteCalibrationService';
 import {
   getLocalWeighInSchedule,
   resolveWeighInScheduleConfig,
 } from '../utils/weighInSchedule';
+import {
+  countDistinctWeightDaysLast7,
+  getLocalDateString,
+  hasWeightLogForDate,
+} from '../services/dailyLogsService';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -229,6 +246,7 @@ const createToastConfig = (colors: any, isDark: boolean): ToastConfig => ({
 
 function RootLayoutNav() {
   const { session, profile, role, isLocked, isLoading, isProLoading, unlock, signOut, isPickerSuppressed } = useAuth();
+  const { status: systemStatus, loading: systemStatusLoading, refreshStatus } = useSystemStatus();
   const segments = useSegments();
   const rootNavigationState = useRootNavigationState();
   const appState = useRef(AppState.currentState);
@@ -240,6 +258,7 @@ function RootLayoutNav() {
   const hasVerifiedSession = useRef(false);
   const handledNotificationIdRef = useRef<string | null>(null);
   const pendingNotificationRouteRef = useRef<string | null>(null);
+  const handledAuthUrlRef = useRef<string | null>(null);
   const [notificationTick, setNotificationTick] = useState(0);
 
   const authenticateBiometrics = useCallback(async () => {
@@ -298,7 +317,11 @@ function RootLayoutNav() {
     let active = true;
     void (async () => {
       try {
-        const localDays = await getLocalWeighInSchedule(profile.id);
+        const [localDays, hasLoggedToday, weighInDaysLast7] = await Promise.all([
+          getLocalWeighInSchedule(profile.id),
+          hasWeightLogForDate(profile.id, getLocalDateString()),
+          countDistinctWeightDaysLast7(profile.id),
+        ]);
         if (!active) return;
         const { isActiveTrainerLinked: isTrainerLinked, isPro: hasProAccess } = getEffectiveTier(profile);
         const { days, time } = resolveWeighInScheduleConfig({
@@ -311,6 +334,19 @@ function RootLayoutNav() {
           userId: profile.id,
           days,
           time,
+          hasLoggedToday,
+          muteWhenWeighingDaily: Boolean(profile.mute_scheduled_weigh_in_when_daily),
+          weighInDaysLast7,
+        });
+        const tasteEligibility = await getCalibrationEligibility({
+          userId: profile.id,
+          dietaryPreferences: profile.dietary_preferences,
+          hardExclusions: profile.hard_exclusions,
+        }).catch(() => ({ eligible: false }));
+        if (!active) return;
+        await syncWeeklyTasteCheckInReminder({
+          userId: profile.id,
+          isDue: tasteEligibility.eligible,
         });
       } catch (err) {
         console.warn('[RootLayout] Weigh-in reminder sync warning:', err);
@@ -323,28 +359,46 @@ function RootLayoutNav() {
 
   useEffect(() => {
     let isMounted = true;
-    if (!session || !profile || profile.is_banned || isLoading || isProLoading || isLocked) {
+    const currentGroup = segments[0];
+    if (!session || !profile || profile.is_banned || isLoading || isProLoading || isLocked || currentGroup !== '(tabs)') {
       return;
     }
 
-    AsyncStorage.getItem('@app_prefs_biometrics_prompted')
-      .then((prompted) => {
-        if (isMounted && prompted !== 'true') {
+    (async () => {
+      try {
+        const [prompted, hasHardware, isEnrolled] = await Promise.all([
+          AsyncStorage.getItem('@app_prefs_biometrics_prompted'),
+          LocalAuthentication.hasHardwareAsync(),
+          LocalAuthentication.isEnrolledAsync(),
+        ]);
+        if (isMounted && prompted !== 'true' && hasHardware && isEnrolled) {
           setShowBiometricsPrompt(true);
         }
-      })
-      .catch(() => {});
+      } catch {
+        // Non-blocking
+      }
+    })();
 
     return () => {
       isMounted = false;
     };
-  }, [session, profile, isLoading, isProLoading, isLocked]);
+  }, [session, profile, isLoading, isProLoading, isLocked, segments]);
 
   const handleEnableBiometricsPrompt = useCallback(async () => {
     try {
-      await AsyncStorage.setItem('@app_prefs_biometrics_enabled', 'true');
-      await AsyncStorage.setItem('@app_prefs_biometrics_prompted', 'true');
-      triggerSaveTick();
+      setIsIntentionalBackground(true);
+      const authRes = await LocalAuthentication.authenticateAsync({
+        promptMessage: 'Confirm biometric unlock',
+        fallbackLabel: 'Use Device Passcode',
+      });
+      if (authRes.success) {
+        await AsyncStorage.setItem('@app_prefs_biometrics_enabled', 'true');
+        await AsyncStorage.setItem('@app_prefs_biometrics_prompted', 'true');
+        triggerSaveTick();
+      } else {
+        await AsyncStorage.setItem('@app_prefs_biometrics_enabled', 'false');
+        await AsyncStorage.setItem('@app_prefs_biometrics_prompted', 'true');
+      }
     } catch (e) {
       console.warn('[RootLayout] Failed saving biometrics prompt:', e);
     } finally {
@@ -367,10 +421,27 @@ function RootLayoutNav() {
     void configureNotificationHandler();
   }, []);
 
-  // Register device push token on sign-in & handle notification tap deep-linking safely
+  const pushRegisteredRef = useRef<string | null>(null);
+
+  // Register device push token on sign-in only if OS permission was already granted
   useEffect(() => {
-    if (!session?.user?.id) return;
-    void registerDevicePushToken(session.user.id);
+    const uid = session?.user?.id;
+    if (!uid) {
+      pushRegisteredRef.current = null;
+      return;
+    }
+    let active = true;
+    void (async () => {
+      const pushPref = await AsyncStorage.getItem('@app_notif_prefs_push').catch(() => null);
+      if (!active || pushPref === 'false') return;
+      const res = await registerDevicePushTokenWithStatus(uid, { requestPermission: false });
+      if (active && res.status === 'registered') {
+        pushRegisteredRef.current = uid;
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [session?.user?.id]);
 
   useEffect(() => {
@@ -381,6 +452,9 @@ function RootLayoutNav() {
       const raw = typeof data?.route === 'string' ? data.route.trim() : '';
       if (!raw || !raw.startsWith('/')) return null;
       if (raw === '/' || raw === '/(tabs)/index') return '/(tabs)';
+      if (raw === '/(tabs)/profile' || raw.startsWith('/(tabs)/profile/')) {
+        return raw.replace('/(tabs)/profile', '/profile');
+      }
       return raw;
     };
 
@@ -442,7 +516,7 @@ function RootLayoutNav() {
 
     const rootSegment = segments[0] as string | undefined;
     // Wait until app/index.tsx and (auth) have resolved to the base tab stack
-    if (!rootSegment || rootSegment === 'index' || rootSegment === '(auth)' || rootSegment === 'auth') {
+    if (!rootSegment || rootSegment === 'index' || rootSegment === '(auth)' || rootSegment === 'auth' || rootSegment === 'update-password') {
       return;
     }
 
@@ -507,7 +581,7 @@ function RootLayoutNav() {
     segments,
   ]);
 
-  // AppState listener: reset intentional background flag on foreground return
+  // AppState listener: reset intentional background flag on foreground return & retry push registration if needed
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextAppState: AppStateStatus) => {
       if (nextAppState.match(/inactive|background/)) {
@@ -522,6 +596,28 @@ function RootLayoutNav() {
         if (getIsIntentionalBackground() || isPickerSuppressed) {
           setIsIntentionalBackground(false);
         }
+        const uid = session?.user?.id;
+        if (uid) {
+          void flushOfflineQueue(uid).then((outcome) => {
+            if (outcome.status === 'revoked') {
+              void signOut().then(() => {
+                router.replace('/(auth)/login');
+              });
+            }
+          });
+        }
+        if (uid && pushRegisteredRef.current !== uid) {
+          void AsyncStorage.getItem('@app_notif_prefs_push')
+            .then((pref) => {
+              if (pref === 'false') return;
+              return registerDevicePushTokenWithStatus(uid, { requestPermission: false }).then((res) => {
+                if (res.status === 'registered') {
+                  pushRegisteredRef.current = uid;
+                }
+              });
+            })
+            .catch(() => {});
+        }
       }
       appState.current = nextAppState;
     });
@@ -529,7 +625,54 @@ function RootLayoutNav() {
     return () => {
       subscription.remove();
     };
-  }, [isPickerSuppressed]);
+  }, [isPickerSuppressed, session?.user?.id]);
+
+  // TD-036: Auto-flush offline queue on network reconnection (offline -> online)
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid) return;
+    return subscribeNetInfoAutoFlush(uid, () => {
+      void signOut().then(() => {
+        router.replace('/(auth)/login');
+      });
+    });
+  }, [session?.user?.id, signOut]);
+
+  // Route cold-start and warm auth deep links (macrostack://auth/callback or legacy macrostack://update-password)
+  // into /auth/callback without duplicating token verification.
+  useEffect(() => {
+    if (!rootNavigationState?.key) return;
+
+    const handleIncomingAuthUrl = (url: string | null) => {
+      if (!url || !hasAuthCallbackParams(url)) return;
+      if (handledAuthUrlRef.current === url) return;
+      handledAuthUrlRef.current = url;
+
+      const rootSegment = segments[0] as string | undefined;
+      if (rootSegment === 'auth') return;
+
+      const parsed = parseAuthDeepLink(url);
+      const qs = new URLSearchParams();
+      if (parsed.tokenHash) qs.set('token_hash', parsed.tokenHash);
+      if (parsed.type) qs.set('type', parsed.type);
+      if (parsed.code) qs.set('code', parsed.code);
+      if (parsed.accessToken) qs.set('access_token', parsed.accessToken);
+      if (parsed.refreshToken) qs.set('refresh_token', parsed.refreshToken);
+      if (parsed.errorMessage) qs.set('error_description', parsed.errorMessage);
+
+      const queryStr = qs.toString();
+      router.replace((queryStr ? `/auth/callback?${queryStr}` : '/auth/callback') as any);
+    };
+
+    void Linking.getInitialURL().then(handleIncomingAuthUrl).catch(() => {});
+    const sub = Linking.addEventListener('url', (event) => {
+      handleIncomingAuthUrl(event.url);
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [rootNavigationState?.key, segments]);
 
   useEffect(() => {
     if (isLoading || !rootNavigationState?.key) return;
@@ -540,6 +683,8 @@ function RootLayoutNav() {
     const verifySessionAndRoute = async () => {
       const rootSegment = segments[0] as string | undefined;
       const inAuthGroup = rootSegment === '(auth)' || rootSegment === 'auth';
+      const isAuthCallback = rootSegment === 'auth';
+      const isInviteRoute = rootSegment === 'invite';
       const isUpdatePassword =
         (inAuthGroup && (segments[1] as string) === 'update-password') ||
         rootSegment === 'update-password';
@@ -548,19 +693,29 @@ function RootLayoutNav() {
       const inClientTabs = rootSegment === '(tabs)' || rootSegment === 'tabs';
       const inTrainerTabs =
         rootSegment === '(trainer-tabs)' || rootSegment === 'trainer-tabs';
+      const inProfile = rootSegment === 'profile';
       const isRoot = !rootSegment || (rootSegment as string) === 'index';
 
-      // 1. Kick unauthenticated users to login if not already in auth flow
+      // 1. Kick unauthenticated users to login if not already in auth flow or invite bridge
       if (!session) {
         hasVerifiedSession.current = false;
-        if (!inAuthGroup && !isUpdatePassword) {
+        if (!inAuthGroup && !isAuthCallback && !isUpdatePassword && !isInviteRoute) {
           router.replace('/(auth)/login');
         }
         return;
       }
 
+      if (isAuthCallback || isUpdatePassword || isInviteRoute) {
+        return;
+      }
+
+      // 1a. Keep unconfirmed accounts on check-email if an unconfirmed session is emitted
+      if (inAuthGroup && (segments[1] as string) === 'check-email' && !session.user?.email_confirmed_at) {
+        return;
+      }
+
       // 1b. STRICT AUTH INTERCEPTOR: Validate local session against Supabase backend
-      // Runs even if profile failed to load so dead sessions still get signed out cleanly.
+      // Fail closed on any revocation/401/403; grant offline grace ONLY on network/timeout when cached profile exists.
       if (session && !hasVerifiedSession.current) {
         try {
           const getUserPromise = supabase.auth.getUser();
@@ -568,16 +723,28 @@ function RootLayoutNav() {
             setTimeout(() => reject(new Error('getUser timeout')), 8000)
           );
           const { data: userData, error } = await Promise.race([getUserPromise, timeoutPromise]);
-          if (error || !userData?.user) {
-            console.warn('[RootLayout] Dead session detected. Kicking out.');
+          if (error) {
+            if (!isAuthRevocationError(error) && isNetworkOrTimeoutError(error) && profile) {
+              // Offline grace: keep cached non-banned session active until network returns
+            } else {
+              console.warn('[RootLayout] Dead or revoked session detected. Kicking out.');
+              await signOut();
+              router.replace('/(auth)/login');
+              return;
+            }
+          } else if (!userData?.user) {
+            console.warn('[RootLayout] Missing user on session check. Kicking out.');
             await signOut();
             router.replace('/(auth)/login');
             return;
+          } else {
+            hasVerifiedSession.current = true;
+            void flushOfflineQueue(userData.user.id);
           }
-          hasVerifiedSession.current = true;
         } catch (err) {
-          console.warn('[RootLayout] Session verification failed/timed out:', err);
-          if (!profile) {
+          if (isAuthRevocationError(err) || !isNetworkOrTimeoutError(err) || !profile) {
+            await signOut();
+            router.replace('/(auth)/login');
             return;
           }
         }
@@ -631,7 +798,7 @@ function RootLayoutNav() {
           return;
         }
 
-        if (inClientTabs || inOnboarding) {
+        if (inClientTabs || inOnboarding || inProfile) {
           router.replace('/(trainer-tabs)' as any);
           return;
         }
@@ -695,6 +862,20 @@ function RootLayoutNav() {
     );
   }
 
+  if (systemStatus.app_maintenance_lockout && profile?.is_super_admin !== true) {
+    return (
+      <>
+        <StatusBar style={effectiveTheme === 'dark' ? 'light' : 'dark'} />
+        <MaintenanceLockoutView
+          message={systemStatus.maintenance_message}
+          endsAt={systemStatus.maintenance_ends_at}
+          checking={systemStatusLoading}
+          onCheckAgain={() => void refreshStatus()}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       <StatusBar style={effectiveTheme === 'dark' ? 'light' : 'dark'} />
@@ -708,9 +889,11 @@ function RootLayoutNav() {
         <Stack.Screen name="recipe/import-ocr" options={{ presentation: 'modal', headerShown: false }} />
 
         <Stack.Screen name="(auth)" options={{ animation: 'fade' }} />
+        <Stack.Screen name="auth/callback" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="update-password" />
         <Stack.Screen name="account-security" options={{ headerShown: false }} />
         <Stack.Screen name="dietary-allergens" options={{ headerShown: false }} />
+        <Stack.Screen name="build-stack" options={{ headerShown: false }} />
         <Stack.Screen name="health-sync" options={{ headerShown: false }} />
         <Stack.Screen 
           name="(onboarding)" 
@@ -726,32 +909,12 @@ function RootLayoutNav() {
         <Stack.Screen name="weekly-report" options={{ headerShown: false }} />
         <Stack.Screen name="monthly-review" options={{ headerShown: false }} />
         <Stack.Screen name="weight" options={{ headerShown: false }} />
+        <Stack.Screen name="workout/live" options={{ headerShown: false }} />
 
-        <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-        <Stack.Screen 
-          name="scanner" 
-          options={{ 
-            headerShown: true, 
-            title: 'Ingredient Scanner',
-            headerStyle: { backgroundColor: colors.surface },
-            headerTintColor: colors.text,
-            presentation: 'modal'
-          }} 
-        />
         <Stack.Screen 
           name="fix-meal" 
           options={{ 
             headerShown: false,
-            presentation: 'modal'
-          }} 
-        />
-        <Stack.Screen 
-          name="chat" 
-          options={{ 
-            headerShown: true, 
-            title: 'MacroStack Coach',
-            headerStyle: { backgroundColor: colors.surface },
-            headerTintColor: colors.text,
             presentation: 'modal'
           }} 
         />
@@ -801,6 +964,18 @@ function RootLayoutNav() {
             headerShown: false,
           }}
         />
+        <Stack.Screen
+          name="body-measurements"
+          options={{
+            headerShown: false,
+          }}
+        />
+        <Stack.Screen
+          name="profile"
+          options={{
+            headerShown: false,
+          }}
+        />
 
       </Stack>
 
@@ -823,27 +998,29 @@ function RootLayoutNav() {
           >
             <ShieldCheck size={30} color={colors.primary} />
           </View>
-          <Text style={[biometricPromptStyles.title, { color: colors.text }]}>
+          <AppText style={[biometricPromptStyles.title, { color: colors.text }]}>
             Enable Biometrics for Faster Unlock?
-          </Text>
-          <Text style={[biometricPromptStyles.subtitle, { color: colors.textSecondary }]}>
+          </AppText>
+          <AppText style={[biometricPromptStyles.subtitle, { color: colors.textSecondary }]}>
             Enable biometric unlock for quick, private access when reopening the app. You can change this anytime in Account & Security.
-          </Text>
+          </AppText>
           <TouchableOpacity
             style={[biometricPromptStyles.primaryBtn, { backgroundColor: colors.primary }]}
             onPress={handleEnableBiometricsPrompt}
             activeOpacity={0.8}
           >
-            <Text style={biometricPromptStyles.primaryBtnText}>Enable Biometrics</Text>
+            <AppText style={[biometricPromptStyles.primaryBtnText, { color: colors.onPrimary }]}>
+              Enable Biometrics
+            </AppText>
           </TouchableOpacity>
           <TouchableOpacity
             style={[biometricPromptStyles.secondaryBtn, { borderColor: colors.cardBorder }]}
             onPress={handleUseDevicePinOnlyPrompt}
             activeOpacity={0.75}
           >
-            <Text style={[biometricPromptStyles.secondaryBtnText, { color: colors.textSecondary }]}>
+            <AppText style={[biometricPromptStyles.secondaryBtnText, { color: colors.textSecondary }]}>
               Not Now
-            </Text>
+            </AppText>
           </TouchableOpacity>
         </View>
       </BottomSheetModal>
@@ -899,7 +1076,6 @@ const biometricPromptStyles = StyleSheet.create({
     marginBottom: 10,
   },
   primaryBtnText: {
-    color: '#0a0a0a',
     fontSize: 15,
     fontWeight: '800',
   },
@@ -945,12 +1121,14 @@ function RootLayoutInner() {
 
   return (
     <SafeAreaProvider style={{ flex: 1, backgroundColor: colors.background }}>
-      <AuthProvider>
-        <RootLayoutNav />
-        <ToastOverlay config={toastConfig} />
-        <SaveTickOverlay />
-        <GlobalAlert />
-      </AuthProvider>
+      <SystemStatusProvider>
+        <AuthProvider>
+          <RootLayoutNav />
+          <ToastOverlay config={toastConfig} />
+          <SaveTickOverlay />
+          <GlobalAlert />
+        </AuthProvider>
+      </SystemStatusProvider>
     </SafeAreaProvider>
   );
 }

@@ -36,18 +36,18 @@ export function ProtocolNotesCard({
           <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="document-text-outline" size={18} color={colors.primary} />
           </View>
-          <Text style={[styles.title, { color: colors.text }]}>Notes & Protocol Guidelines</Text>
+          <Text style={[styles.title, { color: colors.text }]}>Coach Notes</Text>
         </View>
 
         {isTrainerLinked ? (
           <View style={[styles.pill, { backgroundColor: colors.primaryMuted, borderColor: colors.primaryBorder }]}>
             <Ionicons name="shield-checkmark" size={11} color={colors.primaryText} style={{ marginRight: 4 }} />
-            <Text style={[styles.pillText, { color: colors.primaryText }]}>PRESCRIBED BY COACH</Text>
+            <Text style={[styles.pillText, { color: colors.primaryText }]}>SET BY COACH</Text>
           </View>
         ) : isProUser ? (
           <View style={[styles.pill, { backgroundColor: colors.primaryMuted, borderColor: colors.primary }]}>
             <Ionicons name="star" size={11} color={colors.primaryText} style={{ marginRight: 4 }} />
-            <Text style={[styles.pillText, { color: colors.primaryText }]}>PRO ATHLETE</Text>
+            <Text style={[styles.pillText, { color: colors.primaryText }]}>PRO</Text>
           </View>
         ) : (
           <View style={[styles.pill, { backgroundColor: isDark ? "#262626" : "#f1f5f9", borderColor: colors.borderSubtle }]}>
@@ -59,8 +59,8 @@ export function ProtocolNotesCard({
 
       <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
         {isTrainerLinked
-          ? "Guidelines and dietary rules prescribed by your coach. The system strictly adheres to these rules."
-          : "Your custom coaching rules, dietary constraints, and processing guidelines. The system strictly adheres to these rules."}
+          ? "Dietary guidelines and notes set by your coach. Advice and recipe suggestions follow these notes."
+          : "Your custom coaching notes and dietary constraints. Advice and recipe suggestions follow these notes."}
       </Text>
 
       {isTrainerLinked ? (
@@ -68,11 +68,11 @@ export function ProtocolNotesCard({
           <View style={styles.readOnlyHeader}>
             <Ionicons name="lock-closed-outline" size={13} color={colors.textSecondary} />
             <Text style={[styles.readOnlyHeaderLabel, { color: colors.textSecondary }]}>
-              Prescribed by Coach (Read-only)
+              Set by Coach (Read-only)
             </Text>
           </View>
           <Text style={[styles.readOnlyText, { color: ptNotes ? colors.text : colors.textMuted }]}>
-            {ptNotes.trim() || "No specific protocol notes prescribed yet."}
+            {ptNotes.trim() || "No specific coach notes added yet."}
           </Text>
         </View>
       ) : isProUser ? (
@@ -89,7 +89,7 @@ export function ProtocolNotesCard({
           />
           <View style={styles.footerRow}>
             <Text style={[styles.helperText, { color: colors.textMuted }]}>
-              Smart advice and recipe screening strictly enforce these protocol rules.
+              Advice and recipe suggestions follow these notes.
             </Text>
             {onScanPlan && (
               <TouchableOpacity
@@ -113,7 +113,7 @@ export function ProtocolNotesCard({
       ) : (
         <View style={[styles.lockedBox, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
           <Ionicons name="lock-closed" size={20} color={colors.primaryText} />
-          <Text style={[styles.lockedTitle, { color: colors.text }]}>Upgrade to Pro for Protocol Guidance</Text>
+          <Text style={[styles.lockedTitle, { color: colors.text }]}>Upgrade to Pro for Coach Notes</Text>
         </View>
       )}
     </View>

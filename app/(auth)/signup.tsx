@@ -1,38 +1,49 @@
 import React, { useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../ctx/AuthContext';
 import { useTheme } from '../../ctx/ThemeContext';
+import {
+  CoachInviteCodeInput,
+  formatFullCoachInviteCode,
+  normaliseCoachInviteSuffix,
+} from '../../components/profile/CoachInviteCodeInput';
 import { TrainerConsentModal } from '../../components/profile/TrainerConsentModal';
 import { triggerSaveTick } from '../../components/ui/SaveTickOverlay';
+import { setIsIntentionalBackground } from '../../utils/intentionalBackground';
+import { AppText } from '../../components/ui/AppText';
+import { MacroStackLogo } from '../../components/ui/MacroStackLogo';
 
 export default function SignupScreen() {
   const { colors, isDark } = useTheme();
+  const { refreshProfile } = useAuth();
   const params = useLocalSearchParams<{ coach_id?: string }>();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [manualInviteCode, setManualInviteCode] = useState<string | null>(null);
-  const inviteCode = manualInviteCode !== null ? manualInviteCode : (params.coach_id || '');
+  const inviteSuffix = normaliseCoachInviteSuffix(
+    manualInviteCode !== null ? manualInviteCode : (params.coach_id || '')
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [isSuccess, setIsSuccess] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
-  const [registeredEmail, setRegisteredEmail] = useState('');
   const [consentModalVisible, setConsentModalVisible] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -75,6 +86,20 @@ export default function SignupScreen() {
     return isEmailValid && passwordCriteria.minLength && passwordsMatch && termsAccepted && !loading;
   }, [email, passwordCriteria.minLength, passwordsMatch, termsAccepted, loading]);
 
+  const mapSignupError = (err: unknown): string => {
+    const msg = (err instanceof Error ? err.message : String((err as { message?: string })?.message ?? '')).toLowerCase();
+    if (msg.includes('already registered') || msg.includes('already exists')) {
+      return 'An account with this email already exists. Try signing in instead.';
+    }
+    if (msg.includes('rate limit') || msg.includes('too many')) {
+      return 'Too many attempts right now. Please wait a moment and try again.';
+    }
+    if (msg.includes('password')) {
+      return 'Please choose a stronger password (at least 8 characters with uppercase, lowercase, and a number).';
+    }
+    return 'Could not create your account right now. Please check your details and try again.';
+  };
+
   const executeSignUp = async (
     cleanEmail: string,
     cleanInviteCode: string,
@@ -87,53 +112,67 @@ export default function SignupScreen() {
         email: cleanEmail,
         password,
         options: {
+          emailRedirectTo: 'https://macrostack.co.uk/auth/confirm',
           data: extractedTrainerId ? { trainer_id: extractedTrainerId } : undefined,
         },
       });
 
       if (error) {
         setLoading(false);
-        setFormError(error.message);
+        setFormError(mapSignupError(error));
         return;
       }
 
       if (data?.user?.id && cleanInviteCode && consentedAt) {
-        try {
-          const { error: rpcError } = await supabase.rpc('consume_trainer_invite', {
-            p_invite_code: cleanInviteCode,
-            p_user_id: data.user.id,
-            p_consented_at: consentedAt,
-          } as any);
+        if (data.session) {
+          try {
+            const { error: rpcError } = await supabase.rpc('consume_trainer_invite', {
+              p_invite_code: cleanInviteCode,
+              p_user_id: data.user.id,
+              p_consented_at: consentedAt,
+            } as any);
 
-          if (rpcError) {
-            console.warn('consume_trainer_invite RPC error:', rpcError.message);
-          } else {
-            await supabase
-              .from('profiles')
-              .update({ trainer_data_sharing_consented_at: consentedAt } as any)
-              .eq('id', data.user.id);
+            if (rpcError) {
+              console.warn('consume_trainer_invite RPC error:', rpcError.message);
+            } else {
+              await refreshProfile();
+            }
+
+            triggerSaveTick();
+          } catch (linkErr) {
+            console.warn('Error during coach linking or invite consumption:', linkErr);
           }
-
-          triggerSaveTick();
-        } catch (linkErr) {
-          console.warn('Error during coach linking or invite consumption:', linkErr);
+        } else {
+          // Email confirmation pending: defer invite consumption until first authenticated sign-in
+          await AsyncStorage.setItem(
+            `@pending_coach_invite_${cleanEmail}`,
+            JSON.stringify({ code: cleanInviteCode, consentedAt })
+          ).catch(() => {});
         }
       }
 
       setLoading(false);
       setConsentModalVisible(false);
       setPendingSignupContext(null);
-      setRegisteredEmail(cleanEmail);
-      setIsSuccess(true);
-    } catch (err: any) {
+
+      const needsEmailConfirmation = !data?.session || Boolean(data?.user && !data.user.email_confirmed_at);
+      if (needsEmailConfirmation) {
+        router.replace({
+          pathname: '/(auth)/check-email',
+          params: { email: cleanEmail },
+        } as any);
+        return;
+      }
+    } catch (err: unknown) {
       setLoading(false);
-      setFormError(err?.message || 'Signup failed.');
+      setFormError(mapSignupError(err));
     }
   };
 
   const handleSignUp = async () => {
     const cleanEmail = email.trim().toLowerCase();
-    const cleanInviteCode = inviteCode.trim();
+    const cleanSuffix = normaliseCoachInviteSuffix(inviteSuffix);
+    const cleanInviteCode = formatFullCoachInviteCode(cleanSuffix);
     setFormError(null);
     setInviteError(null);
 
@@ -149,8 +188,16 @@ export default function SignupScreen() {
       setFormError('Password must be at least 8 characters.');
       return;
     }
+    if (!termsAccepted) {
+      setFormError('Please confirm you are aged 18 or over and agree to the Terms of Service and Privacy Policy.');
+      return;
+    }
 
-    if (cleanInviteCode) {
+    if (cleanSuffix) {
+      if (cleanSuffix.length < 5 || cleanSuffix.length > 12) {
+        setInviteError('Please enter a valid coach invite code (e.g. MS-AB12CD34).');
+        return;
+      }
       setLoading(true);
       try {
         const { data: inviteData, error: inviteErr } = await (supabase.rpc as any)(
@@ -182,40 +229,6 @@ export default function SignupScreen() {
     await executeSignUp(cleanEmail, '');
   };
 
-  if (isSuccess) {
-    return (
-      <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-        <View style={styles.successContainer}>
-          <View
-            style={[
-              styles.successIconOuter,
-              {
-                backgroundColor: colors.primarySoft,
-                borderColor: colors.primary,
-              },
-            ]}
-          >
-            <Ionicons name="mail-open-outline" size={44} color={colors.primary} />
-          </View>
-          <Text style={[styles.successTitle, { color: colors.text }]}>Verify Your Email</Text>
-          <Text style={[styles.successSubtitle, { color: colors.textSecondary }]}>
-            We&apos;ve sent a verification link to:
-          </Text>
-          <Text style={[styles.emailHighlight, { color: colors.primary }]}>{registeredEmail}</Text>
-          <Text style={[styles.successInfo, { color: colors.textSecondary }]}>
-            Please check your email and click the confirmation link to activate your account.
-          </Text>
-          <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: colors.primary, width: '100%' }]}
-            onPress={() => router.replace('/(auth)/login')}
-          >
-            <Text style={styles.primaryButtonText}>Go to Sign In</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       <KeyboardAvoidingView
@@ -224,13 +237,16 @@ export default function SignupScreen() {
       >
         <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
           <View style={styles.header}>
-            <Text style={[styles.title, { color: colors.text }]}>Create Account</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Enter email and password to begin</Text>
+            <View style={{ marginBottom: 20, alignItems: 'flex-start' }}>
+              <MacroStackLogo variant="wordmark" size="md" />
+            </View>
+            <AppText style={[styles.title, { color: colors.text }]}>Create Account</AppText>
+            <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>Enter email and password to begin</AppText>
           </View>
 
           <View style={styles.form}>
             <View style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Email</Text>
+              <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>Email</AppText>
               <TextInput
                 style={[
                   styles.input,
@@ -243,6 +259,7 @@ export default function SignupScreen() {
                 placeholder="name@example.com"
                 placeholderTextColor={colors.textMuted}
                 value={email}
+                maxLength={254}
                 onChangeText={setEmail}
                 autoCapitalize="none"
                 keyboardType="email-address"
@@ -252,7 +269,7 @@ export default function SignupScreen() {
             </View>
 
             <View style={styles.inputGroup}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Password</Text>
+              <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>Password</AppText>
               <View
                 style={[
                   styles.inputWrapper,
@@ -267,6 +284,7 @@ export default function SignupScreen() {
                   placeholder="Min. 8 characters"
                   placeholderTextColor={colors.textMuted}
                   value={password}
+                  maxLength={128}
                   onChangeText={setPassword}
                   secureTextEntry={!showPassword}
                   autoCapitalize="none"
@@ -283,18 +301,18 @@ export default function SignupScreen() {
                     <View style={[styles.strengthBar, { backgroundColor: isDark ? '#262626' : '#e2e8f0' }, strengthScore >= 2 && { backgroundColor: strengthLabel.color }]} />
                     <View style={[styles.strengthBar, { backgroundColor: isDark ? '#262626' : '#e2e8f0' }, strengthScore >= 3 && { backgroundColor: strengthLabel.color }]} />
                   </View>
-                  <Text style={[styles.strengthText, { color: strengthLabel.color }]}>Strength: {strengthLabel.label}</Text>
+                  <AppText style={[styles.strengthText, { color: strengthLabel.color }]}>Strength: {strengthLabel.label}</AppText>
                 </View>
               )}
             </View>
 
             <View style={styles.inputGroup}>
               <View style={styles.labelRow}>
-                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Confirm Password</Text>
+                <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>Confirm Password</AppText>
                 {confirmPassword.length > 0 && (
-                  <Text style={[styles.matchText, { color: passwordsMatch ? colors.primaryText : colors.destructive }]}>
+                  <AppText style={[styles.matchText, { color: passwordsMatch ? colors.primaryText : colors.destructive }]}>
                     {passwordsMatch ? '✓ Match' : '✕ No match'}
-                  </Text>
+                  </AppText>
                 )}
               </View>
               <View
@@ -312,6 +330,7 @@ export default function SignupScreen() {
                   placeholder="Confirm your password"
                   placeholderTextColor={colors.textMuted}
                   value={confirmPassword}
+                  maxLength={128}
                   onChangeText={setConfirmPassword}
                   secureTextEntry={!showConfirmPassword}
                   autoCapitalize="none"
@@ -325,55 +344,69 @@ export default function SignupScreen() {
 
             <View style={styles.inputGroup}>
               <View style={styles.labelRow}>
-                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Coach Invite Code (Optional)</Text>
-                {inviteCode.trim().length > 0 && (
-                  <Text style={[styles.matchText, { color: colors.primary }]}>Code Attached</Text>
+                <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>Coach Invite Code (Optional)</AppText>
+                {inviteSuffix.length > 0 && (
+                  <AppText style={[styles.matchText, { color: colors.primary }]}>Code Attached</AppText>
                 )}
               </View>
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: colors.inputBg,
-                    borderColor: inviteError ? colors.destructive : colors.inputBorder,
-                    color: colors.text,
-                  },
-                ]}
-                placeholder="e.g. MS-AB12CD34 (optional)"
-                placeholderTextColor={colors.textMuted}
-                value={inviteCode}
-                onChangeText={(val) => {
-                  setManualInviteCode(val);
+              <CoachInviteCodeInput
+                value={inviteSuffix}
+                onChangeSuffix={(suffix) => {
+                  setManualInviteCode(suffix);
                   if (inviteError) setInviteError(null);
                 }}
-                autoCapitalize="none"
-                autoCorrect={false}
+                hasError={Boolean(inviteError)}
                 editable={!loading}
+                placeholder="AB12CD34"
               />
               {inviteError ? (
-                <Text style={{ color: colors.destructive, fontSize: 12, fontWeight: '600', marginTop: 4 }}>
+                <AppText style={{ color: colors.destructive, fontSize: 12, fontWeight: '600', marginTop: 4 }}>
                   {inviteError}
-                </Text>
+                </AppText>
               ) : null}
             </View>
 
-            {/* Terms of Service & Privacy Policy Gate */}
-            <TouchableOpacity
-              style={styles.checkboxRow}
-              onPress={() => setTermsAccepted(!termsAccepted)}
-              activeOpacity={0.7}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: termsAccepted }}
-            >
-              <Ionicons
-                name={termsAccepted ? "checkbox" : "square-outline"}
-                size={22}
-                color={termsAccepted ? colors.primary : colors.textMuted}
-              />
-              <Text style={[styles.checkboxLabel, { color: colors.textSecondary }]}>
-                I agree to the <Text style={{ color: colors.primary, fontWeight: '600' }}>Terms of Service</Text> and <Text style={{ color: colors.primary, fontWeight: '600' }}>Privacy Policy</Text>
-              </Text>
-            </TouchableOpacity>
+            {/* 18+ Age Gate, Terms of Service & Privacy Policy */}
+            <View style={styles.checkboxRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  setTermsAccepted(!termsAccepted);
+                  if (formError) setFormError(null);
+                }}
+                activeOpacity={0.7}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: termsAccepted }}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons
+                  name={termsAccepted ? "checkbox" : "square-outline"}
+                  size={22}
+                  color={termsAccepted ? colors.primary : colors.textMuted}
+                />
+              </TouchableOpacity>
+              <AppText style={[styles.checkboxLabel, { color: colors.textSecondary }]}>
+                I confirm I am aged 18 or over and agree to the{' '}
+                <AppText
+                  style={{ color: colors.primary, fontWeight: '600' }}
+                  onPress={() => {
+                    setIsIntentionalBackground(true);
+                    void WebBrowser.openBrowserAsync('https://macrostack.co.uk/terms');
+                  }}
+                >
+                  Terms of Service
+                </AppText>{' '}
+                and{' '}
+                <AppText
+                  style={{ color: colors.primary, fontWeight: '600' }}
+                  onPress={() => {
+                    setIsIntentionalBackground(true);
+                    void WebBrowser.openBrowserAsync('https://macrostack.co.uk/privacy');
+                  }}
+                >
+                  Privacy Policy
+                </AppText>
+              </AppText>
+            </View>
 
             <TouchableOpacity
               style={[
@@ -382,21 +415,25 @@ export default function SignupScreen() {
                 (!termsAccepted || !isFormValid || loading) && styles.primaryButtonDisabled,
               ]}
               onPress={handleSignUp}
-              disabled={!termsAccepted || !isFormValid || loading}
+              disabled={loading}
               activeOpacity={0.8}
             >
-              {loading ? <ActivityIndicator color="#0a0a0a" /> : <Text style={styles.primaryButtonText}>Sign Up</Text>}
+              {loading ? (
+                <ActivityIndicator color={colors.onPrimary} />
+              ) : (
+                <AppText style={[styles.primaryButtonText, { color: colors.onPrimary }]}>Sign Up</AppText>
+              )}
             </TouchableOpacity>
             {formError ? (
-              <Text style={{ color: colors.destructive, fontSize: 13, fontWeight: '600', marginTop: -8 }}>
+              <AppText style={{ color: colors.destructive, fontSize: 13, fontWeight: '600', marginTop: -8 }}>
                 {formError}
-              </Text>
+              </AppText>
             ) : null}
 
             <View style={styles.footer}>
-              <Text style={[styles.footerText, { color: colors.textSecondary }]}>Already have an account? </Text>
+              <AppText style={[styles.footerText, { color: colors.textSecondary }]}>Already have an account? </AppText>
               <TouchableOpacity onPress={() => router.replace('/(auth)/login')}>
-                <Text style={[styles.linkText, { color: colors.primary }]}>Sign In</Text>
+                <AppText style={[styles.linkText, { color: colors.primary }]}>Sign In</AppText>
               </TouchableOpacity>
             </View>
           </View>

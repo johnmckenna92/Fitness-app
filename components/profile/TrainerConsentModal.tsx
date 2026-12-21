@@ -3,13 +3,13 @@ import React from "react";
 import {
   ActivityIndicator,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 import { BottomSheetModal } from "../BottomSheetModal";
+import { AppText } from "../ui/AppText";
 
 interface TrainerConsentModalProps {
   visible: boolean;
@@ -26,8 +26,7 @@ export function TrainerConsentModal({
   onAccept,
   onDecline,
 }: TrainerConsentModalProps) {
-  const { colors, isDark } = useTheme();
-  const ctaTextColor = isDark ? colors.background : colors.text;
+  const { colors } = useTheme();
 
   return (
     <BottomSheetModal
@@ -55,14 +54,14 @@ export function TrainerConsentModal({
             <ShieldCheck size={22} color={colors.primaryText} />
           </View>
           <View style={styles.titleBlock}>
-            <Text style={[styles.eyebrow, { color: colors.primaryText }]}>
+            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>
               COACH DATA SHARING CONSENT
-            </Text>
-            <Text style={[styles.title, { color: colors.text }]}>
+            </AppText>
+            <AppText style={[styles.title, { color: colors.text }]}>
               {trainerName
                 ? `Link with ${trainerName}`
-                : "Authorize Coach Access"}
-            </Text>
+                : "Authorise Coach Access"}
+            </AppText>
           </View>
         </View>
 
@@ -75,17 +74,17 @@ export function TrainerConsentModal({
             },
           ]}
         >
-          <Text style={[styles.consentText, { color: colors.text }]}>
-            Authorize your coach to access your nutrition protocol, meal logs,
-            weigh-in history, and compliance status. Raw sensor telemetry
+          <AppText style={[styles.consentText, { color: colors.text }]}>
+            Authorise your coach to access your nutrition targets, meal logs,
+            weigh-in history, and consistency status. Raw health data
             remains private on your device.
-          </Text>
+          </AppText>
         </View>
 
-        <Text style={[styles.footnote, { color: colors.textSecondary }]}>
+        <AppText style={[styles.footnote, { color: colors.textSecondary }]}>
           You can revoke access and unlink from your coach at any time in
-          Account &amp; Security.
-        </Text>
+          Profile → My Coach.
+        </AppText>
 
         <View style={styles.actions}>
           <TouchableOpacity
@@ -100,9 +99,9 @@ export function TrainerConsentModal({
               },
             ]}
           >
-            <Text style={[styles.declineText, { color: colors.textSecondary }]}>
+            <AppText style={[styles.declineText, { color: colors.textSecondary }]}>
               Decline
-            </Text>
+            </AppText>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -112,11 +111,11 @@ export function TrainerConsentModal({
             style={[styles.acceptBtn, { backgroundColor: colors.primary }]}
           >
             {isSubmitting ? (
-              <ActivityIndicator size="small" color={ctaTextColor} />
+              <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
-              <Text style={[styles.acceptText, { color: ctaTextColor }]}>
-                Authorize &amp; Link
-              </Text>
+              <AppText style={[styles.acceptText, { color: colors.onPrimary }]}>
+                Authorise &amp; Link
+              </AppText>
             )}
           </TouchableOpacity>
         </View>

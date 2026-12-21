@@ -47,6 +47,7 @@ export function deriveTrainingDayStatus(params: {
   canUseAdaptive: boolean;
   todaySteps?: number;
   todayActiveCalories?: number;
+  hasCompletedWorkoutOnDate?: boolean;
   now?: Date;
 }): TrainingDayStatus {
   const {
@@ -55,6 +56,7 @@ export function deriveTrainingDayStatus(params: {
     canUseAdaptive,
     todaySteps = 0,
     todayActiveCalories = 0,
+    hasCompletedWorkoutOnDate = false,
     now = new Date(),
   } = params;
 
@@ -68,7 +70,7 @@ export function deriveTrainingDayStatus(params: {
   if (
     canUseAdaptive &&
     trainingDayMode === "adaptive" &&
-    (todayActiveCalories >= 250 || todaySteps >= 8000)
+    (hasCompletedWorkoutOnDate || todayActiveCalories >= 250 || todaySteps >= 8000)
   ) {
     return "adaptive";
   }

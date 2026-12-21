@@ -1,3 +1,4 @@
+import * as FileSystem from "expo-file-system/legacy";
 import { supabase } from "../lib/supabase";
 import { CoachDocument, CoachQaMessage } from "../types/database";
 
@@ -5,6 +6,35 @@ export interface CoachHubUnreadSummary {
   unreadQaCount: number;
   unviewedDocsCount: number;
   totalUnread: number;
+}
+
+export interface CoachContactDetails {
+  email?: string;
+  phone?: string;
+  whatsapp?: string;
+  website?: string;
+  instagram?: string;
+  note?: string;
+}
+
+export async function fetchMyCoachContactDetails(): Promise<CoachContactDetails> {
+  const { data, error } = await (supabase as any).rpc("get_my_coach_contact_details");
+  if (error || !data || typeof data !== "object") {
+    return {};
+  }
+  const raw = data as Record<string, unknown>;
+  const result: CoachContactDetails = {};
+  if (typeof raw.email === "string" && raw.email.trim()) result.email = raw.email.trim();
+  if (typeof raw.phone === "string" && raw.phone.trim()) result.phone = raw.phone.trim();
+  if (typeof raw.whatsapp === "string" && raw.whatsapp.trim()) result.whatsapp = raw.whatsapp.trim();
+  if (typeof raw.website === "string" && raw.website.trim().startsWith("https://")) {
+    result.website = raw.website.trim();
+  }
+  if (typeof raw.instagram === "string" && raw.instagram.trim()) {
+    result.instagram = raw.instagram.trim().replace(/^@+/, "");
+  }
+  if (typeof raw.note === "string" && raw.note.trim()) result.note = raw.note.trim();
+  return result;
 }
 
 export async function fetchCoachHubUnreadSummary(
@@ -16,29 +46,19 @@ export async function fetchCoachHubUnreadSummary(
   }
 
   const client = supabase as any;
-  const [qaRes, docsRes] = await Promise.all([
-    client
-      .from("coach_qa_messages")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .eq("trainer_id", trainerId)
-      .eq("sender_role", "trainer")
-      .is("read_at", null),
-    client
-      .from("coach_documents")
-      .select("id", { count: "exact", head: true })
-      .eq("client_id", clientId)
-      .eq("trainer_id", trainerId)
-      .is("viewed_by_client_at", null),
-  ]);
+  const docsRes = await client
+    .from("coach_documents")
+    .select("id", { count: "exact", head: true })
+    .eq("client_id", clientId)
+    .eq("trainer_id", trainerId)
+    .is("viewed_by_client_at", null);
 
-  const unreadQaCount = qaRes.count ?? 0;
   const unviewedDocsCount = docsRes.count ?? 0;
 
   return {
-    unreadQaCount,
+    unreadQaCount: 0,
     unviewedDocsCount,
-    totalUnread: unreadQaCount + unviewedDocsCount,
+    totalUnread: unviewedDocsCount,
   };
 }
 
@@ -63,13 +83,32 @@ export async function fetchCoachDocuments(
 export async function getSignedCoachDocumentUrl(
   storagePath: string
 ): Promise<string> {
+  const cleanPath = storagePath.trim().replace(/^\/+/, "");
+  if (!cleanPath || cleanPath.includes("..")) {
+    throw new Error("Invalid document path.");
+  }
+
   const { data, error } = await supabase.storage
     .from("coach-documents")
-    .createSignedUrl(storagePath, 300);
+    .createSignedUrl(cleanPath, 60);
 
   if (error || !data?.signedUrl) {
-    throw error ?? new Error("Unable to generate secure document link.");
+    if (__DEV__) {
+      console.warn("[coachHubService] createSignedUrl failed");
+    }
+    throw new Error("Unable to generate secure document link.");
   }
+
+  const expectedOrigin = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL || "https://invalid.local").origin;
+  const parsedUrl = new URL(data.signedUrl);
+  if (
+    parsedUrl.protocol !== "https:" ||
+    parsedUrl.origin !== expectedOrigin ||
+    !parsedUrl.pathname.includes("/storage/v1/object/sign/coach-documents/")
+  ) {
+    throw new Error("Invalid document download origin.");
+  }
+
   return data.signedUrl;
 }
 
@@ -80,6 +119,7 @@ export async function markCoachDocumentsViewed(): Promise<void> {
   }
 }
 
+/** @deprecated Dormant in Pass C2 (Coach Q&A locked down via RLS). */
 export async function fetchCoachQaMessages(
   clientId: string,
   trainerId: string
@@ -99,6 +139,7 @@ export async function fetchCoachQaMessages(
   return ((data ?? []) as CoachQaMessage[]).reverse();
 }
 
+/** @deprecated Dormant in Pass C2 (Coach Q&A locked down via RLS). */
 export async function sendClientQuestion(
   clientId: string,
   trainerId: string,
@@ -127,11 +168,26 @@ export async function sendClientQuestion(
   return data as CoachQaMessage;
 }
 
+/** @deprecated Dormant in Pass C2 (Coach Q&A locked down via RLS). */
 export async function markCoachQaRead(clientId?: string): Promise<void> {
   const { error } = await (supabase as any).rpc("mark_coach_qa_read", {
     ...(clientId ? { p_client_id: clientId } : {}),
   });
   if (error) {
     throw error;
+  }
+}
+
+export async function clearCachedCoachDocuments(): Promise<void> {
+  try {
+    const cacheRoot = FileSystem.cacheDirectory;
+    if (!cacheRoot) return;
+    const docsDir = `${cacheRoot}coach-docs`;
+    const info = await FileSystem.getInfoAsync(docsDir);
+    if (info.exists) {
+      await FileSystem.deleteAsync(docsDir, { idempotent: true });
+    }
+  } catch (err) {
+    console.warn("[coachHubService] Failed clearing cached coach documents:", err);
   }
 }

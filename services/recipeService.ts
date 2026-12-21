@@ -57,6 +57,53 @@ export async function invalidateRecipeCache(userId?: string | null): Promise<voi
   }
 }
 
+const UNFILTERED_VOCAB_PREFIX = "@unfiltered_catalog_vocab_v1_";
+
+export async function fetchUnfilteredExclusionVocab(
+  userId?: string | null
+): Promise<Recipe[]> {
+  if (!userId) return [];
+  const cacheKey = `${UNFILTERED_VOCAB_PREFIX}${userId}`;
+  try {
+    const raw = await AsyncStorage.getItem(cacheKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { timestamp?: number; recipes?: Recipe[] };
+      if (
+        typeof parsed?.timestamp === "number" &&
+        Array.isArray(parsed?.recipes) &&
+        Date.now() <= parsed.timestamp + RECIPE_CACHE_TTL_MS &&
+        parsed.recipes.length > 0
+      ) {
+        return parsed.recipes;
+      }
+    }
+  } catch {
+    // Cache read miss; continue to Edge Function
+  }
+
+  try {
+    const headers = await getAuthHeaders();
+    const { data, error } = await supabase.functions.invoke("get-recipes", {
+      body: { action: "fetch_exclusion_vocab" },
+      ...(headers ? { headers } : {}),
+    });
+    if (error || !Array.isArray(data?.recipes)) {
+      return [];
+    }
+    const normalized = data.recipes.map((r: any) => normalizeRecipe(r));
+    if (normalized.length > 0) {
+      await AsyncStorage.setItem(
+        cacheKey,
+        JSON.stringify({ timestamp: Date.now(), recipes: normalized })
+      ).catch(() => {});
+    }
+    return normalized;
+  } catch (err) {
+    console.warn("[recipeService] fetchUnfilteredExclusionVocab error:", err);
+    return [];
+  }
+}
+
 export async function warmRecipeCache(
   userId: string | null | undefined,
   sortOptions?: RecipeSortOptions
@@ -111,6 +158,8 @@ export interface RecipeSortOptions {
   localHour?: number;
   strictDietaryFilter?: boolean;
   sortBy?: "recommended" | "fewest_ingredients" | "highest_protein" | "under_30_mins";
+  varietySeed?: string;
+  tieredVariety?: boolean;
 }
 
 export interface RecipeCatalogParams {
@@ -718,6 +767,16 @@ export function matchesRecipeFilter(
   return true;
 }
 
+function deterministicSeedRank(seed: string, recipeId: string | number): number {
+  const input = `${seed}:${String(recipeId)}`;
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 /**
  * Sorts and filters an array of recipes based on user preferences and constraints.
  */
@@ -777,6 +836,17 @@ export function sortAndFilterRecipesByPreferences<T extends Recipe | UnifiedReci
       const bProt = Number(b.recipe.protein) || 0;
       if (bProt !== aProt) return bProt - aProt;
       if (b.score !== a.score) return b.score - a.score;
+      return String(a.recipe.id).localeCompare(String(b.recipe.id));
+    });
+  } else if (options.tieredVariety && options.varietySeed) {
+    const seed = options.varietySeed;
+    scored.sort((a, b) => {
+      const aTier = Math.floor(a.score / 10);
+      const bTier = Math.floor(b.score / 10);
+      if (bTier !== aTier) return bTier - aTier;
+      const aRank = deterministicSeedRank(seed, a.recipe.id);
+      const bRank = deterministicSeedRank(seed, b.recipe.id);
+      if (aRank !== bRank) return aRank - bRank;
       return String(a.recipe.id).localeCompare(String(b.recipe.id));
     });
   } else {
@@ -1218,6 +1288,55 @@ export async function recordRecipeSwipe(
   return updated;
 }
 
+export async function undoLastRecipeSwipe(
+  recipe: Recipe | UnifiedRecipe,
+  previousPrefs: UserPreferences | null
+): Promise<{ undone: boolean; swipesToday: number | null; prefs: UserPreferences | null }> {
+  const numId = Number(recipe.id) || 0;
+  if (numId <= 0) {
+    return { undone: false, swipesToday: null, prefs: null };
+  }
+
+  for (let i = vectorSwipeQueue.length - 1; i >= 0; i--) {
+    if (String(vectorSwipeQueue[i].recipe_id) === String(recipe.id)) {
+      vectorSwipeQueue.splice(i, 1);
+      break;
+    }
+  }
+
+  try {
+    const { data, error } = await (supabase as any).rpc("undo_last_recipe_swipe", {
+      p_recipe_id: numId,
+    });
+    if (error || !data?.undone) {
+      return {
+        undone: false,
+        swipesToday: typeof data?.swipes_today === "number" ? data.swipes_today : null,
+        prefs: null,
+      };
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession();
+    const activeUserId = sessionData?.session?.user?.id;
+    if (activeUserId && previousPrefs) {
+      await AsyncStorage.setItem(
+        getPreferencesStorageKey(activeUserId),
+        JSON.stringify(previousPrefs)
+      );
+      syncPreferencesToSupabase(previousPrefs);
+    }
+
+    return {
+      undone: true,
+      swipesToday: typeof data.swipes_today === "number" ? data.swipes_today : 0,
+      prefs: previousPrefs,
+    };
+  } catch (err) {
+    console.warn("[recipeService] undoLastRecipeSwipe error:", err);
+    return { undone: false, swipesToday: null, prefs: null };
+  }
+}
+
 /**
  * Fetch recommendation feed from Supabase RPC 'get_recipe_recommendations'.
  * Evaluates match_score based on user's weighted preferred_tags against recipe tags.
@@ -1239,21 +1358,19 @@ export async function fetchRecommendedRecipes(limit: number = 20): Promise<Recip
 }
 
 /**
- * Register or update the user's Expo Push Token in profiles.
+ * Register or update the user's Expo Push Token via single-owner RPC.
  */
 export async function registerExpoPushToken(token: string): Promise<boolean> {
   try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const userId = sessionData?.session?.user?.id;
-    if (!userId) return false;
-
-    const { error } = await supabase
-      .from("profiles")
-      .update({ expo_push_token: token })
-      .eq("id", userId);
+    const clean = token.trim();
+    if (!clean) return false;
+    const { error } = await supabase.rpc("claim_device_push_token" as any, {
+      p_token: clean,
+      p_platform: null,
+    });
 
     if (error) {
-      console.error("[recipeService] Error updating expo_push_token:", error);
+      console.error("[recipeService] Error claiming push token:", error);
       return false;
     }
     return true;
@@ -1390,7 +1507,7 @@ export async function createCustomRecipe(
     if (error || data?.error) {
       return {
         data: null,
-        error: data?.error || error?.message || "Failed to save custom recipe.",
+        error: data?.error || "Could not save custom recipe right now.",
       };
     }
 
@@ -1398,7 +1515,7 @@ export async function createCustomRecipe(
     return { data: item ? normalizeRecipe(item) : null, error: null };
   } catch (err: any) {
     console.error("[recipeService] Exception creating custom recipe:", err);
-    return { data: null, error: err?.message || "Failed to save custom recipe." };
+    return { data: null, error: "Could not save custom recipe right now." };
   }
 }
 
@@ -1408,8 +1525,16 @@ export async function updateRecipe(
     title?: string;
     prep_time?: string;
     cook_time?: string;
+    total_time?: string;
     servings?: number;
+    calories?: number;
+    protein?: number;
+    carbs?: number;
+    fats?: number;
     ingredients?: string[];
+    ingredient_quantities?: string[];
+    instructions?: string[];
+    tags?: string[];
     image_url?: string;
   }
 ): Promise<{ data: Recipe | null; error: string | null }> {
@@ -1428,7 +1553,7 @@ export async function updateRecipe(
       console.error("[recipeService] Error updating recipe:", error || data?.error);
       return {
         data: null,
-        error: data?.error || error?.message || "Failed to update recipe.",
+        error: data?.error || "Could not update recipe right now.",
       };
     }
 
@@ -1436,7 +1561,7 @@ export async function updateRecipe(
     return { data: item ? normalizeRecipe(item) : null, error: null };
   } catch (err: any) {
     console.error("[recipeService] Exception updating recipe:", err);
-    return { data: null, error: err?.message || "Failed to update recipe." };
+    return { data: null, error: "Could not update recipe right now." };
   }
 }
 

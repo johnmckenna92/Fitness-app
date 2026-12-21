@@ -27,8 +27,9 @@ export async function buildUserDossier(
 
   const sevenDaysAgo = new Date(startOfToday);
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+  const sevenDaysAgoDate = sevenDaysAgo.toISOString().slice(0, 10);
 
-  const [profileRes, prefsRes, logsRes, weightsRes] = await Promise.all([
+  const [profileRes, prefsRes, logsRes, weightsRes, workoutsRes] = await Promise.all([
     supabase
       .from("profiles")
       .select(
@@ -53,12 +54,22 @@ export async function buildUserDossier(
       .order("logged_at", { ascending: false })
       .limit(7)
       .then((r) => r, () => ({ data: null })),
+    supabase
+      .from("workout_sessions")
+      .select("title, session_type, duration_seconds, session_date, rpe")
+      .eq("user_id", userId)
+      .eq("status", "completed")
+      .gte("session_date", sevenDaysAgoDate)
+      .order("session_date", { ascending: false })
+      .limit(10)
+      .then((r) => r, () => ({ data: null })),
   ]);
 
   const profile = (profileRes.data as Record<string, any> | null) ?? null;
   const prefs = (prefsRes.data as Record<string, any> | null) ?? null;
   const weekLogs = Array.isArray(logsRes.data) ? logsRes.data : [];
   const weightLogs = Array.isArray(weightsRes?.data) ? weightsRes.data : [];
+  const weekWorkouts = Array.isArray(workoutsRes?.data) ? workoutsRes.data : [];
 
   const targetCal = Number(profile?.target_calories) || 2200;
   const targetPro = Number(profile?.target_protein) || 140;
@@ -131,6 +142,17 @@ export async function buildUserDossier(
   const remCarb = targetCarb - Math.round(todayConsumed.carbs);
   const remFat = targetFat - Math.round(todayConsumed.fats);
 
+  let trainingLine = "7-Day Training: None logged";
+  if (weekWorkouts.length > 0) {
+    const resCount = weekWorkouts.filter((w) => (w.session_type || "resistance") === "resistance").length;
+    const classCount = weekWorkouts.filter((w) => w.session_type === "class_conditioning" || w.session_type === "cardio").length;
+    const totalMins = Math.round(
+      weekWorkouts.reduce((s, w) => s + (Number(w.duration_seconds) || 0), 0) / 60
+    );
+    const latest = weekWorkouts[0];
+    trainingLine = `7-Day Training: ${weekWorkouts.length} sessions (${resCount} resistance, ${classCount} class/cardio, ${totalMins} min total; latest: ${String(latest.title || "Workout").slice(0, 40)} on ${latest.session_date})`;
+  }
+
   const lines = [
     "=== CLIENT DOSSIER ===",
     `Identity: ${profile?.age || "N/A"}y ${profile?.sex || "client"}, ${profile?.height ? `${profile.height} cm` : "N/A"}, ${profile?.weight ? `${profile.weight} kg` : "N/A"} (${weightTrendStr}), Activity: ${profile?.activity_level || "active"}`,
@@ -139,7 +161,8 @@ export async function buildUserDossier(
     `Daily Targets: ${targetCal} kcal | ${targetPro}g Protein | ${targetCarb}g Carbs | ${targetFat}g Fat`,
     `Today Consumed: ${Math.round(todayConsumed.calories)} kcal | ${Math.round(todayConsumed.protein)}g Pro | ${Math.round(todayConsumed.carbs)}g Carb | ${Math.round(todayConsumed.fats)}g Fat`,
     `Today Remaining: ${remCal} kcal | ${remPro}g Pro | ${remCarb}g Carb | ${remFat}g Fat`,
-    `7-Day Rolling Adherence (${loggedDays.length}/7 days logged): Avg ${avgCal} kcal/day, Avg ${avgPro}g protein/day${loggedDays.length > 0 ? `, Protein dips (<80% target): ${proteinDipDays} of ${loggedDays.length} days` : ""}`,
+    `7-Day Rolling Consistency (${loggedDays.length}/7 days logged): Avg ${avgCal} kcal/day, Avg ${avgPro}g protein/day${loggedDays.length > 0 ? `, Protein dips (<80% target): ${proteinDipDays} of ${loggedDays.length} days` : ""}`,
+    trainingLine,
     `Taste Profile: Likes [${likedTags || likedIng || "balanced"}] | Dislikes [${dislikedTags || dislikedIng || "none"}]`,
   ];
 

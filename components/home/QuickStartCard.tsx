@@ -86,6 +86,10 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
     false,
     false,
   ]);
+  const [welcomePackStatus, setWelcomePackStatus] = useState<{
+    hasDocs: boolean;
+    allViewed: boolean;
+  }>({ hasDocs: false, allViewed: false });
 
   useEffect(() => {
     if (!userId) return;
@@ -93,7 +97,7 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
 
     const run = async () => {
       try {
-        const [localState, weeklyPlan, bookmarks, photosCountRes] = await Promise.all([
+        const [localState, weeklyPlan, bookmarks, photosCountRes, coachDocsRes] = await Promise.all([
           loadQuickStartState(userId),
           loadWeeklyMealPlan(userId, getWeekStartDate()),
           loadBookmarkedRecipes(userId).catch(() => []),
@@ -101,6 +105,12 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
             .from("progress_photos")
             .select("id", { count: "exact", head: true })
             .eq("user_id", userId),
+          isActiveTrainerLinked
+            ? (supabase as any)
+                .from("coach_documents")
+                .select("id, viewed_by_client_at")
+                .eq("client_id", userId)
+            : Promise.resolve({ data: [] }),
         ]);
 
         if (!active) return;
@@ -110,6 +120,12 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
           setLoaded(true);
           return;
         }
+
+        const coachDocs = Array.isArray(coachDocsRes?.data) ? coachDocsRes.data : [];
+        const hasCoachDocs = isActiveTrainerLinked && coachDocs.length > 0;
+        const allCoachDocsViewed =
+          hasCoachDocs && coachDocs.every((d: any) => Boolean(d?.viewed_by_client_at));
+        setWelcomePackStatus({ hasDocs: hasCoachDocs, allViewed: allCoachDocsViewed });
 
         const storeHasLogs = Object.values(dailyLogsByDate).some(
           (arr) => Array.isArray(arr) && arr.length > 0
@@ -136,7 +152,9 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
         if (!active) return;
         setStepsDone(nextSteps);
 
-        if (nextSteps.every(Boolean)) {
+        const allStepsComplete =
+          nextSteps.every(Boolean) && (!hasCoachDocs || allCoachDocsViewed);
+        if (allStepsComplete) {
           await saveQuickStartState(userId, { dismissed: true });
           if (active) {
             setPersisted((prev) => ({ ...prev, dismissed: true }));
@@ -155,31 +173,23 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
     return () => {
       active = false;
     };
-  }, [userId, profile, dailyLogsByDate, refreshTrigger]);
+  }, [userId, profile, dailyLogsByDate, refreshTrigger, isActiveTrainerLinked]);
 
   if (!userId || !loaded || persisted.dismissed) {
     return null;
   }
 
-  const completedCount = stepsDone.filter(Boolean).length;
-  if (completedCount === 4) {
-    return null;
-  }
-
-  const progressPct = Math.round((completedCount / 4) * 100);
-
-  const handleToggleCollapse = () => {
-    const nextCollapsed = !persisted.collapsed;
-    setPersisted((prev) => ({ ...prev, collapsed: nextCollapsed }));
-    void saveQuickStartState(userId, { collapsed: nextCollapsed });
-  };
-
-  const handleDismiss = () => {
-    setPersisted((prev) => ({ ...prev, dismissed: true }));
-    void saveQuickStartState(userId, { dismissed: true });
-  };
-
   const rows = [
+    ...(welcomePackStatus.hasDocs
+      ? [
+          {
+            key: "welcome-pack",
+            label: "Review your coach's welcome documents",
+            done: welcomePackStatus.allViewed,
+            onPress: () => router.push("/coach-hub?tab=documents" as any),
+          },
+        ]
+      : []),
     {
       key: "log-food",
       label: "Log your first meal or scan a barcode",
@@ -206,6 +216,25 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
     },
   ];
 
+  const totalSteps = rows.length;
+  const completedCount = rows.filter((r) => r.done).length;
+  if (completedCount === totalSteps) {
+    return null;
+  }
+
+  const progressPct = Math.round((completedCount / totalSteps) * 100);
+
+  const handleToggleCollapse = () => {
+    const nextCollapsed = !persisted.collapsed;
+    setPersisted((prev) => ({ ...prev, collapsed: nextCollapsed }));
+    void saveQuickStartState(userId, { collapsed: nextCollapsed });
+  };
+
+  const handleDismiss = () => {
+    setPersisted((prev) => ({ ...prev, dismissed: true }));
+    void saveQuickStartState(userId, { dismissed: true });
+  };
+
   return (
     <View
       style={[
@@ -226,7 +255,7 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
         <View style={styles.headerLeft}>
           <Text style={[styles.title, { color: colors.text }]}>Quick Start</Text>
           <Text style={[styles.countText, { color: colors.primaryText }]}>
-            {completedCount} of 4
+            {completedCount} of {totalSteps}
           </Text>
         </View>
 
@@ -291,7 +320,7 @@ export function QuickStartCard({ profile, refreshTrigger = 0 }: QuickStartCardPr
           {canImportPtPlan && (
             <TouchableOpacity
               activeOpacity={0.75}
-              onPress={() => router.push("/(tabs)/profile/macros-targets?action=import-pt-plan" as any)}
+              onPress={() => router.push("/profile/macros-targets?action=import-pt-plan" as any)}
               style={[
                 styles.actionRow,
                 { borderTopWidth: 1, borderTopColor: colors.borderSubtle },

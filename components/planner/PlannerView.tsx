@@ -219,6 +219,16 @@ export function PlannerView({
                 </AppText>
               </TouchableOpacity>
               <TouchableOpacity
+                onPress={() => router.push("/build-stack" as any)}
+                activeOpacity={0.75}
+                style={[styles.savedBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+              >
+                <Ionicons name="layers-outline" size={14} color={colors.primaryText} />
+                <AppText style={[styles.savedBtnText, { color: colors.text }]} numberOfLines={1}>
+                  Stack
+                </AppText>
+              </TouchableOpacity>
+              <TouchableOpacity
                 onPress={() => setSavedModalOpen(true)}
                 activeOpacity={0.75}
                 style={[styles.savedBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}

@@ -10,7 +10,7 @@ const ALLOWED_ORIGINS = new Set([
   "http://127.0.0.1:5173",
 ]);
 
-const ALLOWED_RETURN_PATHS = new Set(["/client-dashboard", "/add-ons", "/roster"]);
+const ALLOWED_RETURN_PATHS = new Set(["/client-dashboard", "/add-ons", "/plan", "/roster"]);
 
 Deno.serve(async (req: Request) => {
   const corsHeaders = getCorsHeaders(req);
@@ -96,7 +96,7 @@ Deno.serve(async (req: Request) => {
       const safeReturnPath =
         typeof payload.return_path === "string" && ALLOWED_RETURN_PATHS.has(payload.return_path)
           ? payload.return_path
-          : "/add-ons";
+          : "/plan";
 
       const reqOrigin = req.headers.get("origin") ?? "";
       const safeOrigin = ALLOWED_ORIGINS.has(reqOrigin) ? reqOrigin : "https://macrostack.co.uk";

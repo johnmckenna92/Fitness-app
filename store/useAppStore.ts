@@ -7,6 +7,7 @@ import {
   WeightLogEntry,
   deleteDailyLog,
   fetchDailyLogs,
+  fetchDailyLogsRange,
   fetchWeightLogsUpToDate,
   getLocalDateString,
   parseLocalDateString,
@@ -101,14 +102,23 @@ interface AppState {
   weightLogsByDate: Record<string, WeightLogEntry[]>;
   loadedLogDates: Record<string, boolean>;
   loadedWeightDates: Record<string, boolean>;
+  loadedLogWindows: Record<string, boolean>;
   isLoadingLogs: boolean;
   userMealSlots: UserMealSlot[];
+  unreadNotificationCount: number;
 
+  setUnreadNotificationCount: (count: number) => void;
   loadUserMealSlots: (userId: string) => Promise<UserMealSlot[]>;
   setUserMealSlots: (slots: UserMealSlot[]) => void;
 
   setSelectedDate: (dateStr: string) => void;
   syncCalendarDayOnResume: () => void;
+  loadWeekWindow: (
+    userId: string,
+    endDateStr: string,
+    options?: { forceRefresh?: boolean; prefetchPrior?: boolean }
+  ) => Promise<void>;
+  invalidateDateCache: (dateStr?: string) => void;
   loadDailyLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<DailyLog[]>;
   loadWeightLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<WeightLogEntry[]>;
   prefetchAdjacentDays: (userId: string, dateStr: string) => void;
@@ -137,6 +147,8 @@ interface AppState {
   resetStore: () => void;
 }
 
+const inFlightWeekWindows = new Set<string>();
+
 export const useAppStore = create<AppState>((set, get) => ({
   homeLayout: DEFAULT_HOME_LAYOUT,
   trainerAddOns: [],
@@ -157,8 +169,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   weightLogsByDate: {},
   loadedLogDates: {},
   loadedWeightDates: {},
+  loadedLogWindows: {},
   isLoadingLogs: false,
   userMealSlots: [],
+  unreadNotificationCount: 0,
+
+  setUnreadNotificationCount: (count: number) => {
+    set({ unreadNotificationCount: Math.max(0, count) });
+  },
 
   loadUserMealSlots: async (userId: string) => {
     if (!userId) return [];
@@ -186,11 +204,111 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  invalidateDateCache: (dateStr?: string) => {
+    const targetDate = dateStr || get().selectedDate || getLocalDateString();
+    set((state) => {
+      const nextLoadedLogDates = { ...state.loadedLogDates };
+      const nextLoadedWeightDates = { ...state.loadedWeightDates };
+      delete nextLoadedLogDates[targetDate];
+      delete nextLoadedWeightDates[targetDate];
+      return {
+        loadedLogDates: nextLoadedLogDates,
+        loadedWeightDates: nextLoadedWeightDates,
+        loadedLogWindows: {},
+      };
+    });
+  },
+
+  loadWeekWindow: async (
+    userId: string,
+    endDateStr: string,
+    options: { forceRefresh?: boolean; prefetchPrior?: boolean } = {}
+  ) => {
+    if (!userId || !endDateStr) return;
+    const { forceRefresh = false, prefetchPrior = true } = options;
+
+    const endDt = parseLocalDateString(endDateStr);
+    const startDt = new Date(endDt);
+    startDt.setDate(endDt.getDate() - 6);
+    const startDateStr = getLocalDateString(startDt);
+    const windowKey = `${startDateStr}:${endDateStr}`;
+
+    if (!forceRefresh && get().loadedLogWindows[windowKey]) {
+      if (prefetchPrior) {
+        const priorEndDt = new Date(startDt);
+        priorEndDt.setDate(startDt.getDate() - 1);
+        const priorEndStr = getLocalDateString(priorEndDt);
+        void get().loadWeekWindow(userId, priorEndStr, { forceRefresh: false, prefetchPrior: false });
+      }
+      return;
+    }
+
+    if (inFlightWeekWindows.has(windowKey)) return;
+    inFlightWeekWindows.add(windowKey);
+
+    try {
+      const [rangeLogs, weightHistory] = await Promise.all([
+        fetchDailyLogsRange(userId, startDateStr, endDateStr),
+        fetchWeightLogsUpToDate(userId, endDateStr, 60),
+      ]);
+
+      const dateKeys: string[] = [];
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(startDt);
+        d.setDate(startDt.getDate() + i);
+        dateKeys.push(getLocalDateString(d));
+      }
+
+      const logsByDate: Record<string, DailyLog[]> = {};
+      for (const dk of dateKeys) logsByDate[dk] = [];
+      for (const log of rangeLogs) {
+        const dk = getLocalDateString(new Date(log.logged_at));
+        if (logsByDate[dk]) {
+          logsByDate[dk].push(log);
+        }
+      }
+
+      const weightsByDate: Record<string, WeightLogEntry[]> = {};
+      const loadedWeightsPatch: Record<string, boolean> = {};
+      const loadedLogsPatch: Record<string, boolean> = {};
+      for (const dk of dateKeys) {
+        loadedLogsPatch[dk] = true;
+        loadedWeightsPatch[dk] = true;
+        weightsByDate[dk] = weightHistory.filter(
+          (w) => getLocalDateString(new Date(w.logged_at)) <= dk
+        );
+      }
+
+      set((state) => ({
+        dailyLogsByDate: { ...state.dailyLogsByDate, ...logsByDate },
+        loadedLogDates: { ...state.loadedLogDates, ...loadedLogsPatch },
+        weightLogsByDate: { ...state.weightLogsByDate, ...weightsByDate },
+        loadedWeightDates: { ...state.loadedWeightDates, ...loadedWeightsPatch },
+        loadedLogWindows: { ...state.loadedLogWindows, [windowKey]: true },
+        isLoadingLogs: false,
+      }));
+
+      if (prefetchPrior) {
+        const priorEndDt = new Date(startDt);
+        priorEndDt.setDate(startDt.getDate() - 1);
+        const priorEndStr = getLocalDateString(priorEndDt);
+        void get().loadWeekWindow(userId, priorEndStr, { forceRefresh: false, prefetchPrior: false });
+      }
+    } catch (err: any) {
+      console.warn("[useAppStore] Failed loading week window:", err?.message);
+    } finally {
+      inFlightWeekWindows.delete(windowKey);
+    }
+  },
+
   loadDailyLogsForDate: async (userId: string, dateStr?: string, forceRefresh = false) => {
     const targetDate = dateStr || get().selectedDate || getLocalDateString();
     if (!userId) return [];
 
     const hasCached = Boolean(get().loadedLogDates[targetDate]);
+    if (hasCached && !forceRefresh) {
+      return get().dailyLogsByDate[targetDate] ?? [];
+    }
     if (!hasCached && !forceRefresh) {
       set({ isLoadingLogs: true });
     }
@@ -259,22 +377,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   prefetchAdjacentDays: (userId: string, dateStr: string) => {
     if (!userId || !dateStr) return;
     const todayStr = getLocalDateString();
-    const base = parseLocalDateString(dateStr);
-
-    for (const offset of [-1, 1]) {
-      const d = new Date(base);
-      d.setDate(base.getDate() + offset);
-      const adjStr = getLocalDateString(d);
-      if (adjStr > todayStr) continue;
-
-      const state = get();
-      if (!state.loadedLogDates[adjStr]) {
-        void state.loadDailyLogsForDate(userId, adjStr);
-      }
-      if (!state.loadedWeightDates[adjStr]) {
-        void state.loadWeightLogsForDate(userId, adjStr);
-      }
-    }
+    const anchor = dateStr > todayStr ? todayStr : dateStr;
+    void get().loadWeekWindow(userId, anchor, { forceRefresh: false, prefetchPrior: true });
   },
 
   removeDailyLogOptimistic: async (userId: string, dateStr: string, logId: string) => {
@@ -421,6 +525,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   resetStore: () => {
+    inFlightWeekWindows.clear();
     set({
       homeLayout: DEFAULT_HOME_LAYOUT,
       trainerAddOns: [],
@@ -440,8 +545,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       weightLogsByDate: {},
       loadedLogDates: {},
       loadedWeightDates: {},
+      loadedLogWindows: {},
       isLoadingLogs: false,
       userMealSlots: [],
+      unreadNotificationCount: 0,
     });
   },
 }));

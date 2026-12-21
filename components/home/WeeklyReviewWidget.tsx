@@ -4,14 +4,11 @@ import React, { useMemo } from "react";
 import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
-import { getWeekStartDate } from "../../services/mealPlannerService";
 import { formatUkMonthLabel, getMonthStartDate } from "../../services/monthlyReviewService";
-import { formatUkWeekRange } from "../../services/weeklyReportService";
 import { AppText } from "../ui/AppText";
 
 export default function WeeklyReviewWidget() {
   const { colors } = useTheme();
-  const weekRangeLabel = useMemo(() => formatUkWeekRange(getWeekStartDate()), []);
   const monthLabel = useMemo(() => formatUkMonthLabel(getMonthStartDate()), []);
 
   return (
@@ -27,7 +24,7 @@ export default function WeeklyReviewWidget() {
         style={styles.row}
       >
         <View style={styles.left}>
-          <View style={[styles.iconCircle, { backgroundColor: colors.primarySoft }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <BarChart3 size={18} color={colors.primaryText} />
           </View>
           <View style={styles.textGroup}>
@@ -35,10 +32,7 @@ export default function WeeklyReviewWidget() {
               WEEKLY REVIEW
             </AppText>
             <AppText numberOfLines={1} style={[styles.title, { color: colors.text }]}>
-              Summary &amp; Trends
-            </AppText>
-            <AppText numberOfLines={1} style={[styles.dateRange, { color: colors.textSecondary }]}>
-              {weekRangeLabel}
+              7-Day Consistency &amp; Trends
             </AppText>
           </View>
         </View>
@@ -53,7 +47,7 @@ export default function WeeklyReviewWidget() {
         style={styles.row}
       >
         <View style={styles.left}>
-          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSubtle }]}>
+          <View style={[styles.iconCircle, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <CalendarRange size={18} color={colors.primaryText} />
           </View>
           <View style={styles.textGroup}>
@@ -79,8 +73,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 8,
+    paddingVertical: 8,
+    gap: 4,
   },
   row: {
     minHeight: 48,
@@ -88,7 +82,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
-    paddingVertical: 4,
+    paddingVertical: 6,
   },
   divider: {
     height: 1,
@@ -104,6 +98,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
   },

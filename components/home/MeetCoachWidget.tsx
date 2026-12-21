@@ -79,7 +79,7 @@ export default function MeetCoachWidget() {
     unreadCount > 0
       ? `${unreadCount} unread ${unreadCount === 1 ? "update" : "updates"} in your Coach Hub`
       : trainer?.coach_working_hours?.trim() ||
-        "Profile, documents & coach Q&A";
+        "Profile, contact details & documents";
 
   return (
     <TouchableOpacity

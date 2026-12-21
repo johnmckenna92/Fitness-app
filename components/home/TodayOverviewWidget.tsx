@@ -1,21 +1,36 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router, useFocusEffect } from "expo-router";
-import { Camera, ChevronLeft, ChevronRight, Footprints, Scale } from "lucide-react-native";
+import { Camera, ChevronLeft, ChevronRight, Footprints, Ruler, Scale } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { StyleSheet, TouchableOpacity, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { AppText } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
+import {
+  formatMeasurementValue,
+  MEASUREMENT_UNIT_PREFIX,
+  MeasurementUnit,
+} from "../../constants/bodyMeasurements";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
+import { useEntitlements } from "../../hooks/useEntitlements";
+import {
+  computeRequestCycleProgress,
+  fetchActiveMeasurementRequests,
+  fetchBodyMeasurements,
+  getUkTodayDateString,
+  RequestCycleProgress,
+} from "../../services/bodyMeasurementsService";
 import {
   getLocalDateString,
   parseLocalDateString,
   summarizeDailyLogs,
 } from "../../services/dailyLogsService";
+import { syncLocalMeasurementCheckInReminders } from "../../services/pushNotificationService";
 import { useAppStore } from "../../store/useAppStore";
 import { kgToLbs, kgToStoneLbs, WeightUnit } from "../../utils/conversions";
+import { resolveWeighInScheduleConfig } from "../../utils/weighInSchedule";
 import { QUICK_WEIGHT_UNIT_KEY } from "./QuickWeightLogSheet";
 
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -28,6 +43,7 @@ export default function TodayOverviewWidget() {
   const { profile, session } = useAuth();
   const profileId = profile?.id;
   const { colors } = useTheme();
+  const { hasProAccess, isActiveTrainerLinked } = useEntitlements();
   const selectedDate = useAppStore((s) => s.selectedDate);
   const setSelectedDate = useAppStore((s) => s.setSelectedDate);
   const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
@@ -40,6 +56,9 @@ export default function TodayOverviewWidget() {
   const todayStr = getLocalDateString();
   const [weekOffset, setWeekOffset] = useState(0);
   const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
+  const [measurementUnit, setMeasurementUnit] = useState<MeasurementUnit>("cm");
+  const [measurementProgress, setMeasurementProgress] = useState<RequestCycleProgress | null>(null);
+  const [latestWaistCm, setLatestWaistCm] = useState<number | null>(null);
 
   const { isToday, trainingStatus, effectiveTargets: targets } = useDailyBlueprint(selectedDate);
 
@@ -56,8 +75,49 @@ export default function TodayOverviewWidget() {
       if (profileId) {
         void loadDailyLogsForDate(profileId, selectedDate);
         void loadWeightLogsForDate(profileId, selectedDate);
+        void Promise.all([
+          AsyncStorage.getItem(`${MEASUREMENT_UNIT_PREFIX}${profileId}`).catch(() => null),
+          AsyncStorage.getItem("@user_units_system").catch(() => null),
+          fetchBodyMeasurements(profileId, 30).catch(() => []),
+          fetchActiveMeasurementRequests(profileId).catch(() => []),
+        ]).then(([savedUnit, systemUnit, mRows, reqRows]) => {
+          if (savedUnit === "cm" || savedUnit === "in") {
+            setMeasurementUnit(savedUnit);
+          } else if (systemUnit === "imperial") {
+            setMeasurementUnit("in");
+          } else {
+            setMeasurementUnit("cm");
+          }
+          const waistRow = mRows.find((r) => r.site === "waist");
+          setLatestWaistCm(waistRow ? Number(waistRow.value_cm) : null);
+          const primaryReq = reqRows[0] ?? null;
+          if (primaryReq) {
+            const prog = computeRequestCycleProgress(primaryReq, mRows, getUkTodayDateString());
+            setMeasurementProgress(prog);
+            const sched = resolveWeighInScheduleConfig({
+              profile,
+              isActiveTrainerLinked,
+              hasProAccess,
+            });
+            void syncLocalMeasurementCheckInReminders({
+              userId: profileId,
+              hasPendingZones: !prog.isCompleteForCycle,
+              requestId: primaryReq.id,
+              days: sched.days,
+              time: sched.time,
+            });
+          } else {
+            setMeasurementProgress(null);
+            void syncLocalMeasurementCheckInReminders({
+              userId: profileId,
+              hasPendingZones: false,
+              days: [0],
+              time: "08:00",
+            });
+          }
+        });
       }
-    }, [profileId, selectedDate, loadDailyLogsForDate, loadWeightLogsForDate])
+    }, [profileId, selectedDate, loadDailyLogsForDate, loadWeightLogsForDate, profile, isActiveTrainerLinked, hasProAccess])
   );
 
   const days = useMemo(() => {
@@ -92,8 +152,8 @@ export default function TodayOverviewWidget() {
 
   const macroBars = [
     { label: "Protein", consumed: Math.round(consumed.protein), target: Math.round(targets.protein) || 140, color: colors.primary },
-    { label: "Carbs", consumed: Math.round(consumed.carbs), target: Math.round(targets.carbs) || 200, color: "#38bdf8" },
-    { label: "Fats", consumed: Math.round(consumed.fats), target: Math.round(targets.fats) || 65, color: "#f59e0b" },
+    { label: "Carbs", consumed: Math.round(consumed.carbs), target: Math.round(targets.carbs) || 200, color: colors.primaryDark },
+    { label: "Fats", consumed: Math.round(consumed.fats), target: Math.round(targets.fats) || 65, color: colors.warning },
   ];
 
   const displayedSteps = isToday ? localSteps : (dailyStepsByDate[selectedDate] ?? 0);
@@ -136,11 +196,17 @@ export default function TodayOverviewWidget() {
           {selectedDateLabel}
         </AppText>
         <View style={styles.controlsRow}>
-          <View style={[styles.trainingPill, { backgroundColor: colors.surfaceSubtle, borderColor: trainingStatus === "rest" ? colors.borderSubtle : colors.primary }]}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => router.navigate("/(tabs)/training" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Training"
+            style={[styles.trainingPill, { backgroundColor: colors.surfaceSubtle, borderColor: trainingStatus === "rest" ? colors.borderSubtle : colors.primary }]}
+          >
             <AppText style={[styles.trainingPillText, { color: trainingStatus === "rest" ? colors.textSecondary : colors.primaryText }]}>
               {trainingLabel}
             </AppText>
-          </View>
+          </TouchableOpacity>
           <TouchableOpacity
             onPress={() => setWeekOffset((w) => w - 1)}
             style={[styles.navBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
@@ -226,91 +292,117 @@ export default function TodayOverviewWidget() {
         </View>
       </TouchableOpacity>
 
-      {/* 3-Column Live Telemetry Bar: Steps + Weight + Photos */}
-      <View style={[styles.telemetryRow, { borderTopColor: colors.borderSubtle }]}>
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => router.push("/movement-activity" as any)}
-          accessibilityRole="button"
-          accessibilityLabel={`Open Movement and Activity, ${displayedSteps.toLocaleString()} of ${stepGoal.toLocaleString()} steps`}
-          style={[styles.telemetryTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-        >
-          <View style={styles.telemetryHeader}>
-            <Footprints size={12} color={colors.primaryText} />
-            <AppText
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              style={[styles.telemetryLabel, { color: colors.textSecondary }]}
-            >
-              STEPS
-            </AppText>
-          </View>
-          <AppText
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            style={[styles.telemetryVal, { color: colors.text }]}
+      {/* 2x2 Telemetry Grid: Steps, Weight, Measurements, Photos */}
+      <View style={[styles.telemetryGrid, { borderTopColor: colors.borderSubtle }]}>
+        {measurementProgress && !measurementProgress.isCompleteForCycle && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() =>
+              router.push({
+                pathname: "/body-measurements",
+                params: { requestId: measurementProgress.request.id },
+              } as any)
+            }
+            style={[styles.dueBanner, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
           >
-            {displayedSteps.toLocaleString()}
-          </AppText>
-        </TouchableOpacity>
+            <Ruler size={14} color={colors.primaryText} />
+            <AppText numberOfLines={1} style={[styles.dueBannerText, { color: colors.primaryText }]}>
+              Coach check-in due: {measurementProgress.completedCount}/{measurementProgress.totalCount} zones logged
+            </AppText>
+          </TouchableOpacity>
+        )}
 
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => router.push("/weight" as any)}
-          accessibilityRole="button"
-          accessibilityLabel="Open Body Weight Log"
-          style={[styles.telemetryTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-        >
-          <View style={styles.telemetryHeader}>
-            <Scale size={12} color={colors.primaryText} />
-            <AppText
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              style={[styles.telemetryLabel, { color: colors.textSecondary }]}
-            >
-              WEIGHT
-            </AppText>
-          </View>
-          <AppText
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            style={[styles.telemetryVal, { color: colors.text }]}
+        <View style={styles.telemetryRow}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => router.push("/movement-activity" as any)}
+            accessibilityRole="button"
+            accessibilityLabel={`Open Movement and Activity, ${displayedSteps.toLocaleString()} of ${stepGoal.toLocaleString()} steps`}
+            style={[styles.telemetryTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
           >
-            {weightDisplay}
-          </AppText>
-        </TouchableOpacity>
+            <View style={styles.telemetryHeader}>
+              <Footprints size={12} color={colors.primaryText} />
+              <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryLabel, { color: colors.textSecondary }]}>
+                STEPS
+              </AppText>
+            </View>
+            <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryVal, { color: colors.text }]}>
+              {displayedSteps.toLocaleString()}
+            </AppText>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => router.push("/progress-photos" as any)}
-          accessibilityRole="button"
-          accessibilityLabel="Open Progress Photos"
-          style={[styles.telemetryTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-        >
-          <View style={styles.telemetryHeader}>
-            <Camera size={12} color={colors.primaryText} />
-            <AppText
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.8}
-              style={[styles.telemetryLabel, { color: colors.textSecondary }]}
-            >
-              PHOTOS
-            </AppText>
-          </View>
-          <AppText
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            style={[styles.telemetryVal, { color: colors.text }]}
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => router.push("/weight" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Body Weight Log"
+            style={[styles.telemetryTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
           >
-            Timeline
-          </AppText>
-        </TouchableOpacity>
+            <View style={styles.telemetryHeader}>
+              <Scale size={12} color={colors.primaryText} />
+              <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryLabel, { color: colors.textSecondary }]}>
+                WEIGHT
+              </AppText>
+            </View>
+            <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryVal, { color: colors.text }]}>
+              {weightDisplay}
+            </AppText>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.telemetryRow}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => router.push("/body-measurements" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Body Measurements"
+            style={[
+              styles.telemetryTile,
+              {
+                backgroundColor:
+                  measurementProgress && !measurementProgress.isCompleteForCycle
+                    ? colors.primarySoft
+                    : colors.surfaceSubtle,
+                borderColor:
+                  measurementProgress && !measurementProgress.isCompleteForCycle
+                    ? colors.primaryBorder
+                    : colors.borderSubtle,
+              },
+            ]}
+          >
+            <View style={styles.telemetryHeader}>
+              <Ruler size={12} color={colors.primaryText} />
+              <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryLabel, { color: colors.textSecondary }]}>
+                MEASUREMENTS
+              </AppText>
+            </View>
+            <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryVal, { color: colors.text }]}>
+              {measurementProgress && !measurementProgress.isCompleteForCycle
+                ? `${measurementProgress.completedCount}/${measurementProgress.totalCount} zones`
+                : latestWaistCm !== null
+                ? formatMeasurementValue(latestWaistCm, measurementUnit)
+                : "Body Map"}
+            </AppText>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
+            onPress={() => router.push("/progress-photos" as any)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Progress Photos"
+            style={[styles.telemetryTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+          >
+            <View style={styles.telemetryHeader}>
+              <Camera size={12} color={colors.primaryText} />
+              <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryLabel, { color: colors.textSecondary }]}>
+                PHOTOS
+              </AppText>
+            </View>
+            <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryVal, { color: colors.text }]}>
+              Timeline
+            </AppText>
+          </TouchableOpacity>
+        </View>
       </View>
     </View>
   );
@@ -340,8 +432,11 @@ const styles = StyleSheet.create({
   macroBarValue: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, fontVariant: ["tabular-nums"] },
   macroTrack: { height: 6, borderRadius: 3, overflow: "hidden" },
   macroFill: { height: "100%", borderRadius: 3 },
-  telemetryRow: { flexDirection: "row", gap: 8, borderTopWidth: 1, paddingTop: 12 },
-  telemetryTile: { flex: 1, minWidth: 0, borderRadius: 14, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 10, gap: 4 },
+  telemetryGrid: { gap: 8, borderTopWidth: 1, paddingTop: 12 },
+  dueBanner: { flexDirection: "row", alignItems: "center", gap: 8, borderRadius: 12, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
+  dueBannerText: { flex: 1, fontFamily: FONT_FAMILY.bold, fontSize: 12, fontVariant: ["tabular-nums"] },
+  telemetryRow: { flexDirection: "row", gap: 8 },
+  telemetryTile: { flex: 1, minWidth: 0, borderRadius: 14, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 10, gap: 4 },
   telemetryHeader: { flexDirection: "row", alignItems: "center", gap: 4 },
   telemetryLabel: { flex: 1, fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.4 },
   telemetryVal: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14, fontVariant: ["tabular-nums"] },

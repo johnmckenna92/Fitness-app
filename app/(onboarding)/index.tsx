@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -10,7 +10,6 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import Toast from "react-native-toast-message";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { GoalSelectorSection } from "../../components/profile/GoalSelectorSection";
@@ -29,13 +28,27 @@ export default function BasicsAndGoalsScreen() {
   const insets = useSafeAreaInsets();
 
   const initialFirst =
-    data.firstName || (profile?.full_name ? profile.full_name.trim().split(/\s+/)[0] || "" : "");
+    data.firstName || (profile?.full_name ? profile.full_name.trim() : "");
 
   const [firstName, setFirstName] = useState(initialFirst);
+  const hasEditedNameRef = useRef(Boolean(data.firstName));
+  const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const [age, setAge] = useState(data.age);
   const [sex, setSex] = useState<SexOption>(data.sex);
   const [primaryGoal, setPrimaryGoal] = useState<PrimaryNutritionGoal>(data.primaryGoal);
   const [focusAreas, setFocusAreas] = useState<FocusAreaOption[]>(data.focusAreas);
+  const [fieldErrors, setFieldErrors] = useState<{
+    firstName?: string;
+    age?: string;
+    sex?: string;
+  }>({});
+
+  useEffect(() => {
+    const incoming = profile?.full_name?.trim() || "";
+    if (!hasEditedNameRef.current && incoming && !firstName.trim()) {
+      setFirstName(incoming);
+    }
+  }, [profile?.full_name, firstName]);
 
   const toggleFocusArea = (area: FocusAreaOption) => {
     setFocusAreas((prev) =>
@@ -57,20 +70,25 @@ export default function BasicsAndGoalsScreen() {
   };
 
   const handleNext = () => {
+    const nextErrors: { firstName?: string; age?: string; sex?: string } = {};
     if (!firstName.trim()) {
-      Toast.show({ type: "error", text1: "First Name Required", text2: "Please enter your first name." });
-      return;
+      nextErrors.firstName = "Enter your first name.";
     }
     const parsedAge = parseInt(age, 10);
     if (!age || !Number.isFinite(parsedAge) || parsedAge < 13 || parsedAge > 120) {
-      Toast.show({ type: "error", text1: "Valid Age Required", text2: "Please enter an age between 13 and 120." });
-      return;
+      nextErrors.age = "Enter an age between 13 and 120.";
     }
     if (!sex) {
-      Toast.show({ type: "error", text1: "Biological Sex Required", text2: "Needed for your calorie baseline." });
+      nextErrors.sex = "Please select your biological sex for your calorie baseline.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
 
+    setFieldErrors({});
     updateData({
       firstName: firstName.trim(),
       age: String(parsedAge),
@@ -81,13 +99,16 @@ export default function BasicsAndGoalsScreen() {
     router.push("/(onboarding)/metrics" as any);
   };
 
+  const hasValidationErrors = Boolean(fieldErrors.firstName || fieldErrors.age || fieldErrors.sex);
+
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 24 }]}
+        ref={scrollViewRef}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 24 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
@@ -120,29 +141,65 @@ export default function BasicsAndGoalsScreen() {
         <View style={styles.form}>
           <View style={styles.rowFields}>
             <View style={[styles.inputGroup, { flex: 2 }]}>
-              <AppText style={[styles.label, { color: colors.text }]}>First Name *</AppText>
+              <AppText style={[styles.label, { color: colors.text }]}>Your Name *</AppText>
               <TextInput
-                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: fieldErrors.firstName ? colors.destructive : colors.inputBorder,
+                    color: colors.text,
+                  },
+                ]}
                 value={firstName}
-                onChangeText={setFirstName}
+                onChangeText={(text) => {
+                  hasEditedNameRef.current = true;
+                  if (fieldErrors.firstName) {
+                    setFieldErrors((prev) => ({ ...prev, firstName: undefined }));
+                  }
+                  setFirstName(text);
+                }}
                 placeholder="Alex"
                 placeholderTextColor={colors.textMuted}
                 autoCapitalize="words"
                 maxLength={40}
               />
+              {fieldErrors.firstName ? (
+                <AppText style={[styles.fieldErrorText, { color: colors.destructive }]}>
+                  {fieldErrors.firstName}
+                </AppText>
+              ) : null}
             </View>
 
             <View style={[styles.inputGroup, { flex: 1 }]}>
               <AppText style={[styles.label, { color: colors.text }]}>Age *</AppText>
               <TextInput
-                style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor: fieldErrors.age ? colors.destructive : colors.inputBorder,
+                    color: colors.text,
+                    fontVariant: ["tabular-nums"],
+                  },
+                ]}
                 value={age}
-                onChangeText={(text) => setAge(text.replace(/[^0-9]/g, ""))}
+                onChangeText={(text) => {
+                  if (fieldErrors.age) {
+                    setFieldErrors((prev) => ({ ...prev, age: undefined }));
+                  }
+                  setAge(text.replace(/[^0-9]/g, ""));
+                }}
                 placeholder="28"
                 placeholderTextColor={colors.textMuted}
                 keyboardType="numeric"
                 maxLength={3}
               />
+              {fieldErrors.age ? (
+                <AppText style={[styles.fieldErrorText, { color: colors.destructive }]}>
+                  {fieldErrors.age}
+                </AppText>
+              ) : null}
             </View>
           </View>
 
@@ -158,8 +215,23 @@ export default function BasicsAndGoalsScreen() {
                 return (
                   <TouchableOpacity
                     key={option}
-                    style={[styles.sexButton, { backgroundColor: isSelected ? colors.primary : colors.inputBg, borderColor: isSelected ? colors.primary : colors.border }]}
-                    onPress={() => setSex(option)}
+                    style={[
+                      styles.sexButton,
+                      {
+                        backgroundColor: isSelected ? colors.primary : colors.inputBg,
+                        borderColor: isSelected
+                          ? colors.primary
+                          : fieldErrors.sex
+                            ? colors.destructive
+                            : colors.border,
+                      },
+                    ]}
+                    onPress={() => {
+                      if (fieldErrors.sex) {
+                        setFieldErrors((prev) => ({ ...prev, sex: undefined }));
+                      }
+                      setSex(option);
+                    }}
                     activeOpacity={0.75}
                     accessibilityRole="radio"
                     accessibilityState={{ selected: isSelected }}
@@ -176,6 +248,11 @@ export default function BasicsAndGoalsScreen() {
                 );
               })}
             </View>
+            {fieldErrors.sex ? (
+              <AppText style={[styles.fieldErrorText, { color: colors.destructive }]}>
+                {fieldErrors.sex}
+              </AppText>
+            ) : null}
           </View>
 
           <GoalSelectorSection
@@ -186,6 +263,31 @@ export default function BasicsAndGoalsScreen() {
             compact
           />
         </View>
+      </ScrollView>
+
+      <View
+        style={[
+          styles.footer,
+          {
+            backgroundColor: colors.background,
+            borderTopColor: colors.borderSubtle,
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ]}
+      >
+        {hasValidationErrors ? (
+          <View
+            style={[
+              styles.inlineErrorBox,
+              { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+            ]}
+          >
+            <Ionicons name="alert-circle" size={16} color={colors.destructive} />
+            <AppText style={[styles.inlineErrorText, { color: colors.destructive }]}>
+              Please complete the highlighted fields above to continue.
+            </AppText>
+          </View>
+        ) : null}
 
         <TouchableOpacity
           style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
@@ -195,7 +297,7 @@ export default function BasicsAndGoalsScreen() {
           <AppText style={[styles.primaryBtnText, { color: colors.onPrimary }]}>Continue</AppText>
           <Ionicons name="arrow-forward" size={18} color={colors.onPrimary} />
         </TouchableOpacity>
-      </ScrollView>
+      </View>
     </KeyboardAvoidingView>
   );
 }
@@ -210,15 +312,19 @@ const styles = StyleSheet.create({
   signOutBtn: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 40, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
   signOutText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
   form: { gap: 16 },
-  rowFields: { flexDirection: "row", gap: 12 },
+  rowFields: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   inputGroup: { gap: 6 },
   label: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
   fieldNote: { fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 16 },
   input: { borderWidth: 1, borderRadius: 12, minHeight: 48, paddingHorizontal: 14, paddingVertical: 12, fontFamily: FONT_FAMILY.semibold, fontSize: 16 },
+  fieldErrorText: { fontFamily: FONT_FAMILY.semibold, fontSize: 12, lineHeight: 16 },
   sexSelector: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
   sexButton: { flex: 1, minWidth: 92, minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 12 },
   sexButtonText: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
-  primaryBtn: { minHeight: 50, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 20, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 4 },
+  footer: { paddingHorizontal: 20, paddingTop: 12, borderTopWidth: 1, gap: 10 },
+  inlineErrorBox: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 9 },
+  inlineErrorText: { flex: 1, fontFamily: FONT_FAMILY.semibold, fontSize: 12.5, lineHeight: 17 },
+  primaryBtn: { minHeight: 50, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 20, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   primaryBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
 });
 

@@ -1,4 +1,3 @@
-import AccountSecurityScreen from "./(tabs)/profile/account-security";
+import AccountSecurityScreen from "./profile/account-security";
 
 export default AccountSecurityScreen;
-

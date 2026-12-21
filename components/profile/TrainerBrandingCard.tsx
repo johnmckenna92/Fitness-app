@@ -123,7 +123,7 @@ export function TrainerBrandingCard({
         <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
           <Ionicons name="ribbon-outline" size={18} color={colors.primary} />
         </View>
-        <Text style={[styles.cardTitle, { color: colors.text }]}>Assigned Coach & Protocol</Text>
+        <Text style={[styles.cardTitle, { color: colors.text }]}>Assigned Coach</Text>
         <View style={[styles.activeTag, { backgroundColor: colors.primaryMuted }]}>
           <Text style={{ color: colors.success, fontSize: 10, fontWeight: "800" }}>ACTIVE</Text>
         </View>
@@ -208,7 +208,7 @@ export function TrainerBrandingCard({
         <View style={styles.notesTitleGroup}>
           <Ionicons name="clipboard-outline" size={14} color={colors.primary} />
           <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>
-            NOTES / PROTOCOL GUIDELINES
+            COACH NOTES
           </Text>
         </View>
         <View
@@ -220,12 +220,12 @@ export function TrainerBrandingCard({
           ]}
         >
           <Ionicons name="shield-checkmark" size={10} color={colors.primaryText} />
-          <Text style={[styles.proText, { color: colors.primaryText }]}>Prescribed by Coach</Text>
+          <Text style={[styles.proText, { color: colors.primaryText }]}>Set by Coach</Text>
         </View>
       </View>
 
       <Text style={[styles.notesSubtext, { color: colors.textMuted }]}>
-        Prescribed by your coach. The system strictly adheres to these rules.
+        Advice and recipe suggestions follow these notes.
       </Text>
 
       <View

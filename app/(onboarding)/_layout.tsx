@@ -55,15 +55,16 @@ function ProgressBar() {
 export default function OnboardingLayout() {
   const { colors } = useTheme();
   const pathname = usePathname();
-  const isWeeklyTasteCheckIn = pathname.includes("taste-profile");
+  const isTasteProfile = pathname.includes("taste-profile");
+  const hideProgressBar = isTasteProfile || pathname.includes("permissions");
 
   return (
     <OnboardingProvider>
       <SafeAreaView
-        edges={["top"]}
+        edges={isTasteProfile ? [] : ["top"]}
         style={[styles.safeArea, { backgroundColor: colors.background }]}
       >
-        {!isWeeklyTasteCheckIn && <ProgressBar />}
+        {!hideProgressBar && <ProgressBar />}
         <View style={[styles.stackContainer, { backgroundColor: colors.background }]}>
           <Stack
             screenOptions={{
@@ -77,6 +78,7 @@ export default function OnboardingLayout() {
             <Stack.Screen name="dietary" />
             <Stack.Screen name="targets" />
             <Stack.Screen name="taste-profile" />
+            <Stack.Screen name="permissions" />
           </Stack>
         </View>
       </SafeAreaView>

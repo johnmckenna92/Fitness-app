@@ -1,36 +1,23 @@
 import { Share2, X } from "lucide-react-native";
-import React, { useMemo, useState } from "react";
-import { Share, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
+import React, { useRef, useState } from "react";
+import { ActivityIndicator, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
+import ViewShot from "react-native-view-shot";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 import { MonthlyReview } from "../../types/database";
-import { kgToLbs, WeightUnit } from "../../utils/conversions";
+import { shareCardImageWithCaption } from "../../utils/shareCardImage";
 import { BottomSheetModal } from "../BottomSheetModal";
 import { AppText } from "../ui/AppText";
+import {
+  MonthlyStatementShareCard,
+  ShareCardTheme,
+} from "./MonthlyStatementShareCard";
 
 interface MonthlyShareCardModalProps {
   visible: boolean;
   onClose: () => void;
   review: MonthlyReview;
   monthLabel: string;
-  weightUnit: WeightUnit;
-}
-
-function formatWeightDeltaForShare(
-  deltaKg: number | null | undefined,
-  unit: WeightUnit
-): string | null {
-  if (deltaKg === null || deltaKg === undefined || !Number.isFinite(Number(deltaKg))) {
-    return null;
-  }
-  const num = Number(deltaKg);
-  if (unit === "lbs" || unit === "st") {
-    const lbs = kgToLbs(Math.abs(num));
-    const sign = num > 0 ? "+" : num < 0 ? "-" : "";
-    return `${sign}${lbs.toFixed(1)} lbs`;
-  }
-  const sign = num > 0 ? "+" : "";
-  return `${sign}${num.toFixed(1)} kg`;
 }
 
 export function MonthlyShareCardModal({
@@ -38,40 +25,37 @@ export function MonthlyShareCardModal({
   onClose,
   review,
   monthLabel,
-  weightUnit,
 }: MonthlyShareCardModalProps) {
-  const { colors } = useTheme();
-  const [includeWeightChange, setIncludeWeightChange] = useState(false);
+  const { colors, isDark } = useTheme();
+  const [includeSummary, setIncludeSummary] = useState(false);
+  const [cardThemeOverride, setCardThemeOverride] = useState<ShareCardTheme | null>(null);
+  const cardTheme: ShareCardTheme = cardThemeOverride ?? (isDark ? "dark" : "light");
+  const [isSharing, setIsSharing] = useState(false);
+  const viewShotRef = useRef<React.ComponentRef<typeof ViewShot> | null>(null);
 
-  const weightDeltaText = useMemo(
-    () => formatWeightDeltaForShare(review.weight_delta_kg, weightUnit),
-    [review.weight_delta_kg, weightUnit]
-  );
+  const handleClose = () => {
+    setCardThemeOverride(null);
+    onClose();
+  };
 
   const handleShare = async () => {
-    const lines = [
-      `MacroStack Monthly Statement — ${monthLabel}`,
-      `On-Track Days: ${review.on_track_days} / ${review.days_logged} (${review.consistency_pct}% Consistency)`,
-      `Protein Days Hit: ${review.protein_hit_days}`,
-      `Longest Streak: ${review.longest_streak_days} days`,
-    ];
-    if (includeWeightChange && weightDeltaText) {
-      lines.push(`Weight Change: ${weightDeltaText}`);
-    }
-    lines.push("Tracked with MacroStack");
-
+    if (isSharing) return;
+    setIsSharing(true);
     try {
-      await Share.share({
-        title: `MacroStack Review — ${monthLabel}`,
-        message: lines.join("\n"),
+      const captureFn = viewShotRef.current?.capture;
+      const uri = typeof captureFn === "function" ? await captureFn() : null;
+      await shareCardImageWithCaption({
+        imageUri: uri,
+        title: `MacroStack Statement — ${monthLabel}`,
+        caption: "Tracked with MacroStack — https://macrostack.co.uk",
       });
-    } catch {
-      // User cancelled share sheet
+    } finally {
+      setIsSharing(false);
     }
   };
 
   return (
-    <BottomSheetModal visible={visible} onClose={onClose}>
+    <BottomSheetModal visible={visible} onClose={handleClose}>
       <View
         style={[
           styles.sheet,
@@ -88,7 +72,7 @@ export function MonthlyShareCardModal({
             </AppText>
           </View>
           <TouchableOpacity
-            onPress={onClose}
+            onPress={handleClose}
             activeOpacity={0.75}
             accessibilityLabel="Close share card"
             style={[
@@ -102,107 +86,90 @@ export function MonthlyShareCardModal({
 
         <View
           style={[
-            styles.previewCard,
-            { backgroundColor: colors.card, borderColor: colors.primaryBorder },
+            styles.themeToggleRow,
+            { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
           ]}
         >
-          <View style={styles.previewTop}>
-            <AppText style={[styles.brandMark, { color: colors.primaryText }]}>
-              MACROSTACK
-            </AppText>
-            <AppText style={[styles.monthText, { color: colors.textSecondary }]}>
-              {monthLabel}
-            </AppText>
-          </View>
-
-          <View style={styles.statsGrid}>
-            <View style={[styles.statBox, { backgroundColor: colors.surfaceSubtle }]}>
-              <AppText style={[styles.statLabel, { color: colors.textMuted }]}>
-                CONSISTENCY
-              </AppText>
-              <AppText style={[styles.statValue, { color: colors.primaryText }]}>
-                {review.consistency_pct}%
-              </AppText>
-            </View>
-            <View style={[styles.statBox, { backgroundColor: colors.surfaceSubtle }]}>
-              <AppText style={[styles.statLabel, { color: colors.textMuted }]}>
-                ON-TRACK DAYS
-              </AppText>
-              <AppText style={[styles.statValue, { color: colors.text }]}>
-                {review.on_track_days}/{review.days_logged}
-              </AppText>
-            </View>
-            <View style={[styles.statBox, { backgroundColor: colors.surfaceSubtle }]}>
-              <AppText style={[styles.statLabel, { color: colors.textMuted }]}>
-                PROTEIN DAYS HIT
-              </AppText>
-              <AppText style={[styles.statValue, { color: colors.text }]}>
-                {review.protein_hit_days}
-              </AppText>
-            </View>
-            <View style={[styles.statBox, { backgroundColor: colors.surfaceSubtle }]}>
-              <AppText style={[styles.statLabel, { color: colors.textMuted }]}>
-                LONGEST STREAK
-              </AppText>
-              <AppText style={[styles.statValue, { color: colors.text }]}>
-                {review.longest_streak_days}d
-              </AppText>
-            </View>
-          </View>
-          {includeWeightChange && weightDeltaText ? (
-            <View
-              style={[
-                styles.weightPill,
-                { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
-              ]}
-            >
-              <AppText style={[styles.weightPillLabel, { color: colors.textSecondary }]}>
-                Weight Change
-              </AppText>
-              <AppText style={[styles.weightPillValue, { color: colors.primaryText }]}>
-                {weightDeltaText}
-              </AppText>
-            </View>
-          ) : null}
+          {(
+            [
+              { id: "light", label: "Light" },
+              { id: "dark", label: "Obsidian" },
+            ] as const
+          ).map((opt) => {
+            const active = cardTheme === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                onPress={() => setCardThemeOverride(opt.id)}
+                activeOpacity={0.8}
+                style={[
+                  styles.themeToggleBtn,
+                  active && { backgroundColor: colors.primary },
+                ]}
+              >
+                <AppText
+                  style={[
+                    styles.themeToggleText,
+                    { color: active ? colors.onPrimary : colors.textSecondary },
+                  ]}
+                >
+                  {opt.label}
+                </AppText>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
-        {weightDeltaText ? (
-          <View
-            style={[
-              styles.toggleRow,
-              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
-            ]}
-          >
-            <View style={{ flex: 1 }}>
-              <AppText style={[styles.toggleTitle, { color: colors.text }]}>
-                Include weight change
-              </AppText>
-              <AppText style={[styles.toggleSub, { color: colors.textMuted }]}>
-                Photos are always excluded from shared cards.
-              </AppText>
-            </View>
-            <Switch
-              value={includeWeightChange}
-              onValueChange={setIncludeWeightChange}
-              trackColor={{ false: colors.border, true: colors.primary }}
-              thumbColor={colors.onPrimary}
-            />
+        <ViewShot
+          ref={viewShotRef}
+          options={{ format: "png", quality: 1, result: "tmpfile" }}
+        >
+          <MonthlyStatementShareCard
+            review={review}
+            monthLabel={monthLabel}
+            includeSummary={includeSummary}
+            cardTheme={cardTheme}
+          />
+        </ViewShot>
+
+        <View
+          style={[
+            styles.toggleRow,
+            { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+          ]}
+        >
+          <View style={{ flex: 1 }}>
+            <AppText style={[styles.toggleTitle, { color: colors.text }]}>
+              Include Summary
+            </AppText>
+            <AppText style={[styles.toggleSub, { color: colors.textMuted }]}>
+              Macro, consistency &amp; training only. Weight, measurements &amp; photos are always excluded.
+            </AppText>
           </View>
-        ) : (
-          <AppText style={[styles.privacyNote, { color: colors.textMuted }]}>
-            Stats-only statement. Progress photos are never included.
-          </AppText>
-        )}
+          <Switch
+            value={includeSummary}
+            onValueChange={setIncludeSummary}
+            trackColor={{ false: colors.border, true: colors.primary }}
+            thumbColor={colors.onPrimary}
+          />
+        </View>
 
         <TouchableOpacity
           activeOpacity={0.85}
+          disabled={isSharing}
           onPress={() => void handleShare()}
-          style={[styles.shareBtn, { backgroundColor: colors.primary }]}
+          style={[styles.shareBtn, { backgroundColor: colors.primary, opacity: isSharing ? 0.7 : 1 }]}
         >
-          <Share2 size={17} color={colors.onPrimary} />
-          <AppText style={[styles.shareBtnText, { color: colors.onPrimary }]}>
-            Share Statement
-          </AppText>
+          {isSharing ? (
+            <ActivityIndicator size="small" color={colors.onPrimary} />
+          ) : (
+            <>
+              <Share2 size={17} color={colors.onPrimary} />
+              <AppText style={[styles.shareBtnText, { color: colors.onPrimary }]}>
+                Share Statement
+              </AppText>
+            </>
+          )}
         </TouchableOpacity>
       </View>
     </BottomSheetModal>
@@ -235,53 +202,22 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  previewCard: {
-    borderRadius: 18,
+  themeToggleRow: {
+    flexDirection: "row",
+    borderRadius: 10,
     borderWidth: 1,
-    padding: 16,
-    gap: 12,
+    padding: 3,
+    gap: 4,
   },
-  previewTop: {
-    flexDirection: "row",
-    flexWrap: "wrap",
+  themeToggleBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 8,
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 6,
   },
-  brandMark: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12, letterSpacing: 1 },
-  monthText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
-  statsGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  statBox: {
-    flexBasis: "47%",
-    flexGrow: 1,
-    borderRadius: 12,
-    padding: 12,
-    gap: 3,
-  },
-  statLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.5 },
-  statValue: {
-    fontFamily: FONT_FAMILY.extrabold,
-    fontSize: 18,
-    fontVariant: ["tabular-nums"],
-  },
-  weightPill: {
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  weightPillLabel: { fontFamily: FONT_FAMILY.semibold, fontSize: 13 },
-  weightPillValue: {
-    fontFamily: FONT_FAMILY.extrabold,
-    fontSize: 14,
-    fontVariant: ["tabular-nums"],
+  themeToggleText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
   },
   toggleRow: {
     borderRadius: 14,

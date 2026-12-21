@@ -136,7 +136,7 @@ export function PermissionsAndAlertsCard({
               <Ionicons name={Platform.OS === "ios" ? "heart-outline" : "fitness-outline"} size={17} color={colors.primary} />
               <Text style={[styles.wearableTitle, { color: colors.text }]}>{wearablePlatformName}</Text>
             </View>
-            <Text style={[styles.wearableSub, { color: colors.textMuted }]}>Daily step count & adherence tracking</Text>
+            <Text style={[styles.wearableSub, { color: colors.textMuted }]}>Daily steps &amp; consistency tracking</Text>
           </View>
 
           <View style={[styles.statusBadge, {

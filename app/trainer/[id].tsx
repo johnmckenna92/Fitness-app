@@ -290,7 +290,7 @@ export default function TrainerBioScreen() {
 
           <TouchableOpacity
             style={[styles.chatBtn, { backgroundColor: colors.primary }]}
-            onPress={() => router.replace("/(tabs)/profile/my-coach" as any)}
+            onPress={() => router.replace("/profile/my-coach" as any)}
             activeOpacity={0.8}
           >
             <Ionicons

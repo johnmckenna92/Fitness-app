@@ -1,6 +1,18 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { ChecklistSection } from "../types/database";
+import {
+  enqueueOfflineMutation,
+  generateClientMutationId,
+  getOfflineReadCache,
+  getUkTodayIsoDate,
+  setOfflineReadCache,
+} from "./offlineStore";
+import {
+  flushOfflineQueue,
+  isNetworkOrTimeoutError,
+  notifyOfflineQueueChanged,
+} from "./offlineSyncEngine";
 
 export const SHOPPING_RAW_STORAGE_PREFIX = "@shopping_list_raw_";
 export const SHOPPING_CHECKLIST_STORAGE_PREFIX = "@shopping_list_local_cache_";
@@ -202,6 +214,14 @@ export async function loadShoppingList(userId?: string): Promise<{
     if (rawVal) localRaw = JSON.parse(rawVal);
     const secVal = await AsyncStorage.getItem(getChecklistStorageKey(userId));
     if (secVal) localSections = JSON.parse(secVal);
+    const cached = await getOfflineReadCache<{
+      rawIngredients: string[];
+      sections: ChecklistSection[];
+    }>(userId, "shopping_list");
+    if (localRaw.length === 0 && localSections.length === 0 && cached) {
+      localRaw = Array.isArray(cached.rawIngredients) ? cached.rawIngredients : [];
+      localSections = Array.isArray(cached.sections) ? cached.sections : [];
+    }
   } catch (err) {
     console.warn("[shoppingListService] Local read error:", err);
   }
@@ -228,6 +248,10 @@ export async function loadShoppingList(userId?: string): Promise<{
           getChecklistStorageKey(userId),
           JSON.stringify(cloudSections)
         );
+        void setOfflineReadCache(userId, "shopping_list", {
+          rawIngredients: cloudRaw,
+          sections: cloudSections,
+        });
         return {
           rawIngredients: cloudRaw,
           sections: cloudSections,
@@ -247,7 +271,7 @@ export async function loadShoppingList(userId?: string): Promise<{
 
 /**
  * Saves shopping list changes.
- * Updates local AsyncStorage synchronously, then asynchronously syncs to Supabase.
+ * Updates local AsyncStorage + SQLite read cache immediately, then syncs or queues safely.
  */
 export async function saveShoppingList(
   rawIngredients: string[],
@@ -263,6 +287,10 @@ export async function saveShoppingList(
       getChecklistStorageKey(userId),
       JSON.stringify(sections)
     );
+    await setOfflineReadCache(userId, "shopping_list", {
+      rawIngredients,
+      sections,
+    });
   } catch (err) {
     console.warn("[shoppingListService] Local save failure:", err);
   }
@@ -272,14 +300,16 @@ export async function saveShoppingList(
   const totalItems = allItems.length;
   const checkedItems = allItems.filter((it) => it.checked).length;
   const adherenceRate = totalItems > 0 ? Number(((checkedItems / totalItems) * 100).toFixed(2)) : 0;
+  const mutationId = generateClientMutationId();
+  const clientUpdatedAt = new Date().toISOString();
 
-  // 3. Debounced upsert to Supabase (cancelled cleanly on clearShop / signOut)
+  // 3. Debounced upsert to Supabase; enqueue in SQLite if offline/network error
   cancelPendingShoppingListSync();
   pendingCloudSyncTimer = setTimeout(() => {
     pendingCloudSyncTimer = null;
     void (async () => {
       try {
-        await supabase.from("shopping_lists").upsert(
+        const { error } = await supabase.from("shopping_lists").upsert(
           {
             user_id: userId,
             raw_ingredients: rawIngredients,
@@ -287,12 +317,33 @@ export async function saveShoppingList(
             total_items: totalItems,
             checked_items: checkedItems,
             adherence_rate: adherenceRate,
-            updated_at: new Date().toISOString(),
-          },
+            client_mutation_id: mutationId,
+            client_updated_at: clientUpdatedAt,
+            updated_at: clientUpdatedAt,
+          } as any,
           { onConflict: "user_id" }
         );
+        if (error) {
+          throw error;
+        }
+        void flushOfflineQueue(userId);
       } catch (err) {
-        console.warn("[shoppingListService] Cloud upsert skipped/failed:", err);
+        if (isNetworkOrTimeoutError(err)) {
+          await enqueueOfflineMutation({
+            userId,
+            entityType: "shopping_list",
+            operation: "upsert",
+            capturedDateUk: getUkTodayIsoDate(),
+            clientMutationId: mutationId,
+            payload: {
+              raw_ingredients: rawIngredients,
+              sections,
+              total_items: totalItems,
+              checked_items: checkedItems,
+            },
+          });
+          notifyOfflineQueueChanged();
+        }
       }
     })();
   }, 600);

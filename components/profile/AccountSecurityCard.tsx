@@ -9,7 +9,7 @@ interface AccountSecurityCardProps {
 }
 
 export function AccountSecurityCard(_props: AccountSecurityCardProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -25,7 +25,7 @@ export function AccountSecurityCard(_props: AccountSecurityCardProps) {
       {/* Nested Account Security Settings */}
       <TouchableOpacity
         style={[styles.securityLinkBtn, { borderColor: colors.borderSubtle }]}
-        onPress={() => router.push("/(tabs)/profile/account-security" as any)}
+        onPress={() => router.push("/profile/account-security" as any)}
         activeOpacity={0.7}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

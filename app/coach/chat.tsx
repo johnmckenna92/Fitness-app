@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   FlatList,
   Keyboard,
@@ -22,7 +23,9 @@ import { FormattedMarkdown } from "../../components/FormattedMarkdown";
 import { ConsentDisclosureModal } from "../../components/health/ConsentDisclosureModal";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { isActiveTrainerLinkedProfile, useAuth } from "../../ctx/AuthContext";
+import { useSystemStatus } from "../../ctx/SystemStatusContext";
 import { useTheme } from "../../ctx/ThemeContext";
+import { AutomationPausedBanner } from "../../components/maintenance/AutomationPausedBanner";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { supabase } from "../../lib/supabase";
@@ -36,9 +39,12 @@ export type CoachResponseMode = "short" | "detailed";
 
 export interface ChatMessage {
   id: string;
+  dbId?: string | null;
   role: "user" | "assistant" | "model";
   content: string;
   created_at?: string;
+  responseMode?: CoachResponseMode;
+  expanded?: boolean;
 }
 
 interface ChatSessionSummary {
@@ -84,7 +90,8 @@ const WELCOME_MESSAGE: ChatMessage = {
 export default function CoachChatScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { profile, refreshProfile } = useAuth();
+  const { profile, refreshProfile, isOfflineMode } = useAuth();
+  const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
   const { colors } = useTheme();
   const { hasFeature } = useEntitlements();
   const { effectiveTargets, isTrainingDay } = useDailyBlueprint();
@@ -105,8 +112,6 @@ export default function CoachChatScreen() {
   const stepGoal = profile?.step_goal ?? 10000;
   const kcalDelta = Math.round(effectiveTargets.calories - todayConsumed.calories);
   const proteinDelta = Math.round(effectiveTargets.protein - todayConsumed.protein);
-  const displayRemainingKcal = Math.max(0, kcalDelta);
-  const displayRemainingProtein = Math.max(0, proteinDelta);
   const healthConnected = healthSyncStatus === "synced" || localSteps > 0;
 
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -186,6 +191,7 @@ export default function CoachChatScreen() {
           setMessages(
             historyMsgs.map((m) => ({
               id: m.id,
+              dbId: m.id,
               role: m.role as "user" | "assistant" | "model",
               content: m.content,
               created_at: m.created_at ?? undefined,
@@ -194,9 +200,9 @@ export default function CoachChatScreen() {
         } else {
           setMessages([WELCOME_MESSAGE]);
         }
-      } catch (err: any) {
+      } catch {
         if (activeSessionRef.current !== targetSessionId) return;
-        showAppAlert("Error", err?.message || "Failed to load chat session.");
+        showAppAlert("Could Not Load Chat", "Unable to load this chat session right now.");
       } finally {
         if (activeSessionRef.current === targetSessionId) {
           setIsLoadingHistory(false);
@@ -254,9 +260,9 @@ export default function CoachChatScreen() {
           setMessages([WELCOME_MESSAGE]);
           setIsLoadingHistory(false);
         }
-      } catch (err: any) {
+      } catch {
         if (!isMounted) return;
-        showAppAlert("Error", err?.message || "Failed to load coaching history.");
+        showAppAlert("Could Not Load Chat", "Unable to load coaching history right now.");
         setIsLoadingHistory(false);
       }
     };
@@ -304,7 +310,7 @@ export default function CoachChatScreen() {
   const handleSendMessage = useCallback(
     async (overrideText?: string) => {
       const trimmed = (overrideText ?? inputText).trim();
-      if (!trimmed || isSending || !userId || !hasCoachAccess) return;
+      if (!trimmed || isSending || !userId || !hasCoachAccess || systemStatus.ai_paused) return;
 
       if (!overrideText) {
         setInputText("");
@@ -388,9 +394,12 @@ export default function CoachChatScreen() {
         }
 
         const aiMsg: ChatMessage = {
-          id: `ai-${Date.now()}`,
+          id: data?.assistant_message_id || `ai-${Date.now()}`,
+          dbId: data?.assistant_message_id ?? null,
           role: "assistant",
           content: aiText,
+          responseMode,
+          expanded: responseMode === "detailed",
         };
 
         setMessages((prev) => [...prev, aiMsg]);
@@ -406,6 +415,17 @@ export default function CoachChatScreen() {
           console.warn("[coach/chat] Guardrail response:", err?.status, err?.message);
         } else {
           console.error("MacroStack Coach invocation failed:", err);
+        }
+
+        if (
+          err instanceof EdgeFunctionError &&
+          err.status === 503 &&
+          err.code === "MAINTENANCE_PAUSED"
+        ) {
+          markAiPausedLocally();
+          setMessages((prev) => prev.filter((m) => m.id !== tempUserId));
+          setInputText(trimmed);
+          return;
         }
 
         const fallbackText =
@@ -438,6 +458,8 @@ export default function CoachChatScreen() {
       dailyStepsByDate,
       responseMode,
       scrollToBottom,
+      systemStatus.ai_paused,
+      markAiPausedLocally,
     ]
   );
 
@@ -481,6 +503,186 @@ export default function CoachChatScreen() {
     enhancedEnabled,
   ]);
 
+  const [reduceMotion, setReduceMotion] = useState(false);
+  const [previewStage, setPreviewStage] = useState<"typing" | "streaming" | "done">("typing");
+  const [previewChars, setPreviewChars] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (active) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const previewRemainingKcal = kcalDelta > 0 ? kcalDelta : 520;
+  const previewRemainingProtein = proteinDelta > 0 ? proteinDelta : 48;
+  const previewSteps = localSteps > 0 ? localSteps : 7420;
+
+  const previewShortContent = useMemo(
+    () =>
+      `With ${previewRemainingKcal.toLocaleString("en-GB")} kcal, ${previewRemainingProtein}g protein left and ${previewSteps.toLocaleString("en-GB")} steps today, grab a Tesco Chargrilled Chicken Breast Pack (160g) with 125g microwave wholegrain rice and 150g Skyr yoghurt (460 kcal, 52g protein). That keeps you inside your calorie ceiling while hitting protein for overnight recovery.`,
+    [previewRemainingKcal, previewRemainingProtein, previewSteps]
+  );
+
+  const previewDetailedContent = useMemo(
+    () =>
+      `Evening Supper Strategy (${previewRemainingKcal.toLocaleString("en-GB")} kcal · ${previewRemainingProtein}g P left · ${previewSteps.toLocaleString("en-GB")} steps)\n\n` +
+      `1. Tesco Grab-and-Go (Zero Prep)\n` +
+      `• Chargrilled Chicken Slices (160g) + 125g wholegrain rice + 150g natural Skyr — 460 kcal · 52g P · 41g C · 6g F\n\n` +
+      `2. Quick 10-Min Cook\n` +
+      `• Lemon & Herb Chicken Pitta: 180g grilled chicken breast, 1 wholemeal pitta (60g), 40g 0% Greek yoghurt, cucumber & rocket — 445 kcal · 49g P · 42g C · 7g F`,
+    [previewRemainingKcal, previewRemainingProtein, previewSteps]
+  );
+
+  const activePreviewReply =
+    responseMode === "detailed" ? previewDetailedContent : previewShortContent;
+
+  useEffect(() => {
+    if (hasCoachAccess) return;
+    let streamTimer: ReturnType<typeof setInterval> | null = null;
+
+    if (reduceMotion) {
+      const doneTimer = setTimeout(() => {
+        setPreviewStage("done");
+        setPreviewChars(activePreviewReply.length);
+      }, 0);
+      return () => clearTimeout(doneTimer);
+    }
+
+    const resetTimer = setTimeout(() => {
+      setPreviewStage("typing");
+      setPreviewChars(0);
+    }, 0);
+
+    const typingTimer = setTimeout(() => {
+      setPreviewStage("streaming");
+      const total = activePreviewReply.length;
+      const stepSize = Math.max(4, Math.ceil(total / 26));
+      let cursor = 0;
+      streamTimer = setInterval(() => {
+        cursor = Math.min(total, cursor + stepSize);
+        setPreviewChars(cursor);
+        if (cursor >= total && streamTimer) {
+          clearInterval(streamTimer);
+          streamTimer = null;
+          setPreviewStage("done");
+        }
+      }, 45);
+    }, 500);
+
+    return () => {
+      clearTimeout(resetTimer);
+      clearTimeout(typingTimer);
+      if (streamTimer) clearInterval(streamTimer);
+    };
+  }, [hasCoachAccess, reduceMotion, activePreviewReply]);
+
+  const handleExpandReply = useCallback(
+    async (targetMsg: ChatMessage) => {
+      if (!targetMsg.dbId || !sessionId || !userId || isSending || systemStatus.ai_paused) {
+        return;
+      }
+      const currentReqId = ++requestIdRef.current;
+      const targetSessionId = sessionId;
+      setIsSending(true);
+      scrollToBottom(true);
+
+      try {
+        const localDate = getLocalDateString();
+        const enhancedContext = enhancedEnabled
+          ? await buildLocalHealthRagSnapshot(userId, stepGoal, {
+              todaySteps: localSteps,
+              dailyStepsByDate,
+            })
+          : undefined;
+
+        const { data, error } = await supabase.functions.invoke("ai-coach-chat", {
+          body: {
+            session_id: targetSessionId,
+            expand_message_id: targetMsg.dbId,
+            responseMode: "detailed",
+            local_date: localDate,
+            timezone_offset_minutes: new Date().getTimezoneOffset(),
+            ...(enhancedContext ? { enhanced_context: enhancedContext } : {}),
+          },
+        });
+
+        if (error) {
+          const parsed = await parseEdgeFunctionError(error);
+          throw new EdgeFunctionError(parsed);
+        }
+        if (data?.error) {
+          throw new Error(data.error);
+        }
+
+        const aiText = data?.response || data?.reply || data?.message;
+        if (!aiText) {
+          throw new Error("Empty response");
+        }
+
+        if (requestIdRef.current !== currentReqId || activeSessionRef.current !== targetSessionId) {
+          return;
+        }
+
+        setMessages((prev) => [
+          ...prev.map((m) => (m.id === targetMsg.id ? { ...m, expanded: true } : m)),
+          {
+            id: data?.assistant_message_id || `ai-${Date.now()}`,
+            dbId: data?.assistant_message_id ?? null,
+            role: "assistant",
+            content: aiText,
+            responseMode: "detailed",
+            expanded: true,
+          },
+        ]);
+        scrollToBottom(true);
+        triggerHaptic("light");
+      } catch (err: any) {
+        if (requestIdRef.current !== currentReqId || activeSessionRef.current !== targetSessionId) {
+          return;
+        }
+        if (
+          err instanceof EdgeFunctionError &&
+          err.status === 503 &&
+          err.code === "MAINTENANCE_PAUSED"
+        ) {
+          markAiPausedLocally();
+          return;
+        }
+        const fallbackText =
+          err instanceof EdgeFunctionError
+            ? err.message
+            : "Something went wrong. Please try again.";
+        setMessages((prev) => [
+          ...prev,
+          { id: `ai-err-${Date.now()}`, role: "assistant", content: fallbackText },
+        ]);
+        scrollToBottom(true);
+      } finally {
+        if (requestIdRef.current === currentReqId) {
+          setIsSending(false);
+        }
+      }
+    },
+    [
+      sessionId,
+      userId,
+      isSending,
+      systemStatus.ai_paused,
+      scrollToBottom,
+      enhancedEnabled,
+      stepGoal,
+      localSteps,
+      dailyStepsByDate,
+      markAiPausedLocally,
+    ]
+  );
+
   if (!profile) {
     return (
       <View
@@ -508,20 +710,19 @@ export default function CoachChatScreen() {
     await refreshProfile();
   };
 
-  const previewShortContent = `With **${displayRemainingKcal} kcal** and **${displayRemainingProtein}g protein** remaining today, grab a **Tesco Chargrilled Chicken Breast Pack (160g)** with **125g microwave wholegrain rice** and **150g Skyr yoghurt** for **460 kcal** and **52g protein**. That keeps you comfortably inside your calorie ceiling while hitting protein for overnight recovery.`;
-
-  const previewDetailedContent = `### Evening Supper Strategy (${displayRemainingKcal} kcal · ${displayRemainingProtein}g Protein Left)\n\nOn a **${isTrainingDay ? "training" : "rest"} day**, prioritising a lean, high-protein supper supports recovery without overshooting your fat ceiling.\n\n**1. Quick UK Prep (10 mins)**\n- **Lemon & Herb Chicken Pitta**: 180g grilled chicken breast, 1 wholemeal pitta (60g), 40g 0% Greek yoghurt, cucumber & rocket — **445 kcal · 49g P · 42g C · 7g F**\n\n**2. UK Supermarket Grab-and-Go**\n- **Chargrilled Chicken Slices (160g)** + **125g wholegrain rice** + **150g natural Skyr** — **460 kcal · 52g P · 41g C · 6g F**`;
-
   const previewMessages: ChatMessage[] = [
     {
       id: "preview-user",
       role: "user",
-      content: `I have ${displayRemainingKcal} kcal and ${displayRemainingProtein}g protein left for supper today. What can I grab from Tesco or cook in 10 minutes?`,
+      content: "I'm going to Tesco, what should I have for supper?",
     },
     {
       id: "preview-assistant",
       role: "assistant",
-      content: responseMode === "detailed" ? previewDetailedContent : previewShortContent,
+      content:
+        previewStage === "typing"
+          ? "..."
+          : activePreviewReply.slice(0, previewStage === "done" ? activePreviewReply.length : previewChars),
     },
   ];
 
@@ -530,33 +731,81 @@ export default function CoachChatScreen() {
     messages.length === 1 &&
     messages[0]?.id === WELCOME_MESSAGE.id;
 
+  const lastMessageId = messages[messages.length - 1]?.id;
+
   const renderItem = ({ item }: { item: ChatMessage }) => {
     const isUser = item.role === "user";
+    const isPreviewAssistant = !hasCoachAccess && item.id === "preview-assistant";
+    const showExpand =
+      hasCoachAccess &&
+      !isUser &&
+      !isSending &&
+      item.id === lastMessageId &&
+      item.responseMode === "short" &&
+      !item.expanded &&
+      Boolean(item.dbId);
 
     return (
       <View style={[styles.messageRow, isUser ? styles.userRow : styles.assistantRow]}>
-        <View
-          style={[
-            styles.messageBubble,
-            isUser
-              ? [styles.userBubble, { backgroundColor: colors.primary }]
-              : [styles.assistantBubble, { backgroundColor: colors.card, borderColor: colors.cardBorder }],
-          ]}
-        >
-          {!isUser && (
-            <View style={styles.assistantLabelRow}>
-              <View style={[styles.coachDot, { backgroundColor: colors.primarySoft }]}>
-                <Ionicons name="shield-checkmark" size={11} color={colors.primaryText} />
+        <View style={{ maxWidth: isUser ? "82%" : "92%", alignItems: isUser ? "flex-end" : "flex-start" }}>
+          <View
+            style={[
+              styles.messageBubble,
+              isUser
+                ? [styles.userBubble, { backgroundColor: colors.primary, maxWidth: "100%" }]
+                : [styles.assistantBubble, { backgroundColor: colors.card, borderColor: colors.cardBorder, maxWidth: "100%" }],
+            ]}
+          >
+            {!isUser && (
+              <View style={styles.assistantLabelRow}>
+                <View style={[styles.coachDot, { backgroundColor: colors.primarySoft }]}>
+                  <Ionicons name="shield-checkmark" size={11} color={colors.primaryText} />
+                </View>
+                <Text style={[styles.assistantLabel, { color: colors.primaryText }]}>
+                  MacroStack Coach
+                </Text>
               </View>
-              <Text style={[styles.assistantLabel, { color: colors.primaryText }]}>
-                MacroStack Coach
+            )}
+            {isUser ? (
+              <Text style={[styles.userText, { color: colors.onPrimary }]}>{item.content}</Text>
+            ) : isPreviewAssistant ? (
+              <View style={{ gap: 8 }}>
+                {previewStage === "typing" ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 }}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={[styles.typingText, { color: colors.textSecondary, marginLeft: 0 }]}>
+                      Checking your macros...
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={[styles.previewBodyText, { color: colors.text }]}>
+                    {item.content}
+                  </Text>
+                )}
+                {responseMode === "short" && previewStage === "done" && (
+                  <Text style={[styles.previewHintText, { color: colors.textMuted }]}>
+                    Tap Detailed for a fuller breakdown
+                  </Text>
+                )}
+              </View>
+            ) : (
+              <FormattedMarkdown compact>{item.content}</FormattedMarkdown>
+            )}
+          </View>
+
+          {showExpand && (
+            <TouchableOpacity
+              onPress={() => void handleExpandReply(item)}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              accessibilityLabel="Expand this reply"
+              style={styles.inlineExpandBtn}
+            >
+              <Ionicons name="expand-outline" size={13} color={colors.primaryText} />
+              <Text style={[styles.inlineExpandText, { color: colors.primaryText }]}>
+                Expand
               </Text>
-            </View>
-          )}
-          {isUser ? (
-            <Text style={[styles.userText, { color: colors.onPrimary }]}>{item.content}</Text>
-          ) : (
-            <FormattedMarkdown compact>{item.content}</FormattedMarkdown>
+            </TouchableOpacity>
           )}
         </View>
       </View>
@@ -718,50 +967,57 @@ export default function CoachChatScreen() {
         </View>
 
         <View style={styles.headerRowControls}>
-          <View
-            accessibilityRole="radiogroup"
-            accessibilityLabel="Response length"
-            style={[
-              styles.segmentedWrap,
-              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
-            ]}
-          >
-            <TouchableOpacity
-              accessibilityRole="radio"
-              accessibilityState={{ selected: responseMode === "short" }}
-              onPress={() => handleSelectResponseMode("short")}
-              activeOpacity={0.85}
-              hitSlop={{ top: 6, bottom: 6, left: 4, right: 2 }}
-              style={[styles.segmentBtn, responseMode === "short" && { backgroundColor: colors.primary }]}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Response length"
+              style={[
+                styles.segmentedWrap,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+              ]}
             >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.segmentText,
-                  { color: responseMode === "short" ? colors.onPrimary : colors.textSecondary },
-                ]}
+              <TouchableOpacity
+                accessibilityRole="radio"
+                accessibilityState={{ selected: responseMode === "short" }}
+                onPress={() => handleSelectResponseMode("short")}
+                activeOpacity={0.85}
+                hitSlop={{ top: 6, bottom: 6, left: 4, right: 2 }}
+                style={[styles.segmentBtn, responseMode === "short" && { backgroundColor: colors.primary }]}
               >
-                Short
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              accessibilityRole="radio"
-              accessibilityState={{ selected: responseMode === "detailed" }}
-              onPress={() => handleSelectResponseMode("detailed")}
-              activeOpacity={0.85}
-              hitSlop={{ top: 6, bottom: 6, left: 2, right: 4 }}
-              style={[styles.segmentBtn, responseMode === "detailed" && { backgroundColor: colors.primary }]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.segmentText,
-                  { color: responseMode === "detailed" ? colors.onPrimary : colors.textSecondary },
-                ]}
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.segmentText,
+                    { color: responseMode === "short" ? colors.onPrimary : colors.textSecondary },
+                  ]}
+                >
+                  Short
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                accessibilityRole="radio"
+                accessibilityState={{ selected: responseMode === "detailed" }}
+                onPress={() => handleSelectResponseMode("detailed")}
+                activeOpacity={0.85}
+                hitSlop={{ top: 6, bottom: 6, left: 2, right: 4 }}
+                style={[styles.segmentBtn, responseMode === "detailed" && { backgroundColor: colors.primary }]}
               >
-                Detailed
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.segmentText,
+                    { color: responseMode === "detailed" ? colors.onPrimary : colors.textSecondary },
+                  ]}
+                >
+                  Detailed
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {hasCoachAccess && (
+              <Text style={[styles.modeCaption, { color: colors.textMuted }]}>
+                Applies to next reply
               </Text>
-            </TouchableOpacity>
+            )}
           </View>
 
           {hasCoachAccess && (
@@ -944,7 +1200,7 @@ export default function CoachChatScreen() {
           >
             <Ionicons name="lock-closed-outline" size={16} color={colors.textSecondary} />
             <Text style={[styles.coachLockedText, { color: colors.textSecondary }]}>
-              MacroStack Coach is not currently active on your account. Message your coach directly in Coach Hub.
+              MacroStack Coach is not currently active on your account. Contact your coach in Coach Hub.
             </Text>
           </View>
         </View>
@@ -959,42 +1215,72 @@ export default function CoachChatScreen() {
             },
           ]}
         >
-          <TextInput
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.inputBg,
-                borderColor: colors.inputBorder,
-                color: colors.text,
-              },
-            ]}
-            placeholder="Ask about macros, meals or swaps..."
-            placeholderTextColor={colors.textMuted}
-            value={inputText}
-            onChangeText={setInputText}
-            multiline
-            maxLength={1000}
-            editable={!isSending}
-          />
-          <TouchableOpacity
-            style={[
-              styles.sendButton,
-              { backgroundColor: inputText.trim() && !isSending ? colors.primary : colors.border },
-            ]}
-            onPress={() => {
-              void handleSendMessage();
-            }}
-            disabled={!inputText.trim() || isSending}
-            activeOpacity={0.8}
-            accessibilityLabel="Send message"
-            accessibilityRole="button"
-          >
-            {isSending ? (
-              <ActivityIndicator size="small" color={colors.onPrimary} />
-            ) : (
-              <Ionicons name="arrow-up" size={20} color={colors.onPrimary} />
-            )}
-          </TouchableOpacity>
+          {systemStatus.ai_paused && (
+            <View style={{ width: "100%", marginBottom: 4 }}>
+              <AutomationPausedBanner />
+            </View>
+          )}
+          {!systemStatus.ai_paused && isOfflineMode && (
+            <View
+              style={{
+                width: "100%",
+                marginBottom: 6,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: colors.borderSubtle,
+                backgroundColor: colors.surfaceSubtle,
+              }}
+            >
+              <Text style={{ fontFamily: FONT_FAMILY.medium, fontSize: 12, color: colors.textSecondary }}>
+                You are offline. Reconnect to send new messages to MacroStack Coach.
+              </Text>
+            </View>
+          )}
+          <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 10, width: "100%" }}>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  backgroundColor: colors.inputBg,
+                  borderColor: colors.inputBorder,
+                  color: colors.text,
+                },
+              ]}
+              placeholder="Ask about macros, meals or swaps..."
+              placeholderTextColor={colors.textMuted}
+              value={inputText}
+              onChangeText={setInputText}
+              multiline
+              maxLength={1000}
+              editable={!isSending && !systemStatus.ai_paused}
+            />
+            <TouchableOpacity
+              style={[
+                styles.sendButton,
+                {
+                  backgroundColor:
+                    inputText.trim() && !isSending && !systemStatus.ai_paused
+                      ? colors.primary
+                      : colors.border,
+                },
+              ]}
+              onPress={() => {
+                void handleSendMessage();
+              }}
+              disabled={!inputText.trim() || isSending || systemStatus.ai_paused}
+              activeOpacity={0.8}
+              accessibilityLabel="Send message"
+              accessibilityRole="button"
+            >
+              {isSending ? (
+                <ActivityIndicator size="small" color={colors.onPrimary} />
+              ) : (
+                <Ionicons name="arrow-up" size={20} color={colors.onPrimary} />
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
       )}
 
@@ -1160,6 +1446,18 @@ const styles = StyleSheet.create({
   coachDot: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   assistantLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.3 },
   userText: { fontFamily: FONT_FAMILY.medium, fontSize: 15, lineHeight: 21 },
+  previewBodyText: { fontFamily: FONT_FAMILY.regular, fontSize: 14, lineHeight: 20 },
+  previewHintText: { fontFamily: FONT_FAMILY.medium, fontSize: 11.5 },
+  inlineExpandBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    marginTop: 2,
+  },
+  inlineExpandText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+  modeCaption: { fontFamily: FONT_FAMILY.medium, fontSize: 11 },
   typingBubble: { flexDirection: "row", alignItems: "center", paddingVertical: 12 },
   typingText: { marginLeft: 8, fontFamily: FONT_FAMILY.medium, fontSize: 13 },
   welcomePillsWrap: { marginTop: 4, marginBottom: 12, gap: 8 },
@@ -1172,8 +1470,8 @@ const styles = StyleSheet.create({
   dockedPill: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
   dockedPillText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   inputContainer: {
-    flexDirection: "row",
-    alignItems: "flex-end",
+    flexDirection: "column",
+    alignItems: "stretch",
     paddingHorizontal: 14,
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,

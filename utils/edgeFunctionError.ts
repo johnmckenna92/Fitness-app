@@ -1,17 +1,20 @@
 export interface ParsedEdgeFunctionError {
   status: number | null;
+  code?: string;
   message: string;
   isExpectedGuard: boolean;
 }
 
 export class EdgeFunctionError extends Error {
   status: number | null;
+  code?: string;
   isExpectedGuard: boolean;
 
   constructor(parsed: ParsedEdgeFunctionError) {
     super(parsed.message);
     this.name = "EdgeFunctionError";
     this.status = parsed.status;
+    this.code = parsed.code;
     this.isExpectedGuard = parsed.isExpectedGuard;
   }
 }
@@ -90,9 +93,15 @@ export async function parseEdgeFunctionError(
         ? parsedBody.message
         : rawText;
 
+  const serverCode =
+    typeof parsedBody?.code === "string" && parsedBody.code.trim().length > 0
+      ? parsedBody.code.trim()
+      : undefined;
+
   if (status === 503) {
     return {
       status,
+      code: serverCode,
       message: MAINTENANCE_MESSAGE,
       isExpectedGuard: true,
     };

@@ -64,7 +64,9 @@ export function CrossfadeJourneyPlayer({
   const [selectedAngle, setSelectedAngle] = useState<ProgressPhotoAngle>("front");
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<PlaybackSpeed>(1);
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const [layerBaseIndex, setLayerBaseIndex] = useState(0);
+  const [displayIndex, setDisplayIndex] = useState(0);
+  const [isAtEnd, setIsAtEnd] = useState(false);
 
   const frames = useMemo(() => {
     return photos
@@ -77,9 +79,10 @@ export function CrossfadeJourneyPlayer({
       });
   }, [photos, selectedAngle, signedUrls]);
 
-  const safeIndex = frames.length > 0 ? Math.min(currentIndex, frames.length - 1) : 0;
+  const safeLayerBase = frames.length > 1 ? Math.min(layerBaseIndex, frames.length - 2) : 0;
+  const safeDisplayIndex = frames.length > 0 ? Math.min(displayIndex, frames.length - 1) : 0;
   const maxPos = Math.max(1, frames.length - 1);
-  const nextIndex = frames.length > 1 ? Math.min(safeIndex + 1, frames.length - 1) : safeIndex;
+  const nextIndex = frames.length > 1 ? Math.min(safeLayerBase + 1, frames.length - 1) : safeLayerBase;
 
   const timelinePos = useSharedValue(0);
   const scrubTrackWidth = useSharedValue(240);
@@ -88,7 +91,9 @@ export function CrossfadeJourneyPlayer({
     (nextAngle: ProgressPhotoAngle) => {
       setSelectedAngle(nextAngle);
       setIsPlaying(false);
-      setCurrentIndex(0);
+      setIsAtEnd(false);
+      setLayerBaseIndex(0);
+      setDisplayIndex(0);
       cancelAnimation(timelinePos);
       timelinePos.set(0);
     },
@@ -105,43 +110,61 @@ export function CrossfadeJourneyPlayer({
     }
   }, [frames, signedUrls]);
 
+  const syncIndicesFromPos = useCallback(
+    (pos: number) => {
+      if (frames.length < 2) return;
+      const clampedPos = Math.max(0, Math.min(maxPos, pos));
+      const baseIdx = Math.max(0, Math.min(frames.length - 2, Math.floor(clampedPos)));
+      const atEnd = clampedPos >= maxPos - 0.001;
+      const dispIdx = atEnd
+        ? frames.length - 1
+        : Math.max(0, Math.min(frames.length - 1, Math.floor(clampedPos)));
+      setLayerBaseIndex(baseIdx);
+      setDisplayIndex(dispIdx);
+      setIsAtEnd(atEnd);
+    },
+    [frames.length, maxPos]
+  );
+
   useAnimatedReaction(
     () => {
-      if (frames.length < 2) return 0;
-      const floored = Math.floor(timelinePos.value);
-      return Math.max(0, Math.min(frames.length - 2, floored));
+      if (frames.length < 2) return { baseIdx: 0, dispIdx: 0, atEnd: false };
+      const pos = timelinePos.value;
+      const atEnd = pos >= maxPos - 0.001;
+      const baseIdx = Math.max(0, Math.min(frames.length - 2, Math.floor(pos)));
+      const dispIdx = atEnd
+        ? frames.length - 1
+        : Math.max(0, Math.min(frames.length - 1, Math.floor(pos)));
+      return { baseIdx, dispIdx, atEnd };
     },
-    (nextBase, prevBase) => {
-      if (nextBase !== prevBase) {
-        runOnJS(setCurrentIndex)(nextBase);
+    (next, prev) => {
+      if (
+        !prev ||
+        next.baseIdx !== prev.baseIdx ||
+        next.dispIdx !== prev.dispIdx ||
+        next.atEnd !== prev.atEnd
+      ) {
+        runOnJS(setLayerBaseIndex)(next.baseIdx);
+        runOnJS(setDisplayIndex)(next.dispIdx);
+        runOnJS(setIsAtEnd)(next.atEnd);
       }
     },
-    [frames.length]
+    [frames.length, maxPos]
   );
+
+  const handlePlaybackComplete = useCallback(() => {
+    if (frames.length < 2) return;
+    setLayerBaseIndex(Math.max(0, frames.length - 2));
+    setDisplayIndex(frames.length - 1);
+    setIsAtEnd(true);
+    setIsPlaying(false);
+  }, [frames.length]);
 
   const startPlaybackFrom = useCallback(
     (fromPos: number) => {
       if (frames.length < 2) return;
       const clampedFrom = Math.max(0, Math.min(maxPos, fromPos));
-      const remaining = maxPos - clampedFrom;
-      if (remaining <= 0.01) {
-        timelinePos.set(0);
-        setCurrentIndex(0);
-        const totalDuration = Math.round(maxPos * (1200 / speed));
-        timelinePos.set(
-          withTiming(
-            maxPos,
-            { duration: Math.max(200, totalDuration), easing: Easing.linear },
-            (finished) => {
-              if (finished) {
-                runOnJS(startPlaybackFrom)(0);
-              }
-            }
-          )
-        );
-        return;
-      }
-
+      const remaining = Math.max(0.01, maxPos - clampedFrom);
       const durationMs = Math.max(120, Math.round(remaining * (1200 / speed)));
       timelinePos.set(
         withTiming(
@@ -149,13 +172,13 @@ export function CrossfadeJourneyPlayer({
           { duration: durationMs, easing: Easing.linear },
           (finished) => {
             if (finished) {
-              runOnJS(startPlaybackFrom)(0);
+              runOnJS(handlePlaybackComplete)();
             }
           }
         )
       );
     },
-    [frames.length, maxPos, speed, timelinePos]
+    [frames.length, maxPos, speed, timelinePos, handlePlaybackComplete]
   );
 
   useEffect(() => {
@@ -174,6 +197,22 @@ export function CrossfadeJourneyPlayer({
       cancelAnimation(timelinePos);
     };
   }, [isPlaying, speed, frames.length, maxPos, timelinePos, startPlaybackFrom]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (frames.length < 2) return;
+    if (isPlaying) {
+      setIsPlaying(false);
+      return;
+    }
+    if (timelinePos.value >= maxPos - 0.01 || isAtEnd) {
+      cancelAnimation(timelinePos);
+      timelinePos.set(0);
+      setLayerBaseIndex(0);
+      setDisplayIndex(0);
+      setIsAtEnd(false);
+    }
+    setIsPlaying(true);
+  }, [frames.length, isPlaying, isAtEnd, maxPos, timelinePos]);
 
   const topLayerStyle = useAnimatedStyle(() => {
     if (frames.length < 2) return { opacity: 0 };
@@ -208,10 +247,9 @@ export function CrossfadeJourneyPlayer({
       if (frames.length < 2) return;
       setIsPlaying(false);
       const clamped = Math.max(0, Math.min(1, ratio));
-      const idx = Math.min(frames.length - 2, Math.floor(clamped * maxPos));
-      setCurrentIndex(idx);
+      syncIndicesFromPos(clamped * maxPos);
     },
-    [frames.length, maxPos]
+    [frames.length, maxPos, syncIndicesFromPos]
   );
 
   const scrubGesture = useMemo(() => {
@@ -227,6 +265,12 @@ export function CrossfadeJourneyPlayer({
         const w = scrubTrackWidth.value || 1;
         const r = Math.max(0, Math.min(1, e.x / w));
         timelinePos.set(r * maxPos);
+      })
+      .onEnd((e) => {
+        const w = scrubTrackWidth.value || 1;
+        const r = Math.max(0, Math.min(1, e.x / w));
+        timelinePos.set(r * maxPos);
+        runOnJS(handleScrubStop)(r);
       });
 
     const tap = Gesture.Tap().onEnd((e) => {
@@ -240,9 +284,10 @@ export function CrossfadeJourneyPlayer({
     return Gesture.Race(pan, tap);
   }, [handleScrubStop, maxPos, scrubTrackWidth, timelinePos]);
 
-  const currentFrame = frames[safeIndex];
+  const baseFrame = frames[safeLayerBase];
   const nextFrame = frames[nextIndex];
-  const currentWeightText = formatDisplayWeight(currentFrame?.weight_kg, weightUnit);
+  const displayFrame = frames[safeDisplayIndex];
+  const currentWeightText = formatDisplayWeight(displayFrame?.weight_kg, weightUnit);
 
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -294,7 +339,7 @@ export function CrossfadeJourneyPlayer({
         <View style={styles.playerWrap}>
           <View style={[styles.stage, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <Image
-              source={{ uri: signedUrls[currentFrame.storage_path] }}
+              source={{ uri: signedUrls[baseFrame.storage_path] }}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               transition={0}
@@ -312,7 +357,7 @@ export function CrossfadeJourneyPlayer({
 
             <View style={[styles.overlayBar, { backgroundColor: withAlpha(colors.background, 0.82) }]}>
               <AppText style={[styles.overlayDate, { color: colors.text }]}>
-                {formatShortUkDate(currentFrame.check_in_date)}
+                {formatShortUkDate(displayFrame.check_in_date)}
               </AppText>
               <View style={styles.overlayRight}>
                 {currentWeightText ? (
@@ -321,7 +366,7 @@ export function CrossfadeJourneyPlayer({
                   </AppText>
                 ) : null}
                 <AppText style={[styles.overlayCounter, { color: colors.textSecondary }]}>
-                  {safeIndex + 1}/{frames.length}
+                  {safeDisplayIndex + 1}/{frames.length}
                 </AppText>
               </View>
             </View>
@@ -351,7 +396,7 @@ export function CrossfadeJourneyPlayer({
           <View style={styles.controlsRow}>
             <TouchableOpacity
               activeOpacity={0.85}
-              onPress={() => setIsPlaying((prev) => !prev)}
+              onPress={handleTogglePlay}
               style={[styles.playBtn, { backgroundColor: colors.primary }]}
             >
               {isPlaying ? (
@@ -360,7 +405,7 @@ export function CrossfadeJourneyPlayer({
                 <Play size={16} color={colors.onPrimary} />
               )}
               <AppText style={[styles.playBtnText, { color: colors.onPrimary }]}>
-                {isPlaying ? "Pause" : "Play"}
+                {isPlaying ? "Pause" : isAtEnd ? "Replay" : "Play"}
               </AppText>
             </TouchableOpacity>
 

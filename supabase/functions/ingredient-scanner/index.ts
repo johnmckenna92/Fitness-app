@@ -164,8 +164,8 @@ Return a highly structured breakdown of this meal. Use '##' for section headers 
   } catch (error: any) {
     console.error("ingredient-scanner error:", error);
     return Response.json(
-      { error: error.message || "Internal server error." },
-      { headers: corsHeaders, status: 400 }
+      { error: "Unable to analyse food label right now. Please try again." },
+      { headers: corsHeaders, status: 500 }
     );
   }
 });

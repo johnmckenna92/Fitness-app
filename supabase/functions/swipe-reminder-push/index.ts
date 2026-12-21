@@ -59,7 +59,7 @@ Deno.serve(async (req: Request) => {
     const userIds = profiles.map((p) => p.id);
     const [{ data: rawPrefs }, { data: rawTokens }] = await Promise.all([
       supabaseAdmin.from("user_preferences").select("user_id, last_swipe_timestamp").in("user_id", userIds),
-      supabaseAdmin.from("push_tokens").select("user_id, token").in("user_id", userIds),
+      supabaseAdmin.from("push_tokens").select("user_id, token").eq("is_active", true).in("user_id", userIds),
     ]);
 
     const prefsMap = new Map<string, string | null>();

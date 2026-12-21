@@ -4,7 +4,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   Dimensions,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -32,16 +31,27 @@ export interface RecipeSwipeDeckProps {
   recipes: UnifiedRecipe[];
   onSwipeRight: (recipe: UnifiedRecipe) => void;
   onSwipeLeft: (recipe: UnifiedRecipe) => void;
+  onUndo?: (recipe: UnifiedRecipe) => void;
+  canUndo?: boolean;
+  onPressCard?: (recipe: UnifiedRecipe) => void;
+  isBookmarked?: (recipe: UnifiedRecipe) => boolean;
+  onToggleBookmark?: (recipe: UnifiedRecipe) => void;
   onAddToProtocol?: (recipe: UnifiedRecipe) => void;
   onDeckEmpty?: () => void;
+  bottomClearance?: number;
 }
 
 export function RecipeSwipeDeck({
   recipes,
   onSwipeRight,
   onSwipeLeft,
-  onAddToProtocol,
+  onUndo,
+  canUndo = false,
+  onPressCard,
+  isBookmarked,
+  onToggleBookmark,
   onDeckEmpty,
+  bottomClearance,
 }: RecipeSwipeDeckProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -104,9 +114,17 @@ export function RecipeSwipeDeck({
     [currentIndex, recipes, onSwipeRight, onSwipeLeft]
   );
 
+  const handlePressTopCard = useCallback(() => {
+    const cur = recipes[currentIndex];
+    if (cur && onPressCard) {
+      onPressCard(cur);
+    }
+  }, [currentIndex, recipes, onPressCard]);
+
   const panGesture = useMemo(
     () =>
       Gesture.Pan()
+        .minDistance(8)
         .onUpdate((event) => {
           if (isAnimating.value) return;
           translateX.set(event.translationX);
@@ -144,6 +162,23 @@ export function RecipeSwipeDeck({
     [translateX, translateY, isAnimating, completeSwipe]
   );
 
+  const tapGesture = useMemo(
+    () =>
+      Gesture.Tap()
+        .maxDistance(10)
+        .onEnd((_event, success) => {
+          if (success && !isAnimating.value) {
+            runOnJS(handlePressTopCard)();
+          }
+        }),
+    [isAnimating, handlePressTopCard]
+  );
+
+  const cardGesture = useMemo(
+    () => Gesture.Exclusive(panGesture, tapGesture),
+    [panGesture, tapGesture]
+  );
+
   const handleManualAction = (action: "like" | "dislike") => {
     if (isAnimating.value || currentIndex >= recipes.length) return;
     isAnimating.set(true);
@@ -157,6 +192,14 @@ export function RecipeSwipeDeck({
         }
       })
     );
+  };
+
+  const handleUndoPress = () => {
+    if (isAnimating.value || currentIndex <= 0 || !onUndo) return;
+    const prevRecipe = recipes[currentIndex - 1];
+    if (!prevRecipe) return;
+    setCurrentIndex((p) => Math.max(0, p - 1));
+    onUndo(prevRecipe);
   };
 
   const topCardAnimatedStyle = useAnimatedStyle(() => {
@@ -196,8 +239,13 @@ export function RecipeSwipeDeck({
   if (!recipes || currentIndex >= recipes.length) return null;
   const visibleCards = recipes.slice(currentIndex, currentIndex + 3);
 
+  const resolvedBottomPad =
+    typeof bottomClearance === "number"
+      ? bottomClearance
+      : Math.max(insets.bottom, 16);
+
   return (
-    <GestureHandlerRootView style={[styles.deckContainer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+    <GestureHandlerRootView style={[styles.deckContainer, { paddingBottom: resolvedBottomPad }]}>
       <View style={styles.cardArea}>
         {visibleCards
           .map((recipe, idx) => {
@@ -207,7 +255,7 @@ export function RecipeSwipeDeck({
 
             if (isTop) {
               return (
-                <GestureDetector key={String(recipe.id)} gesture={panGesture}>
+                <GestureDetector key={String(recipe.id)} gesture={cardGesture}>
                   <Animated.View
                     style={[
                       styles.cardContainer,
@@ -220,11 +268,29 @@ export function RecipeSwipeDeck({
                       },
                     ]}
                   >
-                    <Animated.View style={[styles.badge, styles.likeBadge, { borderColor: colors.primary }, likeOpacityStyle]}>
-                      <Text style={[styles.likeBadgeText, { color: colors.primary }]}>LIKE</Text>
+                    <Animated.View
+                      style={[
+                        styles.badge,
+                        styles.likeBadge,
+                        { borderColor: colors.primary, backgroundColor: colors.surface },
+                        likeOpacityStyle,
+                      ]}
+                    >
+                      <AppText style={[styles.likeBadgeText, { color: colors.primaryText }]}>
+                        LIKE
+                      </AppText>
                     </Animated.View>
-                    <Animated.View style={[styles.badge, styles.dislikeBadge, dislikeOpacityStyle]}>
-                      <Text style={styles.dislikeBadgeText}>PASS</Text>
+                    <Animated.View
+                      style={[
+                        styles.badge,
+                        styles.dislikeBadge,
+                        { borderColor: colors.destructive, backgroundColor: colors.surface },
+                        dislikeOpacityStyle,
+                      ]}
+                    >
+                      <AppText style={[styles.dislikeBadgeText, { color: colors.destructive }]}>
+                        PASS
+                      </AppText>
                     </Animated.View>
                     <CardContent recipe={recipe} isBackground={false} />
                   </Animated.View>
@@ -254,34 +320,77 @@ export function RecipeSwipeDeck({
       </View>
 
       <View style={styles.controlsRow}>
+        {onUndo ? (
+          <TouchableOpacity
+            style={[
+              styles.actionBtn,
+              styles.undoBtn,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.cardBorder,
+                opacity: canUndo && currentIndex > 0 ? 1 : 0.38,
+              },
+            ]}
+            disabled={!canUndo || currentIndex <= 0}
+            onPress={handleUndoPress}
+            activeOpacity={0.8}
+            accessibilityLabel="Undo last swipe"
+            accessibilityRole="button"
+          >
+            <Ionicons name="arrow-undo" size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           style={[
             styles.actionBtn,
-            styles.dislikeBtn,
             { backgroundColor: colors.card, borderColor: colors.destructive },
           ]}
           onPress={() => handleManualAction("dislike")}
+          accessibilityLabel="Pass recipe"
+          accessibilityRole="button"
         >
-          <Ionicons name="close" size={26} color={colors.destructive} />
+          <Ionicons name="close" size={24} color={colors.destructive} />
         </TouchableOpacity>
-        {onAddToProtocol && (
-          <TouchableOpacity
-            style={[styles.addToListBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
-            onPress={() => onAddToProtocol(recipes[currentIndex])}
-            activeOpacity={0.8}
-          >
-            <AppText style={[styles.addToListText, { color: colors.primaryText }]}>Add to List</AppText>
-          </TouchableOpacity>
+        {onToggleBookmark && (
+          (() => {
+            const topRecipe = recipes[currentIndex];
+            const bookmarked = Boolean(topRecipe && isBookmarked?.(topRecipe));
+            return (
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  styles.bookmarkBtn,
+                  {
+                    backgroundColor: bookmarked ? colors.primary : colors.card,
+                    borderColor: bookmarked ? colors.primary : colors.cardBorder,
+                  },
+                ]}
+                onPress={() => {
+                  if (topRecipe) onToggleBookmark(topRecipe);
+                }}
+                activeOpacity={0.8}
+                accessibilityLabel={bookmarked ? "Remove bookmark" : "Bookmark recipe"}
+                accessibilityRole="button"
+              >
+                <Ionicons
+                  name={bookmarked ? "bookmark" : "bookmark-outline"}
+                  size={20}
+                  color={bookmarked ? colors.onPrimary : colors.textSecondary}
+                />
+              </TouchableOpacity>
+            );
+          })()
         )}
         <TouchableOpacity
           style={[
             styles.actionBtn,
-            styles.likeBtn,
             { backgroundColor: colors.card, borderColor: colors.primaryBorder },
           ]}
           onPress={() => handleManualAction("like")}
+          accessibilityLabel="Like recipe"
+          accessibilityRole="button"
         >
-          <Ionicons name="heart" size={26} color={colors.primary} />
+          <Ionicons name="heart" size={24} color={colors.primary} />
         </TouchableOpacity>
       </View>
     </GestureHandlerRootView>
@@ -317,7 +426,8 @@ function CardContent({
   recipe: UnifiedRecipe;
   isBackground?: boolean;
 }) {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
+  const scrimForeground = isDark ? colors.text : colors.onPrimary;
   const coverImage = resolveSecureDeckCover(recipe);
   const [failedUri, setFailedUri] = useState<string | null>(null);
   const hasImageError = Boolean(coverImage && failedUri === coverImage);
@@ -364,12 +474,19 @@ function CardContent({
 
         <View style={styles.imageOverlay}>
           <View style={styles.timeBadge}>
-            <Ionicons name="time-outline" size={13} color="#f8fafc" />
-            <AppText style={styles.timeText}>{timeFormatted}</AppText>
+            <Ionicons name="time-outline" size={13} color={scrimForeground} />
+            <AppText style={[styles.timeText, { color: scrimForeground }]}>
+              {timeFormatted}
+            </AppText>
           </View>
-          <View style={[styles.timeBadge, { borderColor: colors.primaryBorder }]}>
-            <Ionicons name="flame" size={13} color={colors.primary} />
-            <AppText style={[styles.timeText, { color: colors.primary, fontWeight: "800" }]}>
+          <View
+            style={[
+              styles.proteinPillBadge,
+              { backgroundColor: colors.primary, borderColor: colors.primary },
+            ]}
+          >
+            <Ionicons name="flame" size={12} color={colors.onPrimary} />
+            <AppText style={[styles.proteinPillText, { color: colors.onPrimary }]}>
               {protein}g PRO
             </AppText>
           </View>
@@ -406,8 +523,20 @@ function CardContent({
         {rawTags.length > 0 && (
           <View style={styles.tagsContainer}>
             {rawTags.map((tag, idx) => (
-              <View key={idx} style={[styles.tagPill, { backgroundColor: colors.primarySoft, borderWidth: 1, borderColor: colors.primaryBorder }]}>
-                <AppText style={[styles.tagText, { color: colors.primaryText }]}>#{tag}</AppText>
+              <View
+                key={idx}
+                style={[
+                  styles.tagPill,
+                  {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderWidth: 1,
+                    borderColor: colors.borderSubtle,
+                  },
+                ]}
+              >
+                <AppText style={[styles.tagText, { color: colors.textSecondary }]}>
+                  {tag}
+                </AppText>
               </View>
             ))}
           </View>
@@ -432,21 +561,16 @@ const styles = StyleSheet.create({
   cardContainer: {
     position: "absolute",
     width: SCREEN_WIDTH - 24,
-    top: 6,
-    bottom: 10,
-    borderRadius: 22,
+    top: 4,
+    bottom: 6,
+    borderRadius: 20,
     borderWidth: 1,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 14,
-    elevation: 10,
     overflow: "hidden",
   },
   topCard: { zIndex: 10 },
   bgCard: { zIndex: 1 },
   cardInner: { flex: 1 },
-  imageWrapper: { width: "100%", flex: 1.15, minHeight: 220, position: "relative" },
+  imageWrapper: { width: "100%", flex: 1, minHeight: 200, position: "relative" },
   heroImage: {
     width: "100%",
     height: "100%",
@@ -457,26 +581,51 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  imageOverlay: { position: "absolute", bottom: 12, left: 12, right: 12, flexDirection: "row", gap: 8 },
+  imageOverlay: {
+    position: "absolute",
+    bottom: 10,
+    left: 12,
+    right: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   timeBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
-    backgroundColor: "rgba(2, 6, 23, 0.8)",
+    backgroundColor: "rgba(2, 6, 23, 0.78)",
     paddingVertical: 5,
     paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.12)",
+    borderColor: "rgba(255, 255, 255, 0.14)",
   },
-  proteinBadge: {},
-  timeText: { color: "#f8fafc", fontSize: 12, fontWeight: "700" },
-  infoBody: { flex: 1, padding: 16, justifyContent: "space-between" },
-  recipeTitle: { fontSize: 18, fontWeight: "800", letterSpacing: -0.3, lineHeight: 23 },
+  timeText: {
+    fontSize: 12,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  proteinPillBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  proteinPillText: {
+    fontSize: 12,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  infoBody: { paddingHorizontal: 14, paddingVertical: 12, gap: 9 },
+  recipeTitle: { fontSize: 17, fontWeight: "800", letterSpacing: -0.3, lineHeight: 22 },
   macrosGrid: {
     flexDirection: "row",
     borderRadius: 12,
-    paddingVertical: 10,
+    paddingVertical: 9,
     paddingHorizontal: 6,
     alignItems: "center",
     justifyContent: "space-around",
@@ -484,9 +633,9 @@ const styles = StyleSheet.create({
   },
   macroCol: { alignItems: "center", flex: 1 },
   macroDivider: { width: 1, height: 24 },
-  macroNum: { fontSize: 14, fontWeight: "800" },
+  macroNum: { fontSize: 14, fontWeight: "800", fontVariant: ["tabular-nums"] },
   macroName: { fontSize: 9, fontWeight: "700", marginTop: 2, letterSpacing: 0.5 },
-  tagsContainer: { flexDirection: "row", gap: 6, flexWrap: "wrap", marginTop: 4 },
+  tagsContainer: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
   tagPill: { paddingVertical: 3, paddingHorizontal: 8, borderRadius: 6 },
   tagText: { fontSize: 11, fontWeight: "600" },
   badge: {
@@ -496,66 +645,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 10,
-    borderWidth: 3,
+    borderWidth: 2.5,
   },
   likeBadge: {
     left: 24,
-    backgroundColor: "rgba(2, 6, 23, 0.85)",
     transform: [{ rotate: "-15deg" }],
   },
   likeBadgeText: { fontSize: 20, fontWeight: "900", letterSpacing: 1.5 },
   dislikeBadge: {
     right: 24,
-    borderColor: "#f43f5e",
-    backgroundColor: "rgba(2, 6, 23, 0.85)",
     transform: [{ rotate: "15deg" }],
   },
-  dislikeBadgeText: { color: "#f43f5e", fontSize: 20, fontWeight: "900", letterSpacing: 1.5 },
+  dislikeBadgeText: { fontSize: 20, fontWeight: "900", letterSpacing: 1.5 },
   controlsRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 20,
-    paddingTop: 8,
-    paddingBottom: 8,
+    gap: 18,
+    paddingTop: 6,
+    paddingBottom: 4,
     zIndex: 20,
   },
   actionBtn: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: "#171717",
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 6,
   },
-  dislikeBtn: { borderColor: "rgba(244, 63, 94, 0.4)" },
-  protocolBtn: { width: 48, height: 48, borderRadius: 24 },
-  addToListBtn: {
-    height: 48,
-    paddingHorizontal: 16,
-    borderRadius: 24,
-    borderWidth: 1.5,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 4,
+  bookmarkBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
   },
-  addToListText: {
-    fontSize: 12,
-    fontWeight: "800",
-    letterSpacing: 0.5,
+  undoBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
   },
-  likeBtn: {},
 });
 

@@ -4,10 +4,8 @@ import { AppText } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
 import {
-  fetchRecipesCatalog,
-  getCachedRecipes,
+  fetchUnfilteredExclusionVocab,
   passesHardDietaryFilter,
-  setCachedRecipes,
 } from "../../services/recipeService";
 import { Recipe } from "../../types/database";
 
@@ -107,6 +105,7 @@ interface DietaryAllergensFormProps {
   onChangeHardExclusions: (next: string[]) => void;
   onFocusExclusionInput?: () => void;
   onBlurExclusionInput?: () => void;
+  onSuggestionsLayout?: () => void;
 }
 
 export function DietaryAllergensForm({
@@ -117,25 +116,28 @@ export function DietaryAllergensForm({
   onChangeHardExclusions,
   onFocusExclusionInput,
   onBlurExclusionInput,
+  onSuggestionsLayout,
 }: DietaryAllergensFormProps) {
   const { colors } = useTheme();
   const [exclusionInput, setExclusionInput] = useState("");
   const [catalogRecipes, setCatalogRecipes] = useState<Recipe[]>([]);
 
+  const top14ExclTokens = useMemo(
+    () =>
+      new Set(
+        UK_TOP_14_ALLERGENS.filter((a) => a.storageType === "excl").map((a) =>
+          a.token.toLowerCase()
+        )
+      ),
+    []
+  );
+
   useEffect(() => {
     let active = true;
     const loadCatalogForVocabulary = async () => {
-      const cached = await getCachedRecipes(userId);
-      if (active && cached && cached.length > 0) {
-        setCatalogRecipes(cached);
-        return;
-      }
-      const res = await fetchRecipesCatalog({ page: 0, pageSize: 150 });
-      if (active && res.data.length > 0) {
-        setCatalogRecipes(res.data);
-        if (userId) {
-          void setCachedRecipes(userId, res.data);
-        }
+      const vocabRecipes = await fetchUnfilteredExclusionVocab(userId);
+      if (active && vocabRecipes.length > 0) {
+        setCatalogRecipes(vocabRecipes);
       }
     };
     void loadCatalogForVocabulary();
@@ -156,15 +158,20 @@ export function DietaryAllergensForm({
       .slice(0, 6);
   }, [exclusionInput, ingredientVocab, vocabSet, hardExclusions]);
 
+  const customOnlyExclusions = useMemo(
+    () => hardExclusions.filter((term) => !top14ExclTokens.has(term.toLowerCase())),
+    [hardExclusions, top14ExclTokens]
+  );
+
   const impactCounts = useMemo(() => {
     const map = new Map<string, number>();
     if (catalogRecipes.length === 0) return map;
-    for (const term of hardExclusions) {
+    for (const term of customOnlyExclusions) {
       const hidden = catalogRecipes.filter((r) => !passesHardDietaryFilter(r, null, [term])).length;
       map.set(term, hidden);
     }
     return map;
-  }, [catalogRecipes, hardExclusions]);
+  }, [catalogRecipes, customOnlyExclusions]);
 
   const togglePref = (pref: string) => {
     const exists = dietaryPreferences.some((p) => p.toLowerCase() === pref.toLowerCase());
@@ -315,7 +322,7 @@ export function DietaryAllergensForm({
         </View>
 
         {suggestions.length > 0 && (
-          <View style={styles.suggestionsBlock}>
+          <View style={styles.suggestionsBlock} onLayout={onSuggestionsLayout}>
             <AppText style={[styles.suggestionsLabel, { color: colors.textMuted }]}>
               SUGGESTED INGREDIENTS
             </AppText>
@@ -336,9 +343,9 @@ export function DietaryAllergensForm({
           </View>
         )}
 
-        {hardExclusions.length > 0 && (
+        {customOnlyExclusions.length > 0 && (
           <View style={styles.chipsWrap}>
-            {hardExclusions.map((term) => {
+            {customOnlyExclusions.map((term) => {
               const hiddenCount = impactCounts.get(term);
               const countSuffix =
                 catalogRecipes.length > 0 && typeof hiddenCount === "number"

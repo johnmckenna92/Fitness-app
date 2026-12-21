@@ -1,0 +1,321 @@
+import { supabase } from '../lib/supabase';
+import {
+  Exercise,
+  HydratedProgrammeDay,
+  HydratedProgrammeExercise,
+  HydratedWorkoutProgramme,
+  WorkoutProgramme,
+  WorkoutProgrammeDay,
+  WorkoutProgrammeExercise,
+  WorkoutSessionSummary,
+} from '../types/training';
+import { getLocalCompletedWorkouts, saveLocalCompletedWorkouts } from './localWorkoutStore';
+import { getOfflineReadCache, setOfflineReadCache } from './offlineStore';
+import { isNetworkOrTimeoutError } from './offlineSyncEngine';
+
+const ALLOWED_FORM_URL_REGEX =
+  /^https:\/\/((www|m)\.)?(youtube\.com|youtu\.be)\/|^https:\/\/((www|player)\.)?vimeo\.com\//i;
+
+export function isValidExternalFormUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return ALLOWED_FORM_URL_REGEX.test(url.trim());
+}
+
+async function hydrateProgrammes(programmes: WorkoutProgramme[]): Promise<HydratedWorkoutProgramme[]> {
+  if (programmes.length === 0) return [];
+  const progIds = programmes.map((p) => p.id);
+
+  const { data: daysData, error: daysErr } = await (supabase as any)
+    .from('workout_programme_days')
+    .select('*')
+    .in('programme_id', progIds)
+    .order('sort_order', { ascending: true })
+    .order('day_index', { ascending: true });
+
+  if (daysErr) {
+    throw new Error('Could not load programme days.');
+  }
+  const days: WorkoutProgrammeDay[] = daysData || [];
+  const dayIds = days.map((d) => d.id);
+
+  let exItems: WorkoutProgrammeExercise[] = [];
+  if (dayIds.length > 0) {
+    const { data: exData, error: exErr } = await (supabase as any)
+      .from('workout_programme_exercises')
+      .select('*')
+      .in('programme_day_id', dayIds)
+      .order('sort_order', { ascending: true });
+
+    if (exErr) {
+      throw new Error('Could not load programme exercises.');
+    }
+    exItems = exData || [];
+  }
+
+  const exerciseIds = Array.from(new Set(exItems.map((e) => e.exercise_id)));
+  const exerciseMap = new Map<string, Exercise>();
+  if (exerciseIds.length > 0) {
+    const { data: exRows } = await (supabase as any)
+      .from('exercises')
+      .select('*')
+      .in('id', exerciseIds);
+
+    for (const row of (exRows || []) as Exercise[]) {
+      exerciseMap.set(row.id, row);
+    }
+  }
+
+  const exercisesByDay = new Map<string, HydratedProgrammeExercise[]>();
+  for (const item of exItems) {
+    const list = exercisesByDay.get(item.programme_day_id) || [];
+    list.push({
+      ...item,
+      exercise: exerciseMap.get(item.exercise_id) || null,
+    });
+    exercisesByDay.set(item.programme_day_id, list);
+  }
+
+  const daysByProgramme = new Map<string, HydratedProgrammeDay[]>();
+  for (const d of days) {
+    const list = daysByProgramme.get(d.programme_id) || [];
+    list.push({
+      ...d,
+      exercises: exercisesByDay.get(d.id) || [],
+    });
+    daysByProgramme.set(d.programme_id, list);
+  }
+
+  return programmes.map((p) => ({
+    ...p,
+    days: daysByProgramme.get(p.id) || [],
+  }));
+}
+
+export interface UserTrainingOverview {
+  activeCoachProgramme: HydratedWorkoutProgramme | null;
+  standaloneProgrammes: HydratedWorkoutProgramme[];
+  historicalCoachProgrammes: HydratedWorkoutProgramme[];
+  recentSessions: WorkoutSessionSummary[];
+}
+
+export async function fetchUserTrainingOverview(
+  userId: string,
+  isActiveTrainerLinked: boolean
+): Promise<UserTrainingOverview> {
+  try {
+    const [{ data: progRows, error: progErr }, { data: sessionRows, error: sessErr }] =
+      await Promise.all([
+        (supabase as any)
+          .from('workout_programmes')
+          .select('*')
+          .eq('client_id', userId)
+          .eq('is_template', false)
+          .order('is_active', { ascending: false })
+          .order('updated_at', { ascending: false }),
+        (supabase as any)
+          .from('workout_sessions')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('status', 'completed')
+          .order('session_date', { ascending: false })
+          .order('completed_at', { ascending: false })
+          .limit(8),
+      ]);
+
+    if (progErr) {
+      throw progErr;
+    }
+    if (sessErr) {
+      throw sessErr;
+    }
+
+    const hydrated = await hydrateProgrammes((progRows || []) as WorkoutProgramme[]);
+
+    const coachAssigned = hydrated.filter((p) => p.trainer_id !== null);
+    const standaloneProgrammes = hydrated.filter((p) => p.trainer_id === null);
+
+    const activeCoachProgramme = isActiveTrainerLinked
+      ? coachAssigned.find((p) => p.is_active) || coachAssigned[0] || null
+      : null;
+
+    const historicalCoachProgrammes = isActiveTrainerLinked
+      ? coachAssigned.filter((p) => p.id !== activeCoachProgramme?.id)
+      : coachAssigned;
+
+    const cloudSessions = (sessionRows || []) as WorkoutSessionSummary[];
+    const localSessions = await getLocalCompletedWorkouts(userId);
+    const cloudOfflineIds = new Set(
+      cloudSessions.map((s) => s.client_offline_id).filter(Boolean)
+    );
+    const cloudIds = new Set(cloudSessions.map((s) => s.id));
+    const pendingLocal = localSessions.filter(
+      (s) =>
+        s.is_pending_sync &&
+        !cloudIds.has(s.id) &&
+        (!s.client_offline_id || !cloudOfflineIds.has(s.client_offline_id))
+    );
+    const mergedSessions = [...pendingLocal, ...cloudSessions].slice(0, 12);
+    void saveLocalCompletedWorkouts(userId, mergedSessions);
+
+    const overview: UserTrainingOverview = {
+      activeCoachProgramme,
+      standaloneProgrammes,
+      historicalCoachProgrammes,
+      recentSessions: mergedSessions,
+    };
+    void setOfflineReadCache(userId, 'training_overview', overview);
+    return overview;
+  } catch (err) {
+    if (isNetworkOrTimeoutError(err)) {
+      const [cached, localSessions] = await Promise.all([
+        getOfflineReadCache<UserTrainingOverview>(userId, 'training_overview'),
+        getLocalCompletedWorkouts(userId),
+      ]);
+      if (cached) {
+        const cachedIds = new Set((cached.recentSessions || []).map((s) => s.id));
+        const pendingLocal = localSessions.filter((s) => !cachedIds.has(s.id));
+        return {
+          ...cached,
+          recentSessions: [...pendingLocal, ...(cached.recentSessions || [])].slice(0, 12),
+        };
+      }
+    }
+    throw new Error('Could not load your training programmes.');
+  }
+}
+
+
+export async function fetchAccessibleExercisesForMobile(): Promise<Exercise[]> {
+  const { data, error } = await (supabase as any)
+    .from('exercises')
+    .select('*')
+    .eq('is_archived', false)
+    .order('is_system', { ascending: true })
+    .order('name', { ascending: true });
+
+  if (error) {
+    throw new Error('Could not load the exercise library.');
+  }
+  return (data || []) as Exercise[];
+}
+
+export interface StandaloneExerciseInput {
+  exercise_id: string;
+  target_sets: number;
+  rep_range_min: number;
+  rep_range_max: number;
+  rest_seconds: number;
+  superset_group?: string | null;
+}
+
+export interface StandaloneDayInput {
+  title: string;
+  exercises: StandaloneExerciseInput[];
+}
+
+export async function saveStandaloneRoutine(params: {
+  userId: string;
+  programmeId?: string;
+  title: string;
+  description?: string | null;
+  days: StandaloneDayInput[];
+}): Promise<HydratedWorkoutProgramme> {
+  let progId = params.programmeId;
+
+  if (progId) {
+    const { error: updErr } = await (supabase as any)
+      .from('workout_programmes')
+      .update({
+        title: params.title.trim(),
+        description: params.description?.trim() || null,
+        days_per_week: Math.max(1, Math.min(7, params.days.length)),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', progId)
+      .eq('client_id', params.userId)
+      .is('trainer_id', null);
+
+    if (updErr) throw new Error('Could not update routine.');
+
+    const { error: delErr } = await (supabase as any)
+      .from('workout_programme_days')
+      .delete()
+      .eq('programme_id', progId);
+    if (delErr) throw new Error('Could not update routine days.');
+  } else {
+    const { data: inserted, error: insErr } = await (supabase as any)
+      .from('workout_programmes')
+      .insert({
+        is_template: false,
+        trainer_id: null,
+        client_id: params.userId,
+        title: params.title.trim(),
+        description: params.description?.trim() || null,
+        days_per_week: Math.max(1, Math.min(7, params.days.length)),
+        is_active: true,
+      })
+      .select('*')
+      .single();
+
+    if (insErr || !inserted) throw new Error('Could not create routine.');
+    progId = inserted.id;
+  }
+
+  for (let dIdx = 0; dIdx < params.days.length; dIdx++) {
+    const day = params.days[dIdx];
+    const { data: insertedDay, error: dayErr } = await (supabase as any)
+      .from('workout_programme_days')
+      .insert({
+        programme_id: progId,
+        day_index: Math.min(6, dIdx),
+        title: day.title.trim() || `Day ${dIdx + 1}`,
+        sort_order: dIdx,
+      })
+      .select('*')
+      .single();
+
+    if (dayErr || !insertedDay) throw new Error('Could not save routine day.');
+
+    if (day.exercises.length > 0) {
+      const rows = day.exercises.map((ex, eIdx) => ({
+        programme_day_id: insertedDay.id,
+        exercise_id: ex.exercise_id,
+        sort_order: eIdx,
+        superset_group: ex.superset_group || null,
+        target_sets: Math.max(1, Math.min(20, ex.target_sets || 3)),
+        rep_range_min: Math.max(1, Math.min(100, ex.rep_range_min || 8)),
+        rep_range_max: Math.max(
+          Math.max(1, ex.rep_range_min || 8),
+          Math.min(100, ex.rep_range_max || 12)
+        ),
+        rest_seconds: Math.max(15, Math.min(600, ex.rest_seconds || 90)),
+      }));
+
+      const { error: exErr } = await (supabase as any)
+        .from('workout_programme_exercises')
+        .insert(rows);
+      if (exErr) throw new Error('Could not save routine exercises.');
+    }
+  }
+
+  const { data: freshProg, error: freshErr } = await (supabase as any)
+    .from('workout_programmes')
+    .select('*')
+    .eq('id', progId)
+    .single();
+
+  if (freshErr || !freshProg) throw new Error('Could not load saved routine.');
+  const [hydrated] = await hydrateProgrammes([freshProg as WorkoutProgramme]);
+  return hydrated;
+}
+
+export async function deleteStandaloneRoutine(userId: string, programmeId: string): Promise<void> {
+  const { error } = await (supabase as any)
+    .from('workout_programmes')
+    .delete()
+    .eq('id', programmeId)
+    .eq('client_id', userId)
+    .is('trainer_id', null);
+
+  if (error) throw new Error('Could not delete routine.');
+}

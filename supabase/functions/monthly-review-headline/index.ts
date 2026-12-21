@@ -50,7 +50,7 @@ function buildDeterministicHeadline(row: MonthlyReviewRecord): string {
         : `Body weight shifted by ${row.weight_delta_kg > 0 ? "+" : ""}${row.weight_delta_kg.toFixed(1)} kg across the month.`
       : `Your longest logging run reached ${row.longest_streak_days} consecutive days.`;
 
-  return `In ${monthLabel}, you recorded ${row.on_track_days} On-Track Days across ${row.days_logged} logged days (${row.consistency_pct}% Consistency). ${weightNote}`;
+  return `In ${monthLabel}, you recorded ${row.on_track_days} On-Track Days across ${row.days_logged} logged days (${row.consistency_pct}% consistency). ${weightNote}`;
 }
 
 function isValidHeadline(text: string): boolean {
@@ -223,6 +223,15 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const weightDeltaNum =
+      typeof typedRow.weight_delta_kg === "number" && Number.isFinite(typedRow.weight_delta_kg)
+        ? typedRow.weight_delta_kg
+        : null;
+    const weightDeltaFormatted =
+      weightDeltaNum === null
+        ? null
+        : `${weightDeltaNum > 0 ? "+" : ""}${weightDeltaNum.toFixed(1)} kg`;
+
     const numericSummary = {
       month_label: formatUkMonthName(typedRow.month_start_date),
       days_logged: typedRow.days_logged,
@@ -230,19 +239,21 @@ Deno.serve(async (req: Request) => {
       consistency_pct: typedRow.consistency_pct,
       protein_hit_days: typedRow.protein_hit_days,
       longest_streak_days: typedRow.longest_streak_days,
-      avg_calories: typedRow.avg_calories,
-      avg_protein: typedRow.avg_protein,
+      avg_calories_formatted: `${Math.round(typedRow.avg_calories).toLocaleString("en-GB")} kcal`,
+      avg_protein_formatted: `${Math.round(typedRow.avg_protein)} g`,
       strongest_day: typedRow.strongest_day_label,
       trickiest_day: typedRow.trickiest_day_label,
-      weight_delta_kg: typedRow.weight_delta_kg,
+      weight_delta_formatted: weightDeltaFormatted,
       months_active: typedRow.since_day_one?.months_active ?? null,
     };
 
     const systemPrompt = `You write concise monthly nutrition statement headlines for MacroStack.
 Rules:
-- Use strict British English (e.g. "Consistency", "On-Track Days", "kilograms" or "kg").
+- Use strict British English (e.g. "consistency", "On-Track Days", "kilograms" or "kg").
+- Capitalise "Consistency" ONLY at the start of a sentence or in a title; write lowercase "consistency" mid-sentence.
+- Match the exact UK units and rounding from numericSummary (e.g. "-1.1 kg", "2,142 kcal" with comma separator, "149 g" with a space before g).
 - Write AT MOST 2 short, calm, analytical sentences (pension-statement clarity).
-- NEVER use the word "adherence". Always say "Consistency" and "On-Track Days".
+- NEVER use the word "adherence". Always say "consistency" / "On-Track Days".
 - NEVER use emojis, exclamation marks, markdown, or bullet points.
 - Refer only to the provided aggregate numbers.`;
 

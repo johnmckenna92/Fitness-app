@@ -1,7 +1,9 @@
+import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,7 +12,6 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
@@ -19,6 +20,7 @@ import {
   parseLocalDateString,
   recordWeightLog,
 } from "../../services/dailyLogsService";
+import { suppressTodayWeighInReminder } from "../../services/pushNotificationService";
 import { useAppStore } from "../../store/useAppStore";
 import {
   kgToLbs,
@@ -57,6 +59,7 @@ export function QuickWeightLogSheet({
   const [stoneInput, setStoneInput] = useState("");
   const [stoneLbsInput, setStoneLbsInput] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   const baselineKg =
     initialWeightKg && initialWeightKg > 0
@@ -128,6 +131,8 @@ export function QuickWeightLogSheet({
   const isToday = targetDate === todayStr;
 
   const handleSaveWeight = async () => {
+    Keyboard.dismiss();
+    setInlineError(null);
     const userId = session?.user?.id;
     if (!userId) return;
 
@@ -136,14 +141,14 @@ export function QuickWeightLogSheet({
       const st = parseInt(stoneInput, 10) || 0;
       const lb = parseFloat(stoneLbsInput.replace(",", ".")) || 0;
       if (st <= 0 && lb <= 0) {
-        Toast.show({ type: "error", text1: "Invalid Weight", text2: "Please enter a valid weight in st & lbs." });
+        setInlineError("Please enter a valid weight in st and lbs.");
         return;
       }
       weightKg = stoneLbsToKg(st, lb);
     } else {
       const parsed = parseFloat(valueInput.replace(",", "."));
       if (!Number.isFinite(parsed) || parsed <= 0) {
-        Toast.show({ type: "error", text1: "Invalid Weight", text2: `Please enter a valid weight in ${unit}.` });
+        setInlineError(`Please enter a valid weight in ${unit}.`);
         return;
       }
       weightKg = unit === "lbs" ? lbsToKg(parsed) : parsed;
@@ -158,6 +163,9 @@ export function QuickWeightLogSheet({
       await recordWeightLog(userId, weightKg, loggedAtIso, {
         updateProfileBaseline: isToday,
       });
+      if (isToday) {
+        await suppressTodayWeighInReminder();
+      }
       await useAppStore.getState().loadWeightLogsForDate(userId, targetDate, true);
       if (isToday) {
         await refreshProfile();
@@ -168,11 +176,7 @@ export function QuickWeightLogSheet({
       onClose();
       triggerSaveTick();
     } catch (err: any) {
-      Toast.show({
-        type: "error",
-        text1: "Save Failed",
-        text2: err?.message || "Could not update weight.",
-      });
+      setInlineError(err?.message || "Could not update weight. Please try again.");
     } finally {
       setIsSaving(false);
     }
@@ -226,20 +230,28 @@ export function QuickWeightLogSheet({
             <TextInput
               style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
               value={stoneInput}
-              onChangeText={setStoneInput}
+              onChangeText={(t) => {
+                if (inlineError) setInlineError(null);
+                setStoneInput(t);
+              }}
               keyboardType="numeric"
               placeholder="11"
               placeholderTextColor={colors.textMuted}
+              maxLength={3}
               autoFocus
             />
             <Text style={[styles.inputUnit, { color: colors.textSecondary }]}>st</Text>
             <TextInput
               style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
               value={stoneLbsInput}
-              onChangeText={setStoneLbsInput}
+              onChangeText={(t) => {
+                if (inlineError) setInlineError(null);
+                setStoneLbsInput(t);
+              }}
               keyboardType="decimal-pad"
               placeholder="11"
               placeholderTextColor={colors.textMuted}
+              maxLength={4}
             />
             <Text style={[styles.inputUnit, { color: colors.textSecondary }]}>lbs</Text>
           </View>
@@ -248,15 +260,32 @@ export function QuickWeightLogSheet({
             <TextInput
               style={[styles.input, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder, color: colors.text }]}
               value={valueInput}
-              onChangeText={setValueInput}
+              onChangeText={(text) => {
+                if (inlineError) setInlineError(null);
+                setValueInput(text);
+              }}
               keyboardType="decimal-pad"
               placeholder={unit === "lbs" ? "165.0" : "75.0"}
               placeholderTextColor={colors.textMuted}
+              maxLength={5}
               autoFocus
             />
             <Text style={[styles.inputUnit, { color: colors.textSecondary }]}>{unit}</Text>
           </View>
         )}
+        {inlineError ? (
+          <View
+            style={[
+              styles.inlineErrorBox,
+              { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+            ]}
+          >
+            <Ionicons name="alert-circle" size={16} color={colors.destructive} />
+            <Text style={[styles.inlineErrorText, { color: colors.destructive }]}>
+              {inlineError}
+            </Text>
+          </View>
+        ) : null}
         <TouchableOpacity
           onPress={handleSaveWeight}
           disabled={isSaving}
@@ -303,6 +332,21 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   inputUnit: { fontFamily: FONT_FAMILY.bold, fontSize: 16 },
+  inlineErrorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  inlineErrorText: {
+    flex: 1,
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
   saveBtn: { height: 52, borderRadius: 16, alignItems: "center", justifyContent: "center", marginTop: 6 },
   saveBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 16 },
 });

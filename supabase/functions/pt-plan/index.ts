@@ -48,14 +48,15 @@ Deno.serve(async (req: Request) => {
 
     const systemGoalsPrefix = `SYSTEM: The user's fitness goals are ${userGoals}. Tailor your entire breakdown, tone, and recommendations to actively support these goals.\n\n`;
 
-    const prompt = `${systemGoalsPrefix}You are an expert UK sports nutritionist and OCR specialist.
-Analyze this personal trainer (PT) plan, macro target sheet, or nutrition document.
+    const prompt = `${systemGoalsPrefix}You are an expert UK sports nutrition specialist.
+Analyse this personal trainer (PT) plan, macro target sheet, or nutrition document.
 Extract exact numbers matching the database schema for daily targets:
 - calories: target total calories (number or null)
 - protein: target protein in grams (number or null)
 - carbs: target carbs in grams (number or null)
 - fats: target fats in grams (number or null)
-- pt_notes: concise text string covering all dietary constraints, rules, forbidden foods, workout guidelines, protocol notes, and coach instructions.
+- meals_per_day: number of meals per day between 3 and 6 if specified (e.g. "4 meals a day" -> 4), otherwise null
+- pt_notes: concise text string covering all dietary constraints, rules, forbidden foods, workout guidelines, and coach instructions.
 
 If a range is given for any target, take the upper value.
 Respond ONLY with a valid, raw JSON object matching this exact structure:
@@ -64,6 +65,7 @@ Respond ONLY with a valid, raw JSON object matching this exact structure:
   "protein": 180,
   "carbs": 220,
   "fats": 70,
+  "meals_per_day": 4,
   "pt_notes": "string with dietary rules and guidelines"
 }`;
 
@@ -136,8 +138,8 @@ Respond ONLY with a valid, raw JSON object matching this exact structure:
   } catch (error: any) {
     console.error("pt-plan error:", error);
     return Response.json(
-      { error: error.message || "Internal server error." },
-      { headers: corsHeaders, status: 400 }
+      { error: "Unable to parse document right now. Please try again." },
+      { headers: corsHeaders, status: 500 }
     );
   }
 });

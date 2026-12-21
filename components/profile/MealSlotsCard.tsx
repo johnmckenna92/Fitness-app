@@ -374,16 +374,16 @@ export function MealSlotsCard({ userId, isCoachLocked = false, onDirtyChange }: 
         )}
 
         <TouchableOpacity
-          onPress={() => router.push("/coach-hub" as any)}
+          onPress={() => router.push("/coach-hub?tab=info" as any)}
           activeOpacity={0.85}
           style={[
             styles.coachHubBtn,
             { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
           ]}
         >
-          <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.primaryText} />
+          <Ionicons name="person-circle-outline" size={16} color={colors.primaryText} />
           <Text style={[styles.coachHubBtnText, { color: colors.primaryText }]}>
-            Message Coach in Coach Hub
+            Contact Coach in Coach Hub
           </Text>
         </TouchableOpacity>
       </View>

@@ -100,6 +100,65 @@ function hasAnyMacroField(nutriments: unknown): boolean {
   });
 }
 
+function passesMacroSanityCheck(nutriments: unknown): boolean {
+  if (!nutriments || typeof nutriments !== "object") return false;
+  const n = nutriments as Record<string, unknown>;
+  const kcal = extractKcal100g(n);
+  const protein = Math.max(0, num(n["proteins_100g"]));
+  const carbs = Math.max(0, num(n["carbohydrates_100g"]));
+  const fat = Math.max(0, num(n["fat_100g"]));
+
+  if (protein + carbs + fat > 105) return false;
+  if (kcal > 950) return false;
+
+  // Impossible protein/fat floor (polyol-safe: only protein + fat, not carbs)
+  if (4 * protein + 9 * fat > kcal * 1.35 + 15) return false;
+
+  // 0 kcal with significant macros
+  if (kcal === 0 && (protein + fat >= 5 || carbs >= 15)) return false;
+
+  // Extreme under-reported macros for energy-dense foods
+  const atwater = 4 * protein + 4 * carbs + 9 * fat;
+  if (kcal >= 120 && atwater < kcal * 0.25) return false;
+
+  return true;
+}
+
+function normaliseDedupText(raw: string | null | undefined): string {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractKcalFromDescription(desc: string | null | undefined): number {
+  const m = String(desc || "").match(/Calories:\s*([\d.]+)\s*kcal/i);
+  return m ? Math.round(parseFloat(m[1])) : 0;
+}
+
+function deduplicateFoodHits(hits: any[]): any[] {
+  const bestByKey = new Map<string, any>();
+  const scoreHit = (h: any): number => {
+    let score = 0;
+    if (String(h?.food_id || "").startsWith("cofid:")) score += 100;
+    if (h?.brand_name) score += 10;
+    if (h?.image_url) score += 5;
+    return score;
+  };
+
+  for (const hit of hits) {
+    const kcal = extractKcalFromDescription(hit?.food_description);
+    const kcalBucket = Math.round(kcal / 5) * 5;
+    const key = `${normaliseDedupText(hit?.food_name)}|${normaliseDedupText(hit?.brand_name)}|${kcalBucket}`;
+    const existing = bestByKey.get(key);
+    if (!existing || scoreHit(hit) > scoreHit(existing)) {
+      bestByKey.set(key, hit);
+    }
+  }
+  return Array.from(bestByKey.values());
+}
+
 const BEVERAGE_CATEGORY_SLUGS = new Set([
   "en:beverages",
   "en:sodas",
@@ -186,8 +245,14 @@ async function searchOffBranded(query: string) {
     const data = await res.json();
     const hits = Array.isArray(data?.hits) ? data.hits : [];
     return hits
-      .filter((h: any) => h?.code && (h?.product_name || h?.product_name_en || h?.generic_name) && hasAnyMacroField(h?.nutriments))
-      .slice(0, 10)
+      .filter(
+        (h: any) =>
+          h?.code &&
+          (h?.product_name || h?.product_name_en || h?.generic_name) &&
+          hasAnyMacroField(h?.nutriments) &&
+          passesMacroSanityCheck(h?.nutriments)
+      )
+      .slice(0, 12)
       .map((h: any) => {
         const n = h.nutriments || {};
         const unit = isBeverageProduct(h) ? "ml" : "g";
@@ -239,6 +304,34 @@ function mapCofidRowToFood(row: any) {
       sugar: String(round1(num(row.sugar_g) * scale)),
       sodium: String(Math.round(num(row.sodium_mg) * scale)),
     });
+  }
+  if (row.is_liquid) {
+    const existingAmounts = new Set(
+      servings.map((s) => Math.round(Number(s.metric_serving_amount) || 0))
+    );
+    const liquidPresets: { id: string; desc: string; ml: number }[] = [
+      { id: "330ml_can", desc: "330ml can", ml: 330 },
+      { id: "500ml_bottle", desc: "500ml bottle", ml: 500 },
+      { id: "250ml_glass", desc: "250ml glass", ml: 250 },
+    ];
+    for (const preset of liquidPresets) {
+      if (!existingAmounts.has(preset.ml)) {
+        const scale = preset.ml / 100;
+        servings.push({
+          serving_id: preset.id,
+          serving_description: preset.desc,
+          metric_serving_amount: String(preset.ml),
+          metric_serving_unit: "ml",
+          calories: String(Math.round(num(row.calories_kcal) * scale)),
+          carbohydrate: String(round1(num(row.carbs_g) * scale)),
+          protein: String(round1(num(row.protein_g) * scale)),
+          fat: String(round1(num(row.fat_g) * scale)),
+          saturated_fat: String(round1(num(row.saturated_fat_g) * scale)),
+          sugar: String(round1(num(row.sugar_g) * scale)),
+          sodium: String(Math.round(num(row.sodium_mg) * scale)),
+        });
+      }
+    }
   }
   return {
     food_id: `cofid:${row.food_code}`,
@@ -347,6 +440,9 @@ function mapOffProductToFood(p: any, fallbackCode: string) {
     if (!existingAmounts.has(500)) {
       servings.push(buildScaledServing("500ml_bottle", "500ml bottle", 500, "ml"));
     }
+    if (!existingAmounts.has(250)) {
+      servings.push(buildScaledServing("250ml_glass", "250ml glass", 250, "ml"));
+    }
   }
 
   const resolvedName =
@@ -445,7 +541,8 @@ Deno.serve(async (req: Request) => {
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-    if (!supabaseUrl || !supabaseAnonKey) {
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
       return Response.json({ error: "Server configuration error." }, { status: 500, headers: corsHeaders });
     }
 
@@ -454,6 +551,9 @@ Deno.serve(async (req: Request) => {
       supabaseAnonKey,
       { global: { headers: { Authorization: authHeader } } }
     );
+    const adminDb = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
 
     let userId: string | null = null;
     const token = authHeader.replace(/^Bearer\s+/i, "").trim();
@@ -465,7 +565,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (userId) {
-      const { data: banProfile, error: banErr } = await supabase
+      const { data: banProfile, error: banErr } = await adminDb
         .from("profiles")
         .select("is_banned, banned_reason")
         .eq("id", userId)
@@ -473,7 +573,12 @@ Deno.serve(async (req: Request) => {
 
       if (banErr) {
         console.error("[fatsecret-lookup] Ban check error:", banErr.message);
-      } else if (banProfile?.is_banned) {
+        return Response.json(
+          { error: "Service temporarily unavailable. Please try again shortly." },
+          { status: 503, headers: corsHeaders }
+        );
+      }
+      if (banProfile?.is_banned) {
         return Response.json(
           {
             error:
@@ -484,7 +589,7 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const { data: allowed, error: rpcError } = await supabase.rpc(
+      const { data: allowed, error: rpcError } = await adminDb.rpc(
         "increment_rate_limit",
         {
           p_user_id: userId,
@@ -496,7 +601,12 @@ Deno.serve(async (req: Request) => {
 
       if (rpcError) {
         console.error("Rate limit check error:", rpcError);
-      } else if (allowed === false) {
+        return Response.json(
+          { error: "Service temporarily unavailable. Please try again shortly." },
+          { status: 503, headers: corsHeaders }
+        );
+      }
+      if (allowed === false) {
         return Response.json(
           { error: "Too Many Requests. Please wait a moment before trying again." },
           { status: 429, headers: corsHeaders }
@@ -581,7 +691,7 @@ Deno.serve(async (req: Request) => {
       };
     });
 
-    const merged = [...cofidHits, ...offHits].slice(0, limit);
+    const merged = deduplicateFoodHits([...cofidHits, ...offHits]).slice(0, limit);
     return Response.json({ foods: { food: merged } }, { status: 200, headers: corsHeaders });
 
 

@@ -21,7 +21,9 @@ import { triggerHaptic } from "../../utils/haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { showAppAlert } from "../../components/CustomAlert";
+import { AutomationPausedBanner } from "../../components/maintenance/AutomationPausedBanner";
 import { useAuth } from "../../ctx/AuthContext";
+import { useSystemStatus } from "../../ctx/SystemStatusContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { supabase } from "../../lib/supabase";
@@ -43,6 +45,7 @@ export default function ImportUrlModal() {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const { profile } = useAuth();
+  const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
   const { hasFeature, shouldShowPaywall, isActiveTrainerLinked } = useEntitlements();
   const hasImporterFeature = hasFeature("web_recipe_importer");
 
@@ -109,6 +112,8 @@ export default function ImportUrlModal() {
   const handleExtract = async () => {
     Keyboard.dismiss();
 
+    if (systemStatus.ai_paused) return;
+
     if (isQuotaExhausted) {
       triggerHaptic("warning");
       if (shouldShowPaywall()) {
@@ -161,6 +166,10 @@ export default function ImportUrlModal() {
 
       if (error) {
         const parsed = await parseEdgeFunctionError(error);
+        if (parsed.status === 503 && parsed.code === "MAINTENANCE_PAUSED") {
+          markAiPausedLocally();
+          return;
+        }
         if (parsed.isExpectedGuard) {
           console.warn("[import-url] Guardrail:", parsed.status, parsed.message);
           showAppAlert("Service Notice", parsed.message);
@@ -357,6 +366,7 @@ export default function ImportUrlModal() {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
+            {systemStatus.ai_paused && <AutomationPausedBanner />}
             {/* Hero Card with Punchy Bullet Points */}
             <View
               style={[
@@ -550,10 +560,10 @@ export default function ImportUrlModal() {
               style={[
                 styles.primaryBtn,
                 {
-                  backgroundColor: isQuotaExhausted ? colors.surfaceSubtle : colors.primary,
-                  borderColor: isQuotaExhausted ? colors.cardBorder : "transparent",
-                  borderWidth: isQuotaExhausted ? 1 : 0,
-                  opacity: isLoading ? 0.7 : 1,
+                  backgroundColor: isQuotaExhausted || systemStatus.ai_paused ? colors.surfaceSubtle : colors.primary,
+                  borderColor: isQuotaExhausted || systemStatus.ai_paused ? colors.cardBorder : "transparent",
+                  borderWidth: isQuotaExhausted || systemStatus.ai_paused ? 1 : 0,
+                  opacity: isLoading || systemStatus.ai_paused ? 0.7 : 1,
                 },
               ]}
               onPress={
@@ -570,7 +580,7 @@ export default function ImportUrlModal() {
                     }
                   : handleExtract
               }
-              disabled={isLoading}
+              disabled={isLoading || systemStatus.ai_paused}
               activeOpacity={0.85}
             >
               {isLoading ? (

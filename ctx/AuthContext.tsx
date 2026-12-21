@@ -10,6 +10,20 @@ import { useAppStore } from '../store/useAppStore';
 import { resetRecipeServiceMemory } from '../services/recipeService';
 import { cancelPendingShoppingListSync } from '../services/shoppingListService';
 import { clearLocalHealthStore } from '../services/localHealthStore';
+import { clearCachedCoachDocuments } from '../services/coachHubService';
+import {
+  clearOfflineStoreForUser,
+  getOfflineReadCache,
+  setOfflineReadCache,
+} from '../services/offlineStore';
+import {
+  isAuthRevocationError,
+  isNetworkOrTimeoutError,
+} from '../services/offlineSyncEngine';
+import {
+  clearAllLocalNotificationsOnSignOut,
+  releaseDevicePushToken,
+} from '../services/pushNotificationService';
 import { Image } from 'expo-image';
 import { buildAvatarCacheKey, getSecureAvatarUrl } from '../lib/storage';
 
@@ -38,12 +52,16 @@ const USER_SCOPED_KEY_PREFIXES = [
   '@daily_swipes_',
   '@local_device_steps_',
   '@recipe_cache_',
+  '@unfiltered_catalog_vocab_v1_',
   '@bookmarked_recipes_',
   '@weigh_in_schedule_',
   '@meal_plan_cache_',
   '@saved_meal_plan_templates_v1_',
   '@daily_meal_instance_',
   '@active_shop_staples_',
+  '@pending_coach_invite_',
+  '@measurement_unit_',
+  '@body_map_figure_',
 ];
 
 export interface TrainerProfile {
@@ -79,6 +97,7 @@ export interface Profile {
   trainer?: TrainerProfile | null;
   trainer_bio?: string | null;
   account_status?: 'active' | 'locked_trainer_revoked' | 'inactive' | string | null;
+  deleted_at?: string | null;
   client_state?: 'active' | 'frozen' | 'deactivated' | string | null;
 
   goals?: string[] | null;
@@ -103,9 +122,14 @@ export interface Profile {
   weigh_in_schedule?: number[] | null;
   weigh_in_day?: number | null;
   weigh_in_time?: string | null;
+  mute_scheduled_weigh_in_when_daily?: boolean | null;
   trainer_data_sharing_consented_at?: string | null;
   coach_memory_summary?: string | null;
   self_managed_macros?: boolean | null;
+  flex_reserve_enabled?: boolean | null;
+  flex_reserve_daily_kcal?: number | null;
+  flex_reserve_day?: 'sat' | 'sun' | string | null;
+  allow_flex_reserve?: boolean | null;
   is_banned?: boolean | null;
   banned_reason?: string | null;
   trial_tier?: 'pro' | 'athlete' | string | null;
@@ -171,6 +195,7 @@ export interface AuthContextProps {
   isProLoading: boolean;
   isLocked: boolean;
   isLoading: boolean;
+  isOfflineMode: boolean;
   isTrainingDay: boolean;
   setIsTrainingDay: React.Dispatch<React.SetStateAction<boolean>>;
   unlock: () => Promise<void>;
@@ -195,6 +220,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [isProLoading, setIsProLoading] = useState<boolean>(true);
   const [isLocked, setIsLocked] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [isOfflineMode, setIsOfflineMode] = useState(false);
   const [isPickerSuppressed, setIsPickerSuppressed] = useState(false);
   const [isTrainingDay, setIsTrainingDay] = useState<boolean>(true);
   const appState = useRef(AppState.currentState);
@@ -282,10 +308,15 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         ).catch(() => {});
       }
 
-      return { ...data, trainer: unwrappedTrainer } as unknown as Profile;
+      const hydrated = { ...data, trainer: unwrappedTrainer } as unknown as Profile;
+      void setOfflineReadCache(userId, 'profile_snapshot', hydrated);
+      return hydrated;
     }
 
     if (error) {
+      if (isAuthRevocationError(error)) {
+        throw error;
+      }
       console.warn('[AuthContext] Profile join query failed, falling back to plain select:', error.message);
       const { data: fallbackData, error: fallbackError } = await withTimeout(
         supabase.from('profiles').select('*').eq('id', userId).single(),
@@ -294,10 +325,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       );
 
       if (!fallbackError && fallbackData) {
-        return fallbackData as unknown as Profile;
+        const hydrated = fallbackData as unknown as Profile;
+        void setOfflineReadCache(userId, 'profile_snapshot', hydrated);
+        return hydrated;
       }
       if (fallbackError) {
-        console.warn('[AuthContext] Fallback profile query failed:', fallbackError.message);
+        throw fallbackError;
       }
     }
 
@@ -363,7 +396,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const signOut = useCallback(async () => {
     const prevUserId = sessionUserIdRef.current;
 
-    // 1. Cancel any pending debounced recipe/swipe & shopping list syncs in memory
+    // 1. Release device push token (while JWT is still valid) and cancel/dismiss all local notifications
+    await Promise.allSettled([
+      releaseDevicePushToken(),
+      clearAllLocalNotificationsOnSignOut(),
+    ]);
+
+    // 2. Cancel any pending debounced recipe/swipe & shopping list syncs in memory
     resetRecipeServiceMemory();
     cancelPendingShoppingListSync();
 
@@ -385,12 +424,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       console.warn('[AuthContext] Failed to purge user AsyncStorage keys on signOut:', err);
     }
 
-    // 3. Clear local SQLite health store & reset Zustand store
-    await clearLocalHealthStore(prevUserId ?? undefined);
+    // 3. Clear local SQLite health store, offline cache/queue, cached coach documents & reset Zustand store
+    await Promise.allSettled([
+      clearLocalHealthStore(prevUserId ?? undefined),
+      clearOfflineStoreForUser(prevUserId ?? undefined),
+      clearCachedCoachDocuments(),
+    ]);
     useAppStore.getState().resetStore();
 
-    // 4. Sign out of Supabase and reset AuthContext state
-    await supabase.auth.signOut();
+    // 4. Sign out of Supabase (local session only so other devices stay signed in) and reset AuthContext state
+    await supabase.auth.signOut({ scope: 'local' });
     setSession(null);
     setProfile(null);
     setResolvedAvatarUrl(null);
@@ -462,22 +505,81 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
           if (!isMounted || currentHydrationId !== hydrationIdRef.current) return;
 
           if (hydratedProfile) {
-            setProfile(hydratedProfile);
-            setIsPro(computeProStatus(hydratedProfile));
+            let finalProfile = hydratedProfile;
+            if (finalProfile.account_status === 'pending_deletion') {
+              try {
+                const { data: wasCancelled } = await (supabase as any).rpc('cancel_account_deletion');
+                if (wasCancelled) {
+                  const refreshed = await fetchProfileWithFallback(newSession.user.id);
+                  if (refreshed) finalProfile = refreshed;
+                }
+              } catch (cancelErr) {
+                console.warn('[AuthContext] Failed to auto-cancel pending deletion:', cancelErr);
+              }
+            }
+            if (!finalProfile.trainer_id && newSession.user.email) {
+              const cleanEmail = newSession.user.email.trim().toLowerCase();
+              const pendingKey = `@pending_coach_invite_${cleanEmail}`;
+              try {
+                const rawPending = await AsyncStorage.getItem(pendingKey);
+                if (rawPending) {
+                  const parsed = JSON.parse(rawPending) as { code?: string; consentedAt?: string };
+                  if (parsed?.code && parsed?.consentedAt) {
+                    const { error: inviteErr } = await supabase.rpc('consume_trainer_invite', {
+                      p_invite_code: parsed.code,
+                      p_user_id: newSession.user.id,
+                      p_consented_at: parsed.consentedAt,
+                    } as any);
+                    if (!inviteErr) {
+                      const refreshed = await fetchProfileWithFallback(newSession.user.id);
+                      if (refreshed) finalProfile = refreshed;
+                    } else {
+                      console.warn('[AuthContext] Pending invite consumption warning:', inviteErr.message);
+                    }
+                  }
+                  await AsyncStorage.removeItem(pendingKey);
+                }
+              } catch (pendingErr) {
+                console.warn('[AuthContext] Pending invite check skipped:', pendingErr);
+              }
+            }
+            if (!isMounted || currentHydrationId !== hydrationIdRef.current) return;
+            setIsOfflineMode(false);
+            setProfile(finalProfile);
+            setIsPro(computeProStatus(finalProfile));
           } else {
+            setIsOfflineMode(false);
             setProfile(null);
             setResolvedAvatarUrl(null);
             setResolvedTrainerAvatarUrl(null);
             setIsPro(false);
           }
         } catch (e) {
-          console.error('Error hydrating profile on session change:', e);
-          if (isMounted && currentHydrationId === hydrationIdRef.current) {
-            setProfile(null);
-            setResolvedAvatarUrl(null);
-            setResolvedTrainerAvatarUrl(null);
-            setIsPro(false);
+          if (!isMounted || currentHydrationId !== hydrationIdRef.current) return;
+          if (!isAuthRevocationError(e) && isNetworkOrTimeoutError(e)) {
+            const cachedProfile = await getOfflineReadCache<Profile>(
+              newSession.user.id,
+              'profile_snapshot'
+            );
+            if (
+              cachedProfile &&
+              cachedProfile.id === newSession.user.id &&
+              cachedProfile.is_banned !== true &&
+              (!cachedProfile.account_status || cachedProfile.account_status === 'active')
+            ) {
+              setIsOfflineMode(true);
+              setProfile(cachedProfile);
+              setIsPro(computeProStatus(cachedProfile));
+              return;
+            }
+          } else if (isAuthRevocationError(e)) {
+            await clearOfflineStoreForUser(newSession.user.id);
           }
+          setIsOfflineMode(false);
+          setProfile(null);
+          setResolvedAvatarUrl(null);
+          setResolvedTrainerAvatarUrl(null);
+          setIsPro(false);
         } finally {
           if (isMounted && currentHydrationId === hydrationIdRef.current) {
             setIsProLoading(false);
@@ -565,6 +667,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         isProLoading,
         isLocked,
         isLoading,
+        isOfflineMode,
         isTrainingDay,
         setIsTrainingDay,
         unlock,

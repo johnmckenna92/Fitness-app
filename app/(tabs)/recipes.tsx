@@ -3,32 +3,22 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { CustomAlert } from "../../components/CustomAlert";
 import { EmptyState } from "../../components/EmptyState";
 import { AppText } from "../../components/ui/AppText";
+import { ProfileAvatarButton } from "../../components/ui/ProfileAvatarButton";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
-import {
-  getCalibrationEligibility,
-  snoozeCalibrationWeek,
-} from "../../services/tasteCalibrationService";
-import {
-  RecipeCatalogSkeleton,
-  RecipeSwipeSkeleton,
-} from "../../components/RecipeCatalogSkeleton";
+import { fetchUserSavedStacks } from "../../services/stackService";
+import { RecipeCatalogSkeleton } from "../../components/RecipeCatalogSkeleton";
 import { RecipeCatalog } from "../../components/RecipeCatalog";
 import { FilterState, RecipeFiltersModal } from "../../components/RecipeFiltersModal";
-import { RecipeSwipeDeck } from "../../components/RecipeSwipeDeck";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
@@ -36,25 +26,16 @@ import { useEntitlements } from "../../hooks/useEntitlements";
 import {
   RecipeSortOptions,
   fetchRecipesCatalog,
-  fetchSwipeDeck,
   getCachedRecipes,
   getUserPreferences,
-  invalidateRecipeCache,
   matchesRecipeFilter,
-  recordRecipeSwipe,
   setCachedRecipes,
-  warmRecipeCache,
 } from "../../services/recipeService";
 import { AddToPlannerSheet } from "../../components/planner/AddToPlannerSheet";
 import { addMealsToPlanner, getWeekStartDate } from "../../services/mealPlannerService";
 import { getMacrosPerServing } from "../../utils/formatters";
 import { loadBookmarkedRecipes, toggleBookmark } from "../../services/bookmarkService";
-import {
-  SwipeLimitStatus,
-  getDailySwipeStatus,
-  recordDailySwipe,
-} from "../../services/subscriptionService";
-import { MealType, Recipe, UnifiedRecipe, UserPreferences } from "../../types/database";
+import { MealType, Recipe } from "../../types/database";
 
 function getWeekKey(): string {
   const d = new Date();
@@ -65,7 +46,14 @@ function getWeekKey(): string {
   return `${year}-W${week}`;
 }
 
-type ViewMode = "catalog" | "swipe" | "saved";
+function isStackRecipe(recipe: Recipe): boolean {
+  return (
+    Array.isArray(recipe.tags) &&
+    recipe.tags.some((t) => String(t).toLowerCase() === "macrostack_stack")
+  );
+}
+
+type ViewMode = "catalog" | "saved";
 
 const FILTER_CHIPS = [
   { id: "fewest_ingredients", label: "Fewest Ingredients", group: "sort", value: "fewest_ingredients" },
@@ -87,13 +75,15 @@ export default function RecipesCatalogScreen() {
   const { colors, isDark } = useTheme();
   const activeAccentTextColor = isDark ? colors.background : colors.text;
   const [mode, setMode] = useState<ViewMode>(
-    params.mode === "swipe" ? "swipe" : params.mode === "saved" ? "saved" : "catalog"
+    params.mode === "saved" ? "saved" : "catalog"
   );
   const [prevModeParam, setPrevModeParam] = useState(params.mode);
   if (params.mode !== prevModeParam) {
     setPrevModeParam(params.mode);
-    if (params.mode === "swipe" || params.mode === "saved" || params.mode === "catalog") {
+    if (params.mode === "saved" || params.mode === "catalog") {
       setMode(params.mode);
+    } else if (params.mode === "swipe") {
+      setMode("catalog");
     }
   }
 
@@ -115,22 +105,15 @@ export default function RecipesCatalogScreen() {
   });
   const catalogPoolRef = useRef<Recipe[]>([]);
 
-  // Bookmarks State
+  // Bookmarks & Saved Stacks State
   const [bookmarkedRecipes, setBookmarkedRecipes] = useState<Recipe[]>([]);
+  const [savedStacks, setSavedStacks] = useState<Recipe[]>([]);
 
-  // Swipe Protocol State
-  const [deck, setDeck] = useState<UnifiedRecipe[]>([]);
-  const [isDeckLoading, setIsDeckLoading] = useState(false);
-  const [userPrefs, setUserPrefs] = useState<UserPreferences | null>(null);
-
-  const { profile, refreshProfile } = useAuth();
+  const { profile } = useAuth();
   const {
-    tier,
     limits: tierLimits,
     hasProAccess,
-    isActiveTrainerLinked,
     getLimitReachedMessage,
-    shouldShowPaywall,
   } = useEntitlements();
   const { effectiveTargets: dailyTargets } = useDailyBlueprint();
   const dietaryPreferences = profile?.dietary_preferences ?? null;
@@ -144,7 +127,7 @@ export default function RecipesCatalogScreen() {
   }, [dietaryKey, exclusionsKey]);
 
   const buildSortOptions = useCallback(
-    (prefs: UserPreferences | null, overrideDietary?: string | null): RecipeSortOptions => ({
+    (prefs: Awaited<ReturnType<typeof getUserPreferences>>, overrideDietary?: string | null): RecipeSortOptions => ({
       preferences: prefs,
       macroGoals: {
         targetCalories: dailyTargets.calories,
@@ -173,37 +156,33 @@ export default function RecipesCatalogScreen() {
 
   const isFetchingMoreRef = useRef(false);
   const isLoadingRef = useRef(false);
-  const hasAttemptedDeckLoadRef = useRef(false);
-  const refillInFlightRef = useRef(false);
-  const deckExhaustedRef = useRef(false);
-  const sessionSwipedIdsRef = useRef<Set<string>>(new Set());
   const catalogRequestIdRef = useRef(0);
-
-  // Subscription & Daily Swipe Limit State
-  const [swipeStatus, setSwipeStatus] = useState<SwipeLimitStatus | null>(null);
-  const [isLimitReached, setIsLimitReached] = useState(false);
 
   // Custom Alert State (Zero native OS alerts)
   const [alert, setAlert] = useState({ visible: false, title: "", message: "" });
-  const [showTasteCta, setShowTasteCta] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       if (!profile?.id) {
-        setShowTasteCta(false);
         setBookmarkedRecipes([]);
+        setSavedStacks([]);
         return;
       }
-      void getCalibrationEligibility({
-        userId: profile.id,
-        dietaryPreferences: profile.dietary_preferences,
-        hardExclusions: profile.hard_exclusions,
-      }).then(({ eligible }) => {
-        setShowTasteCta(eligible);
-      });
       void loadBookmarkedRecipes(profile.id).then(setBookmarkedRecipes);
+      void fetchUserSavedStacks().then((res) => {
+        if (!res.error) setSavedStacks(res.stacks);
+      });
     }, [profile])
   );
+
+  const savedCombinedRecipes = useMemo(() => {
+    const map = new Map<string, Recipe>();
+    for (const s of savedStacks) map.set(String(s.id), s);
+    for (const b of bookmarkedRecipes) {
+      if (!map.has(String(b.id))) map.set(String(b.id), b);
+    }
+    return Array.from(map.values());
+  }, [savedStacks, bookmarkedRecipes]);
 
   const bookmarkedIds = useMemo(
     () => new Set(bookmarkedRecipes.map((r) => String(r.id))),
@@ -234,10 +213,11 @@ export default function RecipesCatalogScreen() {
         const cached = await getCachedRecipes(profile.id);
         if (requestId !== catalogRequestIdRef.current) return;
         if (cached && cached.length > 0) {
-          catalogPoolRef.current = cached;
-          setRecipes(cached);
+          const filteredCached = cached.filter((r) => !isStackRecipe(r));
+          catalogPoolRef.current = filteredCached;
+          setRecipes(filteredCached);
           setPage(0);
-          setHasMore(cached.length >= 150);
+          setHasMore(filteredCached.length >= 150);
           setCatalogError(null);
           setIsLoading(false);
           isLoadingRef.current = false;
@@ -258,7 +238,6 @@ export default function RecipesCatalogScreen() {
       try {
         const prefs = await getUserPreferences(profile?.id);
         if (requestId !== catalogRequestIdRef.current) return;
-        setUserPrefs(prefs);
         const sortOptions = buildSortOptions(prefs, currentFilters.dietaryPreference || null);
 
         const result = await fetchRecipesCatalog({
@@ -276,7 +255,7 @@ export default function RecipesCatalogScreen() {
           setCatalogError(result.error);
           setAlert({
             visible: true,
-            title: "CATALOG RETRIEVAL NOTICE",
+            title: "Unable to Load Recipes",
             message: result.error,
           });
         } else {
@@ -286,6 +265,7 @@ export default function RecipesCatalogScreen() {
         const dedupeList = (items: Recipe[]) => {
           const map = new Map<string, Recipe>();
           for (const item of items) {
+            if (isStackRecipe(item)) continue;
             map.set(String(item.id), item);
           }
           return Array.from(map.values());
@@ -310,6 +290,7 @@ export default function RecipesCatalogScreen() {
             const existingMap = new Map(prev.map((r) => [String(r.id), r]));
             const beforeSize = existingMap.size;
             for (const r of result.data) {
+              if (isStackRecipe(r)) continue;
               if (!existingMap.has(String(r.id))) {
                 existingMap.set(String(r.id), r);
               }
@@ -321,7 +302,7 @@ export default function RecipesCatalogScreen() {
         }
       } catch (error) {
         if (requestId === catalogRequestIdRef.current) {
-          console.error('[Profile Fetch Error]:', error);
+          console.error('[Recipes Fetch Error]:', error);
           setIsLoading(false);
         }
       } finally {
@@ -354,70 +335,6 @@ export default function RecipesCatalogScreen() {
     return () => clearTimeout(handler);
   }, [filters, loadCatalog]);
 
-  // 2. Hydrate Swipe Deck & Preferences (exclude user-owned & already swiped)
-  const filterUniqueDeck = useCallback(
-    (items: UnifiedRecipe[], prefs: UserPreferences | null) => {
-      const swipedIds = new Set([
-        ...(prefs?.liked_recipe_ids || []).map(String),
-        ...(prefs?.disliked_recipe_ids || []).map(String),
-      ]);
-      const seen = new Set<string>();
-      return items.filter((r) => {
-        const idStr = String(r.id);
-        if (seen.has(idStr)) return false;
-        seen.add(idStr);
-        if (profile?.id && r.user_id === profile.id) return false;
-        if (swipedIds.has(idStr)) return false;
-        return true;
-      });
-    },
-    [profile]
-  );
-
-  const loadDeck = useCallback(async () => {
-    setIsDeckLoading(true);
-    deckExhaustedRef.current = false;
-    try {
-      const prefs = await getUserPreferences(profile?.id);
-      setUserPrefs(prefs);
-      const sortOptions = buildSortOptions(prefs);
-      const excludeIds = Array.from(sessionSwipedIdsRef.current);
-
-      const fetchedDeck = await fetchSwipeDeck(
-        30,
-        {
-          targetCalories: dailyTargets.calories,
-          targetProtein: dailyTargets.protein,
-          targetCarbs: dailyTargets.carbs,
-          targetFats: dailyTargets.fats,
-          mealsPerDay: profile?.meals_per_day || 3,
-        },
-        sortOptions,
-        excludeIds
-      );
-      const filtered = filterUniqueDeck(fetchedDeck, prefs).filter(
-        (r) => !sessionSwipedIdsRef.current.has(String(r.id))
-      );
-      if (filtered.length === 0) {
-        deckExhaustedRef.current = true;
-      }
-      setDeck(filtered);
-    } catch (error) {
-      console.error('[Profile Fetch Error]:', error);
-      setIsLoading(false);
-      setIsDeckLoading(false);
-    } finally {
-      setIsDeckLoading(false);
-    }
-  }, [buildSortOptions, dailyTargets, profile, filterUniqueDeck]);
-
-  useEffect(() => {
-    if (mode === "swipe" && deck.length === 0 && !isDeckLoading && !hasAttemptedDeckLoadRef.current) {
-      hasAttemptedDeckLoadRef.current = true;
-      loadDeck();
-    }
-  }, [mode, deck.length, isDeckLoading, loadDeck]);
-
   const handleEndReached = useCallback(() => {
     if (isFetchingMoreRef.current || isLoadingRef.current || !hasMore) {
       return;
@@ -426,25 +343,6 @@ export default function RecipesCatalogScreen() {
     setPage(nextPage);
     loadCatalog(nextPage, filters);
   }, [hasMore, page, filters, loadCatalog]);
-
-  const refreshSwipeLimit = useCallback(async () => {
-    try {
-      const status = await getDailySwipeStatus(profile?.id, tier, profile?.trainer_id);
-      setSwipeStatus(status);
-      setIsLimitReached(!status.allowed);
-    } catch (error) {
-      console.error('[Profile Fetch Error]:', error);
-      setIsLoading(false);
-      setIsDeckLoading(false);
-    }
-  }, [profile, tier]);
-
-  useEffect(() => {
-    /* eslint-disable react-hooks/set-state-in-effect */
-    if (mode === "swipe") {
-      refreshSwipeLimit();
-    }
-  }, [mode, refreshSwipeLimit]);
 
   const checkAndIncrementWeeklyRecipes = async (recipeId: number | string): Promise<boolean> => {
     if (tierLimits.maxShoppingListWeekly === Infinity) return true;
@@ -468,89 +366,10 @@ export default function RecipesCatalogScreen() {
     return true;
   };
 
-  const handleSwipeAction = async (
-    recipe: Recipe | UnifiedRecipe,
-    action: "like" | "dislike"
-  ) => {
-    if (swipeStatus && !swipeStatus.allowed) {
-      setIsLimitReached(true);
-      return;
-    }
-    const status = await recordDailySwipe(profile?.id, tier, profile?.trainer_id);
-    setSwipeStatus(status);
-    if (status.limit === 0) {
-      setIsLimitReached(true);
-      return;
-    }
-
-    sessionSwipedIdsRef.current.add(String(recipe.id));
-    setDeck((prev) => prev.filter((r) => String(r.id) !== String(recipe.id)));
-    const updated = await recordRecipeSwipe(recipe, action);
-    setUserPrefs(updated);
-
-    if (status.swipesToday === 5 && profile?.id) {
-      await invalidateRecipeCache(profile.id);
-      void warmRecipeCache(profile.id, buildSortOptions(updated)).then((fresh) => {
-        if (fresh.length > 0 && !filters.mealType && !filters.protein && filters.sortBy === "recommended") {
-          setRecipes(fresh);
-        }
-      });
-    }
-
-    if (status.remaining <= 0) {
-      setIsLimitReached(true);
-    } else if (deck.length <= 5 && !refillInFlightRef.current && !deckExhaustedRef.current) {
-      refillInFlightRef.current = true;
-      try {
-        const excludeIds = Array.from(
-          new Set([
-            ...deck.map((r) => String(r.id)),
-            ...Array.from(sessionSwipedIdsRef.current),
-          ])
-        );
-        const more = await fetchSwipeDeck(
-          25,
-          {
-            targetCalories: dailyTargets.calories,
-            targetProtein: dailyTargets.protein,
-            targetCarbs: dailyTargets.carbs,
-            targetFats: dailyTargets.fats,
-            mealsPerDay: profile?.meals_per_day || 3,
-          },
-          buildSortOptions(updated),
-          excludeIds
-        );
-        const freshCandidates = filterUniqueDeck(more, updated).filter(
-          (item) => !sessionSwipedIdsRef.current.has(String(item.id))
-        );
-        if (freshCandidates.length === 0) {
-          deckExhaustedRef.current = true;
-        }
-        setDeck((prev) => {
-          const existingIds = new Set(prev.map((p) => String(p.id)));
-          const freshUnique = freshCandidates.filter(
-            (item) => !existingIds.has(String(item.id))
-          );
-          return [...prev, ...freshUnique];
-        });
-      } finally {
-        refillInFlightRef.current = false;
-      }
-    }
-  };
-
-  const handleSwipeRight = (recipe: Recipe | UnifiedRecipe) => handleSwipeAction(recipe, "like");
-  const handleSwipeLeft = (recipe: Recipe | UnifiedRecipe) => handleSwipeAction(recipe, "dislike");
-
-  const handleUpgrade = () => {
-    if (isActiveTrainerLinked) return;
-    router.push("/subscription" as any);
-  };
-
   const [plannerTargetRecipe, setPlannerTargetRecipe] = useState<Recipe | null>(null);
 
-  const handleAddToProtocol = (recipe: Recipe | UnifiedRecipe) => {
-    setPlannerTargetRecipe(recipe as Recipe);
+  const handleAddToProtocol = (recipe: Recipe) => {
+    setPlannerTargetRecipe(recipe);
   };
 
   const handleConfirmAddToPlanner = async ({
@@ -605,10 +424,10 @@ export default function RecipesCatalogScreen() {
       setPlannerTargetRecipe(null);
       triggerSaveTick();
     } catch {
-      Toast.show({
-        type: "error",
-        text1: "Planner Error",
-        text2: "Failed to add recipe to weekly planner.",
+      setAlert({
+        visible: true,
+        title: "Unable to Add Meal",
+        message: "Failed to add recipe to your weekly planner. Please try again.",
       });
     }
   };
@@ -626,33 +445,22 @@ export default function RecipesCatalogScreen() {
 
   return (
     <View style={[s.c, { paddingTop: insets.top, backgroundColor: colors.background }]}>
-      <View style={[s.h, { borderBottomColor: colors.borderSubtle, backgroundColor: colors.surface }]}>
-        <View style={[s.modeToggle, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
-          {(
-            [
-              { id: "catalog", label: "Discover" },
-              { id: "swipe", label: "Swipe" },
-              { id: "saved", label: "Saved" },
-            ] as const
-          ).map((tab) => {
-            const active = mode === tab.id;
-            return (
-              <TouchableOpacity
-                key={tab.id}
-                style={[s.modeBtn, { flex: 1, minWidth: 0, paddingHorizontal: 8 }, active && { backgroundColor: colors.primary }]}
-                onPress={() => {
-                  setMode(tab.id);
-                }}
-              >
-                <Text style={[s.modeText, { color: active ? activeAccentTextColor : colors.textSecondary }]}>
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        <View style={[s.headerActions, { marginLeft: 8 }]}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingHorizontal: 16,
+          paddingTop: 8,
+          paddingBottom: 6,
+          backgroundColor: colors.surface,
+          gap: 8,
+        }}
+      >
+        <AppText style={{ fontSize: 22, fontWeight: "800", letterSpacing: -0.4, color: colors.text, flex: 1 }}>
+          Recipes
+        </AppText>
+        <View style={[s.headerActions, { marginRight: 2 }]}>
           <TouchableOpacity
             style={[s.btn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
             onPress={() => router.push("/dietary-allergens" as any)}
@@ -669,7 +477,7 @@ export default function RecipesCatalogScreen() {
             accessibilityRole="button"
           >
             <Ionicons name="add" size={16} color={colors.primary} />
-            <Text style={{ fontSize: 11, fontWeight: "800", color: colors.text }}>Import</Text>
+            <AppText style={{ fontSize: 11, fontWeight: "800", color: colors.text }}>Import</AppText>
           </TouchableOpacity>
 
           {mode === "catalog" && (
@@ -682,182 +490,66 @@ export default function RecipesCatalogScreen() {
             </TouchableOpacity>
           )}
         </View>
+        <ProfileAvatarButton />
+      </View>
+      <View style={[s.h, { borderBottomColor: colors.borderSubtle, backgroundColor: colors.surface, paddingVertical: 8 }]}>
+        <View style={[s.modeToggle, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
+          {(
+            [
+              { id: "catalog", label: "Discover" },
+              { id: "saved", label: "Saved" },
+            ] as const
+          ).map((tab) => {
+            const active = mode === tab.id;
+            return (
+              <TouchableOpacity
+                key={tab.id}
+                style={[s.modeBtn, { flex: 1, minWidth: 0, paddingHorizontal: 8 }, active && { backgroundColor: colors.primary }]}
+                onPress={() => {
+                  setMode(tab.id);
+                }}
+              >
+                <AppText style={[s.modeText, { color: active ? activeAccentTextColor : colors.textSecondary }]}>
+                  {tab.label}
+                </AppText>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
 
-      {showTasteCta && (
-        <View
+      {mode === "catalog" && (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => router.push("/build-stack" as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Build Your Stack"
           style={[
             s.tasteCtaBar,
             {
               backgroundColor: colors.surface,
               borderBottomColor: colors.borderSubtle,
+              paddingVertical: 8,
             },
           ]}
         >
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => router.push("/(onboarding)/taste-profile?mode=weekly" as any)}
-            style={s.tasteCtaLeft}
-          >
-            <View style={[s.tasteCtaIcon, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="flame-outline" size={15} color={colors.primaryText} />
-            </View>
+          <View style={s.tasteCtaLeft}>
+            <Ionicons name="layers-outline" size={16} color={colors.primaryText} />
             <View style={{ flex: 1 }}>
               <AppText style={[s.tasteCtaTitle, { color: colors.text }]} numberOfLines={1}>
-                Weekly Taste Check-In
+                Build Your Stack
               </AppText>
               <AppText style={[s.tasteCtaSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                5 quick swipes to refine your recommendations
+                Customise burgers, bowls &amp; flatbreads to fit your macros
               </AppText>
             </View>
-          </TouchableOpacity>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <TouchableOpacity
-              onPress={() => {
-                setShowTasteCta(false);
-                if (profile?.id) void snoozeCalibrationWeek(profile.id);
-              }}
-              style={{ paddingHorizontal: 8, paddingVertical: 6 }}
-            >
-              <AppText style={{ fontSize: 12, fontWeight: "700", color: colors.textMuted }}>Later</AppText>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => router.push("/(onboarding)/taste-profile?mode=weekly" as any)}
-              style={[s.tasteCtaPill, { backgroundColor: colors.primary }]}
-            >
-              <AppText style={[s.tasteCtaPillText, { color: colors.onPrimary }]}>Start (5)</AppText>
-            </TouchableOpacity>
           </View>
-        </View>
+          <View style={[s.tasteCtaPill, { backgroundColor: colors.primary }]}>
+            <AppText style={[s.tasteCtaPillText, { color: colors.onPrimary }]}>Build</AppText>
+          </View>
+        </TouchableOpacity>
       )}
 
-      {mode === "swipe" && (
-        <View style={s.swipeContainer}>
-          <View style={[s.prefBar, { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle }]}>
-            <View style={s.prefInfo}>
-              <Ionicons name="flame" size={14} color={colors.primary} />
-              <Text style={[s.prefText, { color: colors.textSecondary }]}>
-                {userPrefs?.look_alike_dictionary?.totalSwiped || 0} swiped • Avg{" "}
-                {userPrefs?.look_alike_dictionary?.avgProtein || 0}g protein
-              </Text>
-            </View>
-            {swipeStatus && swipeStatus.limit > 0 && (
-              <View style={[s.quotaBadge, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
-                <Text style={[s.quotaText, { color: colors.textSecondary }]}>
-                  {swipeStatus.remaining} / {swipeStatus.limit} left today
-                </Text>
-              </View>
-            )}
-            <TouchableOpacity onPress={loadDeck} style={s.refreshBtn}>
-              <Ionicons name="refresh" size={14} color={colors.textSecondary} />
-            </TouchableOpacity>
-          </View>
-
-          {isDeckLoading ? (
-            <RecipeSwipeSkeleton />
-          ) : isLimitReached ? (
-            swipeStatus && swipeStatus.swipesToday >= 5 ? (
-              <View style={s.paywallContainer}>
-                <View
-                  style={[
-                    s.paywallIconCircle,
-                    { backgroundColor: colors.primary + "18", borderColor: colors.primary },
-                  ]}
-                >
-                  <Ionicons name="checkmark-circle" size={34} color={colors.primary} />
-                </View>
-                <Text style={[s.paywallTitle, { color: colors.text }]}>
-                  Daily Taste Calibration Complete (5/5)
-                </Text>
-                <Text style={[s.paywallSub, { color: colors.textSecondary }]}>
-                  Your recipe feed has been refreshed with today&apos;s taste preferences. Come back tomorrow for 5 more calibration swipes.
-                </Text>
-                <TouchableOpacity
-                  style={[s.reloadDeckBtn, { backgroundColor: colors.primary }]}
-                  onPress={() => setMode("catalog")}
-                  activeOpacity={0.8}
-                >
-                  <Ionicons name="grid-outline" size={16} color={activeAccentTextColor} />
-                  <Text style={[s.reloadDeckText, { color: activeAccentTextColor }]}>
-                    VIEW CALIBRATED FEED
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            ) : (
-            <View style={s.paywallContainer}>
-              <View
-                style={[
-                  s.paywallIconCircle,
-                  { backgroundColor: colors.primary + "18", borderColor: colors.primary },
-                ]}
-              >
-                <Ionicons name="lock-closed" size={32} color={colors.primary} />
-              </View>
-              <Text style={[s.paywallTitle, { color: colors.text }]}>Daily Limit Reached</Text>
-              <Text style={[s.paywallSub, { color: colors.textSecondary }]}>
-                {getLimitReachedMessage("swipes")}
-              </Text>
-
-              {shouldShowPaywall() && !isActiveTrainerLinked && (
-                <View style={s.paywallActions}>
-                  {tier !== "pro" && (
-                    <TouchableOpacity
-                      style={[s.upgradeProBtn, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
-                      onPress={handleUpgrade}
-                      activeOpacity={0.8}
-                    >
-                      <View style={s.btnContentRow}>
-                        <Text style={s.upgradeProBtnText}>Upgrade to Pro</Text>
-                        <Text style={s.btnSubText}>20 Daily Swipes • Unlimited Recipes</Text>
-                      </View>
-                      <Ionicons name="arrow-forward" size={18} color={colors.background} />
-                    </TouchableOpacity>
-                  )}
-
-                  <TouchableOpacity
-                    style={s.viewPlansBtn}
-                    onPress={() => router.push("/subscription" as any)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={s.viewPlansText}>View Full Plan Pricing & Features</Text>
-                  </TouchableOpacity>
-                </View>
-              )}
-            </View>
-            )
-          ) : deck.length === 0 ? (
-            <ScrollView
-              contentContainerStyle={{ flexGrow: 1, justifyContent: "center" }}
-              refreshControl={
-                <RefreshControl
-                  refreshing={isDeckLoading}
-                  onRefresh={loadDeck}
-                  tintColor={colors.tint || colors.primary}
-                  colors={[colors.tint || colors.primary]}
-                />
-              }
-            >
-              <EmptyState
-                icon="SearchX"
-                title="You're all caught up"
-                subtext="You've reviewed all available recipes for now. Refresh to check for more."
-                buttonText="Refresh Recipes"
-                onRetry={loadDeck}
-              />
-            </ScrollView>
-          ) : (
-            <View style={s.deckArea}>
-              <RecipeSwipeDeck
-                recipes={deck}
-                onSwipeRight={handleSwipeRight}
-                onSwipeLeft={handleSwipeLeft}
-                onAddToProtocol={handleAddToProtocol}
-                onDeckEmpty={loadDeck}
-              />
-            </View>
-          )}
-        </View>
-      )}
 
       {(mode === "catalog" || mode === "saved") && (
         <>
@@ -904,7 +596,7 @@ export default function RecipesCatalogScreen() {
                         }
                       }}
                     >
-                      <Text
+                      <AppText
                         style={[
                           s.filterChipText,
                           { color: colors.textSecondary },
@@ -912,7 +604,7 @@ export default function RecipesCatalogScreen() {
                         ]}
                       >
                         {chip.label}
-                      </Text>
+                      </AppText>
                     </TouchableOpacity>
                   );
                 })}
@@ -924,7 +616,7 @@ export default function RecipesCatalogScreen() {
             <RecipeCatalogSkeleton count={8} />
           ) : (
             <RecipeCatalog
-              recipes={mode === "saved" ? bookmarkedRecipes : recipes}
+              recipes={mode === "saved" ? savedCombinedRecipes : recipes}
               onAddToProtocol={handleAddToProtocol}
               bookmarkedIds={bookmarkedIds}
               onToggleBookmark={handleToggleBookmark}
@@ -991,7 +683,7 @@ export default function RecipesCatalogScreen() {
           ]}
         >
           <View style={s.importModalHeader}>
-            <Text style={[s.importModalTitle, { color: colors.text }]}>Add or Import Recipe</Text>
+            <AppText style={[s.importModalTitle, { color: colors.text }]}>Add or Import Recipe</AppText>
             <TouchableOpacity onPress={() => setIsImportMenuOpen(false)}>
               <Ionicons name="close" size={20} color={colors.textSecondary} />
             </TouchableOpacity>
@@ -1005,14 +697,12 @@ export default function RecipesCatalogScreen() {
             }}
             activeOpacity={0.7}
           >
-            <View style={[s.importOptionIcon, { backgroundColor: colors.primaryLight + "25" }]}>
-              <Ionicons name="globe-outline" size={20} color={colors.primary} />
-            </View>
+            <Ionicons name="globe-outline" size={20} color={colors.primary} />
             <View style={{ flex: 1 }}>
-              <Text style={[s.importOptionTitle, { color: colors.text }]}>Extract from Web URL</Text>
-              <Text style={[s.importOptionSub, { color: colors.textSecondary }]}>
+              <AppText style={[s.importOptionTitle, { color: colors.text }]}>Extract from Web URL</AppText>
+              <AppText style={[s.importOptionSub, { color: colors.textSecondary }]}>
                 Paste any recipe URL to extract ingredients, macros & instructions.
-              </Text>
+              </AppText>
             </View>
             <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </TouchableOpacity>
@@ -1025,14 +715,12 @@ export default function RecipesCatalogScreen() {
             }}
             activeOpacity={0.7}
           >
-            <View style={[s.importOptionIcon, { backgroundColor: colors.primaryLight + "25" }]}>
-              <Ionicons name="camera-outline" size={20} color={colors.primary} />
-            </View>
+            <Ionicons name="camera-outline" size={20} color={colors.primary} />
             <View style={{ flex: 1 }}>
-              <Text style={[s.importOptionTitle, { color: colors.text }]}>Scan Recipe Image / Label</Text>
-              <Text style={[s.importOptionSub, { color: colors.textSecondary }]}>
+              <AppText style={[s.importOptionTitle, { color: colors.text }]}>Scan Recipe Image / Label</AppText>
+              <AppText style={[s.importOptionSub, { color: colors.textSecondary }]}>
                 Snap photos of cookbook pages, printouts, or packaging.
-              </Text>
+              </AppText>
             </View>
             <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </TouchableOpacity>
@@ -1050,7 +738,7 @@ export default function RecipesCatalogScreen() {
         visible={alert.visible}
         title={alert.title}
         message={alert.message}
-        buttonText="ACKNOWLEDGE"
+        buttonText="OK"
         onClose={() => setAlert({ visible: false, title: "", message: "" })}
       />
     </View>
@@ -1139,57 +827,9 @@ const s = StyleSheet.create({
   modeText: { fontSize: 11, fontWeight: "800" },
   modeTextActive: { color: "#0a0a0a" },
   btn: {
-    backgroundColor: "#171717",
     padding: 8,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: "#262626",
-  },
-  importWebBar: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-  },
-  importWebCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  importWebLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    flex: 1,
-  },
-  importWebIconBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  importWebTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-    letterSpacing: -0.2,
-  },
-  importWebSub: {
-    fontSize: 11,
-    marginTop: 1,
-  },
-  importWebRight: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    marginLeft: 8,
   },
   swipeContainer: { flex: 1 },
   prefBar: {
@@ -1204,6 +844,16 @@ const s = StyleSheet.create({
   },
   prefInfo: { flexDirection: "row", alignItems: "center", gap: 6 },
   prefText: { fontSize: 11, fontWeight: "700", color: "#cbd5e1" },
+  undoBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  undoBtnText: { fontSize: 11, fontWeight: "700" },
   refreshBtn: { padding: 4 },
   deckArea: { flex: 1, position: "relative" },
   emptyDeck: {
@@ -1319,10 +969,6 @@ const s = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 20,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
-    elevation: 6,
   },
   paywallTitle: {
     fontSize: 22,
@@ -1373,34 +1019,6 @@ const s = StyleSheet.create({
     fontWeight: "700",
     marginTop: 2,
   },
-  upgradeAthleteBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "#171717",
-    borderWidth: 1.5,
-    borderColor: "#f59e0b",
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    shadowColor: "#f59e0b",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  upgradeAthleteBtnText: {
-    color: "#f8fafc",
-    fontSize: 15,
-    fontWeight: "800",
-    letterSpacing: -0.2,
-  },
-  athleteBtnSubText: {
-    color: "#f59e0b",
-    fontSize: 11,
-    fontWeight: "700",
-    marginTop: 2,
-  },
   viewPlansBtn: {
     paddingVertical: 10,
     alignItems: "center",
@@ -1408,34 +1026,26 @@ const s = StyleSheet.create({
     marginTop: 4,
   },
   viewPlansText: {
-    color: "#64748b",
     fontSize: 12,
     fontWeight: "700",
     textDecorationLine: "underline",
   },
   footerLoading: { paddingVertical: 16, alignItems: "center" },
-  footerText: { fontSize: 11, color: "#64748b", fontWeight: "600" },
+  footerText: { fontSize: 11, fontWeight: "600" },
   tasteCtaBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    paddingVertical: 7,
     borderBottomWidth: 1,
     gap: 10,
   },
   tasteCtaLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 9,
     flex: 1,
-  },
-  tasteCtaIcon: {
-    width: 30,
-    height: 30,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
   },
   tasteCtaTitle: {
     fontSize: 13,
@@ -1447,13 +1057,11 @@ const s = StyleSheet.create({
   },
   tasteCtaPill: {
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 10,
+    paddingVertical: 5,
+    borderRadius: 9,
   },
   tasteCtaPillText: {
-    color: "#0a0a0a",
     fontSize: 11,
     fontWeight: "800",
   },
 });
-

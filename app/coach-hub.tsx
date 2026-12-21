@@ -1,18 +1,18 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as FileSystem from "expo-file-system/legacy";
 import { Image } from "expo-image";
+import * as Sharing from "expo-sharing";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  Keyboard,
-  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -27,21 +27,19 @@ import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { buildAvatarCacheKey, getSecureAvatarUrl } from "../lib/storage";
 import {
+  CoachContactDetails,
   fetchCoachDocuments,
-  fetchCoachQaMessages,
+  fetchMyCoachContactDetails,
   getSignedCoachDocumentUrl,
   markCoachDocumentsViewed,
-  markCoachQaRead,
-  sendClientQuestion,
 } from "../services/coachHubService";
 import {
   CoachDocument,
   CoachDocumentCategory,
-  CoachQaMessage,
 } from "../types/database";
 import { setIsIntentionalBackground } from "../utils/intentionalBackground";
 
-type HubTab = "info" | "documents" | "qa";
+type HubTab = "info" | "documents";
 
 const DAY_LABELS: { day: number; label: string }[] = [
   { day: 1, label: "Mon" },
@@ -57,9 +55,38 @@ const CATEGORY_LABELS: Record<CoachDocumentCategory, string> = {
   training_plan: "Training Plan",
   nutrition_guide: "Nutrition Guide",
   check_in: "Check-In",
-  protocol: "Protocol",
+  protocol: "Guidance",
   general: "General",
 };
+
+const MIME_EXT_MAP: Record<string, string> = {
+  "application/pdf": "pdf",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+function resolveDocExtensionAndMime(doc: CoachDocument): { ext: string; mimeType: string } {
+  const rawMime = typeof doc.mime_type === "string" ? doc.mime_type.trim().toLowerCase() : "";
+  if (rawMime && MIME_EXT_MAP[rawMime]) {
+    return { ext: MIME_EXT_MAP[rawMime], mimeType: rawMime };
+  }
+  const pathMatch = typeof doc.storage_path === "string"
+    ? doc.storage_path.trim().toLowerCase().match(/\.([a-z0-9]{2,5})(?:$|\?)/)
+    : null;
+  const extFromPath = pathMatch?.[1];
+  if (extFromPath === "jpg" || extFromPath === "jpeg") {
+    return { ext: "jpg", mimeType: "image/jpeg" };
+  }
+  if (extFromPath === "png") {
+    return { ext: "png", mimeType: "image/png" };
+  }
+  if (extFromPath === "webp") {
+    return { ext: "webp", mimeType: "image/webp" };
+  }
+  return { ext: "pdf", mimeType: rawMime || "application/pdf" };
+}
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -69,8 +96,8 @@ function formatFileSize(bytes: number): string {
 
 function parseTabParam(raw?: string | string[]): HubTab {
   const val = Array.isArray(raw) ? raw[0] : raw;
-  if (val === "documents" || val === "qa" || val === "info") {
-    return val;
+  if (val === "documents") {
+    return "documents";
   }
   return "info";
 }
@@ -111,29 +138,8 @@ export default function CoachHubScreen() {
   const [openingDocId, setOpeningDocId] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<{ title: string; url: string } | null>(null);
 
-  const [messages, setMessages] = useState<CoachQaMessage[]>([]);
-  const [loadingQa, setLoadingQa] = useState(false);
-  const [questionBody, setQuestionBody] = useState("");
-  const [sendingQuestion, setSendingQuestion] = useState(false);
+  const [contactDetails, setContactDetails] = useState<CoachContactDetails>({});
   const [refreshing, setRefreshing] = useState(false);
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const qaScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
-
-  useEffect(() => {
-    const showSub = Keyboard.addListener("keyboardDidShow", () => {
-      setKeyboardVisible(true);
-      requestAnimationFrame(() => {
-        qaScrollRef.current?.scrollToEnd({ animated: true });
-      });
-    });
-    const hideSub = Keyboard.addListener("keyboardDidHide", () => {
-      setKeyboardVisible(false);
-    });
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
 
   useEffect(() => {
     if (resolvedTrainerAvatarUrl) {
@@ -171,16 +177,13 @@ export default function CoachHubScreen() {
     }
   }, [isActiveTrainerLinked, userId, trainerId]);
 
-  const loadQa = useCallback(async () => {
+  const loadContactDetails = useCallback(async () => {
     if (!isActiveTrainerLinked || !userId || !trainerId) return;
-    setLoadingQa(true);
     try {
-      const list = await fetchCoachQaMessages(userId, trainerId);
-      setMessages(list);
+      const details = await fetchMyCoachContactDetails();
+      setContactDetails(details);
     } catch {
-      showAppAlert("Could Not Load Q&A", "Please pull down to try again.");
-    } finally {
-      setLoadingQa(false);
+      // Keep last known contact details on transient network failure
     }
   }, [isActiveTrainerLinked, userId, trainerId]);
 
@@ -188,8 +191,8 @@ export default function CoachHubScreen() {
     useCallback(() => {
       if (!isActiveTrainerLinked || !userId || !trainerId) return;
       void loadDocuments();
-      void loadQa();
-    }, [isActiveTrainerLinked, userId, trainerId, loadDocuments, loadQa])
+      void loadContactDetails();
+    }, [isActiveTrainerLinked, userId, trainerId, loadDocuments, loadContactDetails])
   );
 
   useFocusEffect(
@@ -197,28 +200,156 @@ export default function CoachHubScreen() {
       if (!isActiveTrainerLinked || !userId) return;
       if (activeTab === "documents") {
         void markCoachDocumentsViewed().catch(() => {});
-      } else if (activeTab === "qa") {
-        void markCoachQaRead(userId).catch(() => {});
       }
     }, [activeTab, isActiveTrainerLinked, userId])
   );
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([loadDocuments(), loadQa()]);
+    await Promise.all([loadDocuments(), loadContactDetails()]);
     setRefreshing(false);
   };
 
+const MAX_COACH_DOC_BYTES = 20 * 1024 * 1024;
+const SAFE_PATH_SEGMENT_RE = /^[a-zA-Z0-9_-]+$/;
+
+function decodeBase64Prefix(b64: string): number[] {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const clean = b64.replace(/=+$/, "");
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const c1 = chars.indexOf(clean[i]);
+    const c2 = chars.indexOf(clean[i + 1]);
+    const c3 = i + 2 < clean.length ? chars.indexOf(clean[i + 2]) : -1;
+    const c4 = i + 3 < clean.length ? chars.indexOf(clean[i + 3]) : -1;
+    if (c1 < 0 || c2 < 0) break;
+    bytes.push((c1 << 2) | (c2 >> 4));
+    if (c3 >= 0) bytes.push(((c2 & 15) << 4) | (c3 >> 2));
+    if (c4 >= 0) bytes.push(((c3 & 3) << 6) | c4);
+  }
+  return bytes;
+}
+
+function verifyMagicBytes(bytes: number[], ext: string): boolean {
+  if (ext === "pdf") {
+    return bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+  }
+  if (ext === "jpg" || ext === "jpeg") {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (ext === "png") {
+    return bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (ext === "webp") {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+    );
+  }
+  return false;
+}
+
   const handleOpenDocument = async (doc: CoachDocument) => {
+    if (!isActiveTrainerLinked || !userId || !trainerId) return;
+    if (doc.client_id !== userId || doc.trainer_id !== trainerId) {
+      showAppAlert("Access Restricted", "This document is no longer available.");
+      return;
+    }
+
     setOpeningDocId(doc.id);
     try {
-      const signedUrl = await getSignedCoachDocumentUrl(doc.storage_path);
-      if (doc.mime_type === "application/pdf") {
-        setIsIntentionalBackground(true);
-        await WebBrowser.openBrowserAsync(signedUrl);
-      } else {
-        setImagePreview({ title: doc.title, url: signedUrl });
+      const { ext, mimeType } = resolveDocExtensionAndMime(doc);
+      const cacheRoot = FileSystem.cacheDirectory;
+      if (!cacheRoot) {
+        throw new Error("Local cache directory unavailable.");
       }
+
+      const safeUserDir = userId.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const safeDocId = doc.id.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const safeTitle = (doc.title || "document")
+        .replace(/[^a-zA-Z0-9_-]/g, "_")
+        .replace(/_+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 48) || "document";
+
+      if (!SAFE_PATH_SEGMENT_RE.test(safeUserDir) || !SAFE_PATH_SEGMENT_RE.test(safeDocId) || !SAFE_PATH_SEGMENT_RE.test(safeTitle)) {
+        throw new Error("Invalid local document identifier.");
+      }
+
+      const userDocsDir = `${cacheRoot}coach-docs/${safeUserDir}`;
+      await FileSystem.makeDirectoryAsync(userDocsDir, { intermediates: true });
+
+      const localUri = `${userDocsDir}/${safeDocId}_${safeTitle}.${ext}`;
+      if (!localUri.startsWith(`${userDocsDir}/`) || localUri.includes("..")) {
+        throw new Error("Invalid document cache path.");
+      }
+
+      let needsDownload = true;
+      const existingInfo = await FileSystem.getInfoAsync(localUri);
+      if (existingInfo.exists && typeof existingInfo.size === "number" && existingInfo.size > 0 && existingInfo.size <= MAX_COACH_DOC_BYTES) {
+        needsDownload = false;
+      } else if (existingInfo.exists) {
+        await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+      }
+
+      if (needsDownload) {
+        const signedUrl = await getSignedCoachDocumentUrl(doc.storage_path);
+        const downloadRes = await FileSystem.downloadAsync(signedUrl, localUri);
+        if (downloadRes.status !== 200) {
+          await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+          throw new Error("Document download failed.");
+        }
+      }
+
+      const fileInfo = await FileSystem.getInfoAsync(localUri);
+      const fileSize = fileInfo.exists && typeof fileInfo.size === "number" ? fileInfo.size : 0;
+      if (!fileInfo.exists || fileSize <= 0 || fileSize > MAX_COACH_DOC_BYTES) {
+        await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+        throw new Error("Document file is empty or exceeds the 20 MB limit.");
+      }
+
+      const headerB64 = await FileSystem.readAsStringAsync(localUri, {
+        encoding: FileSystem.EncodingType.Base64,
+        position: 0,
+        length: 16,
+      });
+      const headerBytes = decodeBase64Prefix(headerB64);
+      if (!verifyMagicBytes(headerBytes, ext)) {
+        await FileSystem.deleteAsync(localUri, { idempotent: true }).catch(() => {});
+        throw new Error("Document format could not be verified.");
+      }
+
+      if (mimeType.startsWith("image/")) {
+        setImagePreview({ title: doc.title, url: localUri });
+        return;
+      }
+
+      setIsIntentionalBackground(true);
+      if (Platform.OS === "android" && mimeType === "application/pdf") {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const IntentLauncher = require("expo-intent-launcher");
+          const startActivity = IntentLauncher?.startActivityAsync ?? IntentLauncher?.default?.startActivityAsync;
+          if (typeof startActivity === "function") {
+            const contentUri = await FileSystem.getContentUriAsync(localUri);
+            await startActivity("android.intent.action.VIEW", {
+              data: contentUri,
+              flags: 1, // FLAG_GRANT_READ_URI_PERMISSION (read-only)
+              type: "application/pdf",
+            });
+            return;
+          }
+        } catch {
+          // Fall through cleanly to Sharing.shareAsync if no PDF viewer or module unavailable
+        }
+      }
+
+      await Sharing.shareAsync(localUri, {
+        UTI: mimeType === "application/pdf" ? "com.adobe.pdf" : undefined,
+        mimeType,
+        dialogTitle: doc.title,
+      });
     } catch {
       showAppAlert("Could Not Open Document", "Unable to load this document right now.");
     } finally {
@@ -226,19 +357,21 @@ export default function CoachHubScreen() {
     }
   };
 
-  const handleSendQuestion = async () => {
-    if (!userId || !trainerId) return;
-    const trimmed = questionBody.trim().slice(0, 2000);
-    if (!trimmed) return;
-    setSendingQuestion(true);
+  const handleOpenExternalUrl = async (url: string) => {
     try {
-      const created = await sendClientQuestion(userId, trainerId, trimmed);
-      setMessages((prev) => [...prev, created]);
-      setQuestionBody("");
+      setIsIntentionalBackground(true);
+      await WebBrowser.openBrowserAsync(url);
     } catch {
-      showAppAlert("Message Not Sent", "Please check your connection and try again.");
-    } finally {
-      setSendingQuestion(false);
+      showAppAlert("Could Not Open Link", "Unable to open this link on your device.");
+    }
+  };
+
+  const handleOpenSchemeUrl = async (url: string) => {
+    try {
+      setIsIntentionalBackground(true);
+      await Linking.openURL(url);
+    } catch {
+      showAppAlert("Could Not Open App", "No compatible app is available to handle this action.");
     }
   };
 
@@ -255,11 +388,11 @@ export default function CoachHubScreen() {
             No Active Coach Linked
           </AppText>
           <AppText style={[styles.emptySub, { color: colors.textSecondary }]}>
-            Link with a personal trainer using an invite code to access their profile, shared documents, and Q&amp;A.
+            Link with a personal trainer using an invite code to access their profile, contact details, and shared documents.
           </AppText>
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => router.replace("/(tabs)/profile/link-coach" as any)}
+            onPress={() => router.replace("/profile/link-coach" as any)}
             style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
           >
             <AppText style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
@@ -286,22 +419,26 @@ export default function CoachHubScreen() {
         .filter((item: { label: string; url: string | null }): item is { label: string; url: string } => Boolean(item.url))
     : [];
 
+  const hasContactDetails = Boolean(
+    contactDetails.email ||
+      contactDetails.phone ||
+      contactDetails.whatsapp ||
+      contactDetails.website ||
+      contactDetails.instagram ||
+      contactDetails.note
+  );
+
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, { backgroundColor: colors.background }]}
-      behavior="padding"
-      keyboardVerticalOffset={0}
-    >
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScreenHeader title={`${coachName} · Your PT`} />
 
-      {/* 3-Tab Segmented Bar */}
+      {/* 2-Tab Segmented Bar */}
       <View style={[styles.tabBarWrap, { borderBottomColor: colors.borderSubtle }]}>
         <View style={[styles.tabBar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
           {(
             [
               { key: "info", label: "Coach" },
               { key: "documents", label: "Documents" },
-              { key: "qa", label: "Q&A" },
             ] as const
           ).map((tab) => {
             const active = activeTab === tab.key;
@@ -406,9 +543,123 @@ export default function CoachHubScreen() {
             </AppText>
           </View>
 
+          {hasContactDetails && (
+            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>CONTACT COACH</AppText>
+              <View style={{ gap: 8 }}>
+                {contactDetails.email ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => void handleOpenSchemeUrl(`mailto:${contactDetails.email}`)}
+                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                  >
+                    <Ionicons name="mail-outline" size={17} color={colors.primaryText} />
+                    <View style={styles.contactTextWrap}>
+                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Email</AppText>
+                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
+                        {contactDetails.email}
+                      </AppText>
+                    </View>
+                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
+                  </TouchableOpacity>
+                ) : null}
+
+                {contactDetails.phone ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => void handleOpenSchemeUrl(`tel:${contactDetails.phone}`)}
+                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                  >
+                    <Ionicons name="call-outline" size={17} color={colors.primaryText} />
+                    <View style={styles.contactTextWrap}>
+                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Phone</AppText>
+                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
+                        {contactDetails.phone}
+                      </AppText>
+                    </View>
+                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
+                  </TouchableOpacity>
+                ) : null}
+
+                {contactDetails.whatsapp ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      const digits = contactDetails.whatsapp!.replace(/\D/g, "");
+                      if (digits) {
+                        void handleOpenExternalUrl(`https://wa.me/${digits}`);
+                      }
+                    }}
+                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                  >
+                    <Ionicons name="logo-whatsapp" size={17} color={colors.primaryText} />
+                    <View style={styles.contactTextWrap}>
+                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>WhatsApp</AppText>
+                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
+                        {contactDetails.whatsapp}
+                      </AppText>
+                    </View>
+                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
+                  </TouchableOpacity>
+                ) : null}
+
+                {contactDetails.website ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => void handleOpenExternalUrl(contactDetails.website!)}
+                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                  >
+                    <Ionicons name="globe-outline" size={17} color={colors.primaryText} />
+                    <View style={styles.contactTextWrap}>
+                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Website / Booking</AppText>
+                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
+                        {contactDetails.website}
+                      </AppText>
+                    </View>
+                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
+                  </TouchableOpacity>
+                ) : null}
+
+                {contactDetails.instagram ? (
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      const cleanHandle = contactDetails.instagram!.replace(/^@+/, "");
+                      if (cleanHandle) {
+                        void handleOpenExternalUrl(`https://instagram.com/${cleanHandle}`);
+                      }
+                    }}
+                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                  >
+                    <Ionicons name="logo-instagram" size={17} color={colors.primaryText} />
+                    <View style={styles.contactTextWrap}>
+                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Instagram</AppText>
+                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
+                        @{contactDetails.instagram.replace(/^@+/, "")}
+                      </AppText>
+                    </View>
+                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
+                  </TouchableOpacity>
+                ) : null}
+
+                {contactDetails.note ? (
+                  <View style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                    <Ionicons name="information-circle-outline" size={17} color={colors.primaryText} />
+                    <View style={styles.contactTextWrap}>
+                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Preferred Contact Note</AppText>
+                      <AppText style={[styles.bodyText, { color: colors.textSecondary }]}>
+                        {contactDetails.note}
+                      </AppText>
+                    </View>
+                  </View>
+                ) : null}
+              </View>
+            </View>
+          )}
+
           {(trainer?.protocol_notes || profile?.pt_notes) ? (
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>PROTOCOL NOTES</AppText>
+              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>COACH NOTES</AppText>
               {trainer?.protocol_notes ? (
                 <AppText style={[styles.bodyText, { color: colors.textSecondary }]}>{trainer.protocol_notes}</AppText>
               ) : null}
@@ -443,6 +694,18 @@ export default function CoachHubScreen() {
 
           <TouchableOpacity
             activeOpacity={0.8}
+            onPress={() => router.navigate("/(tabs)/training" as any)}
+            style={[styles.manageLinkBtn, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Ionicons name="barbell-outline" size={17} color={colors.primaryText} />
+              <AppText style={[styles.manageLinkText, { color: colors.text }]}>Your Training Programme</AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
             onPress={() => router.push("/progress-photos" as any)}
             style={[styles.manageLinkBtn, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
           >
@@ -455,9 +718,21 @@ export default function CoachHubScreen() {
 
           <TouchableOpacity
             activeOpacity={0.8}
+            onPress={() => router.push("/body-measurements" as any)}
+            style={[styles.manageLinkBtn, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Ionicons name="resize-outline" size={17} color={colors.primaryText} />
+              <AppText style={[styles.manageLinkText, { color: colors.text }]}>Body Measurements</AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            activeOpacity={0.8}
             onPress={() =>
               router.push({
-                pathname: "/(tabs)/profile/my-coach",
+                pathname: "/profile/my-coach",
                 params: { returnTo: "/coach-hub" },
               } as any)
             }
@@ -501,11 +776,20 @@ export default function CoachHubScreen() {
                   disabled={isOpening}
                   style={[styles.docCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
                 >
-                  <View style={[styles.docIconWrap, { backgroundColor: colors.primarySoft }]}>
+                  <View
+                    style={[
+                      styles.docIconWrap,
+                      {
+                        backgroundColor: colors.surfaceSubtle,
+                        borderColor: colors.borderSubtle,
+                        borderWidth: 1,
+                      },
+                    ]}
+                  >
                     <Ionicons
                       name={isPdf ? "document-text-outline" : "image-outline"}
                       size={20}
-                      color={colors.primaryText}
+                      color={colors.text}
                     />
                   </View>
                   <View style={styles.docMeta}>
@@ -531,129 +815,6 @@ export default function CoachHubScreen() {
             })
           )}
         </ScrollView>
-      )}
-
-      {activeTab === "qa" && (
-        <View style={styles.qaContainer}>
-          <ScrollView
-            ref={qaScrollRef}
-            contentContainerStyle={[styles.scroll, { paddingBottom: 16 }]}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            onContentSizeChange={() => {
-              if (keyboardVisible) {
-                qaScrollRef.current?.scrollToEnd({ animated: true });
-              }
-            }}
-            refreshControl={
-              <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
-            }
-          >
-            <View style={[styles.qaHeaderCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
-              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>
-                ASK {coachFirstName.toUpperCase()}
-              </AppText>
-              <AppText style={[styles.qaHint, { color: colors.textSecondary }]}>
-                Send a question to your coach. Replies appear here and in your notifications.
-              </AppText>
-            </View>
-
-            {loadingQa && messages.length === 0 ? (
-              <View style={styles.centerState}>
-                <ActivityIndicator size="large" color={colors.primary} />
-              </View>
-            ) : messages.length === 0 ? (
-              <View style={[styles.card, styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-                <Ionicons name="chatbox-ellipses-outline" size={34} color={colors.textMuted} />
-                <AppText style={[styles.emptyTitle, { color: colors.text }]}>No Questions Yet</AppText>
-                <AppText style={[styles.emptySub, { color: colors.textSecondary }]}>
-                  Ask {coachFirstName} about your targets, meals, or weekly check-in below.
-                </AppText>
-              </View>
-            ) : (
-              messages.map((msg) => {
-                const isClient = msg.sender_role === "client";
-                return (
-                  <View
-                    key={msg.id}
-                    style={[
-                      styles.qaBubble,
-                      {
-                        alignSelf: isClient ? "flex-end" : "flex-start",
-                        backgroundColor: isClient ? colors.primarySoft : colors.card,
-                        borderColor: isClient ? colors.primaryBorder : colors.cardBorder,
-                      },
-                    ]}
-                  >
-                    <AppText style={[styles.qaMeta, { color: isClient ? colors.primaryText : colors.textMuted }]}>
-                      {isClient ? "You" : coachFirstName} ·{" "}
-                      {new Date(msg.created_at).toLocaleString("en-GB", {
-                        day: "numeric",
-                        month: "short",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </AppText>
-                    <AppText style={[styles.qaBody, { color: colors.text }]}>{msg.body}</AppText>
-                  </View>
-                );
-              })
-            )}
-          </ScrollView>
-
-          <View
-            style={[
-              styles.composerWrap,
-              {
-                backgroundColor: colors.surface,
-                borderTopColor: colors.borderSubtle,
-                paddingBottom: keyboardVisible ? 8 : Math.max(insets.bottom, 12),
-              },
-            ]}
-          >
-            <TextInput
-              value={questionBody}
-              onChangeText={setQuestionBody}
-              placeholder={`Ask ${coachFirstName} a question...`}
-              placeholderTextColor={colors.textMuted}
-              multiline
-              maxLength={2000}
-              style={[
-                styles.composerInput,
-                {
-                  backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.borderSubtle,
-                  color: colors.text,
-                },
-              ]}
-            />
-            <View style={styles.composerFooter}>
-              <AppText style={[styles.charCount, { color: colors.textMuted }]}>
-                {questionBody.length}/2000
-              </AppText>
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => void handleSendQuestion()}
-                disabled={sendingQuestion || !questionBody.trim()}
-                style={[
-                  styles.sendBtn,
-                  {
-                    backgroundColor: colors.primary,
-                    opacity: sendingQuestion || !questionBody.trim() ? 0.5 : 1,
-                  },
-                ]}
-              >
-                {sendingQuestion ? (
-                  <ActivityIndicator size="small" color={colors.onPrimary} />
-                ) : (
-                  <AppText style={[styles.sendBtnText, { color: colors.onPrimary }]}>
-                    Send Question
-                  </AppText>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
       )}
 
       <Modal
@@ -685,7 +846,7 @@ export default function CoachHubScreen() {
           ) : null}
         </View>
       </Modal>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -726,18 +887,18 @@ const styles = StyleSheet.create({
   docMeta: { flex: 1, gap: 2 },
   docTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
   docSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12 },
-  qaContainer: { flex: 1 },
-  qaHeaderCard: { borderRadius: 14, borderWidth: 1, padding: 12, gap: 4 },
-  qaHint: { fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 17 },
-  qaBubble: { maxWidth: "86%", borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 10, gap: 4 },
-  qaMeta: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
-  qaBody: { fontFamily: FONT_FAMILY.regular, fontSize: 14, lineHeight: 20 },
-  composerWrap: { paddingHorizontal: 16, paddingTop: 10, borderTopWidth: 1, gap: 8 },
-  composerInput: { borderRadius: 14, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 10, minHeight: 54, maxHeight: 120, fontFamily: FONT_FAMILY.regular, fontSize: 14, textAlignVertical: "top" },
-  composerFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  charCount: { fontFamily: FONT_FAMILY.medium, fontSize: 11, fontVariant: ["tabular-nums"] },
-  sendBtn: { paddingHorizontal: 16, minHeight: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
-  sendBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 13 },
+  contactRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  contactTextWrap: { flex: 1, gap: 2 },
+  contactLabel: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
+  contactValue: { fontFamily: FONT_FAMILY.semibold, fontSize: 14 },
   modalOverlay: { flex: 1 },
   modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, borderBottomWidth: 1, gap: 12 },
   modalTitle: { flex: 1, fontFamily: FONT_FAMILY.bold, fontSize: 15 },

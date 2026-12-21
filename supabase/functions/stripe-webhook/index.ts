@@ -24,6 +24,7 @@ const PRICE_ADDON_LOOKUP: Record<string, string> = {
   price_intelligent_coach_chat: "coach_automation",
   price_telemetry_flags: "coach_automation",
   price_push_triggers: "coach_automation",
+  price_recipe_ocr: "smart_kitchen",
   price_bespoke_tile_editor: "bespoke_tile_editor",
 };
 
@@ -35,6 +36,29 @@ const PRICE_SEATS_LOOKUP: Record<string, number> = {
 };
 
 type ReconcileScope = "tier" | "trainer" | "all";
+
+function resolveSubscriptionCancelAtIso(
+  sub: Stripe.Subscription,
+  item: Stripe.SubscriptionItem
+): string | null {
+  if (typeof sub.cancel_at === "number" && sub.cancel_at > 0) {
+    return new Date(sub.cancel_at * 1000).toISOString();
+  }
+  if (sub.cancel_at_period_end) {
+    const itemPeriodEnd = (item as unknown as { current_period_end?: number }).current_period_end;
+    const subPeriodEnd = (sub as unknown as { current_period_end?: number }).current_period_end;
+    const epoch =
+      typeof itemPeriodEnd === "number" && itemPeriodEnd > 0
+        ? itemPeriodEnd
+        : typeof subPeriodEnd === "number" && subPeriodEnd > 0
+          ? subPeriodEnd
+          : null;
+    if (epoch) {
+      return new Date(epoch * 1000).toISOString();
+    }
+  }
+  return null;
+}
 
 async function resolveUserIdFromStripe(
   supabaseAdmin: SupabaseClient,
@@ -71,11 +95,14 @@ async function reconcileCustomerSubscriptions(
   let activeTier: string | null = null;
   let activeTierSubId: string | null = null;
   const activeAddonsSet = new Set<string>();
+  const addonCancelAt: Record<string, string> = {};
   let maxClients = 1;
+  let seatsCancelAt: string | null = null;
 
   for (const sub of activeSubs) {
     for (const item of sub.items?.data || []) {
       const priceId = item.price?.id || "";
+      const cancelAtIso = resolveSubscriptionCancelAtIso(sub, item);
       if (PRICE_TIER_LOOKUP[priceId]) {
         const resolved = PRICE_TIER_LOOKUP[priceId];
         if (!activeTier || resolved === "athlete") {
@@ -84,10 +111,20 @@ async function reconcileCustomerSubscriptions(
         }
       }
       if (PRICE_ADDON_LOOKUP[priceId]) {
-        activeAddonsSet.add(PRICE_ADDON_LOOKUP[priceId]);
+        const addonKey = PRICE_ADDON_LOOKUP[priceId];
+        activeAddonsSet.add(addonKey);
+        if (cancelAtIso) {
+          addonCancelAt[addonKey] = cancelAtIso;
+        }
       }
       if (PRICE_SEATS_LOOKUP[priceId]) {
-        maxClients = Math.max(maxClients, PRICE_SEATS_LOOKUP[priceId]);
+        const resolvedCap = PRICE_SEATS_LOOKUP[priceId];
+        if (resolvedCap > maxClients) {
+          maxClients = resolvedCap;
+          seatsCancelAt = cancelAtIso;
+        } else if (resolvedCap === maxClients && cancelAtIso) {
+          seatsCancelAt = cancelAtIso;
+        }
       }
     }
   }
@@ -138,6 +175,8 @@ async function reconcileCustomerSubscriptions(
           tier: existingLicense?.tier || "pro",
           max_clients: maxClients,
           add_ons: Array.from(activeAddonsSet),
+          seats_cancel_at: seatsCancelAt,
+          addon_cancel_at: addonCancelAt,
           is_active: true,
           updated_at: nowIso,
         },
@@ -299,6 +338,13 @@ Deno.serve(async (req: Request) => {
 
     return Response.json({ received: true, event: event.type }, { status: 200 });
   } catch (err: unknown) {
+    await supabaseAdmin
+      .from("stripe_webhook_events")
+      .delete()
+      .eq("stripe_event_id", event.id)
+      .then(undefined, (delErr) => {
+        console.error("[stripe-webhook] Failed to roll back idempotency row:", delErr);
+      });
     const message = err instanceof Error ? err.message : "Error processing webhook event";
     console.error("[stripe-webhook] Handler error:", err);
     return Response.json({ error: message }, { status: 500 });

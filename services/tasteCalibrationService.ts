@@ -3,6 +3,8 @@ import { fetchSwipeDeck, getUserPreferences } from "./recipeService";
 
 export const TASTE_CALIBRATION_STATE_PREFIX = "@taste_calibration_state_";
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
+const ESTABLISHED_SWIPE_THRESHOLD = 25;
 export const WEEKLY_CALIBRATION_COUNT = 5;
 
 export interface TasteCalibrationState {
@@ -61,25 +63,33 @@ export async function getCalibrationEligibility(params: {
   const { userId, dietaryPreferences, hardExclusions } = params;
   if (!userId) return { eligible: false, remainingUnrated: 0 };
 
-  const state = await loadTasteCalibrationState(userId);
+  const [state, prefs] = await Promise.all([
+    loadTasteCalibrationState(userId),
+    getUserPreferences(userId).catch(() => null),
+  ]);
   const now = Date.now();
 
   if (state.snoozedUntil && now < state.snoozedUntil) {
     return { eligible: false, remainingUnrated: 0 };
   }
-  if (state.lastCalibratedAt && now - state.lastCalibratedAt < SEVEN_DAYS_MS) {
+
+  const totalSwiped = Math.max(
+    prefs?.look_alike_dictionary?.totalSwiped || 0,
+    (prefs?.liked_recipe_ids?.length || 0) + (prefs?.disliked_recipe_ids?.length || 0)
+  );
+  const cadenceMs =
+    totalSwiped >= ESTABLISHED_SWIPE_THRESHOLD ? FOURTEEN_DAYS_MS : SEVEN_DAYS_MS;
+
+  if (state.lastCalibratedAt && now - state.lastCalibratedAt < cadenceMs) {
     return { eligible: false, remainingUnrated: 0 };
   }
 
   try {
-    const [deck, prefs] = await Promise.all([
-      fetchSwipeDeck(WEEKLY_CALIBRATION_COUNT + 5, undefined, {
-        dietaryPreferences: dietaryPreferences ?? null,
-        hardExclusions: hardExclusions ?? null,
-        strictDietaryFilter: true,
-      }),
-      getUserPreferences(userId),
-    ]);
+    const deck = await fetchSwipeDeck(WEEKLY_CALIBRATION_COUNT + 5, undefined, {
+      dietaryPreferences: dietaryPreferences ?? null,
+      hardExclusions: hardExclusions ?? null,
+      strictDietaryFilter: true,
+    });
 
     const swipedIds = new Set([
       ...(prefs?.liked_recipe_ids || []).map(String),

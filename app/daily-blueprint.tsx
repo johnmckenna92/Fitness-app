@@ -1,10 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { Footprints, Target } from "lucide-react-native";
+import { Target } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import MealBreakdownWidget from "../components/home/MealBreakdownWidget";
+import { AppText as Text } from "../components/ui/AppText";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
@@ -13,7 +13,6 @@ import { useEntitlements } from "../hooks/useEntitlements";
 import { fetchDailyLogsRange, getLocalDateString, parseLocalDateString, summarizeDailyLogs } from "../services/dailyLogsService";
 import { useAppStore } from "../store/useAppStore";
 import { DailyLog } from "../types/database";
-import { getRollingActivityCache } from "../utils/dynamicActivity";
 
 interface DaySummary {
   dateStr: string;
@@ -25,14 +24,12 @@ interface DaySummary {
 export default function DailyBlueprintScreen() {
   const insets = useSafeAreaInsets();
   const { profile } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { hasProAccess, shouldShowPaywall } = useEntitlements();
 
   const selectedDate = useAppStore((s) => s.selectedDate);
   const dailyLogsByDate = useAppStore((s) => s.dailyLogsByDate);
   const loadDailyLogsForDate = useAppStore((s) => s.loadDailyLogsForDate);
-  const localSteps = useAppStore((s) => s.localSteps);
-  const dailyStepsByDate = useAppStore((s) => s.dailyStepsByDate);
 
   const { isToday, trainingStatus, effectiveTargets, dynamicKcalDelta, isDynamicActivityActive, rollingAvgSteps } =
     useDailyBlueprint(selectedDate);
@@ -40,24 +37,12 @@ export default function DailyBlueprintScreen() {
   const [rangeDays, setRangeDays] = useState<7 | 30>(7);
   const [trendLogs, setTrendLogs] = useState<DailyLog[]>([]);
   const [isLoadingTrends, setIsLoadingTrends] = useState(false);
-  const [fallbackSteps, setFallbackSteps] = useState<number>(0);
 
   useFocusEffect(
     useCallback(() => {
       if (profile?.id) void loadDailyLogsForDate(profile.id, selectedDate);
     }, [profile, selectedDate, loadDailyLogsForDate])
   );
-
-  useEffect(() => {
-    if (isToday || !profile?.id || typeof dailyStepsByDate[selectedDate] === "number") return;
-    let mounted = true;
-    getRollingActivityCache(profile.id).then((cache) => {
-      if (mounted) setFallbackSteps(cache.days[selectedDate]?.steps ?? 0);
-    });
-    return () => {
-      mounted = false;
-    };
-  }, [isToday, profile?.id, selectedDate, dailyStepsByDate]);
 
   useEffect(() => {
     if (!profile?.id) return;
@@ -94,10 +79,6 @@ export default function DailyBlueprintScreen() {
   const consumedPro = Math.round(consumed.protein);
   const consumedCarbs = Math.round(consumed.carbs);
   const consumedFats = Math.round(consumed.fats);
-
-  const stepsForDate = isToday ? localSteps : (dailyStepsByDate[selectedDate] ?? fallbackSteps);
-  const stepGoal = profile?.step_goal ?? 10000;
-  const stepPct = Math.min(100, Math.round((stepsForDate / Math.max(1, stepGoal)) * 100));
   const dailySummaries = useMemo<DaySummary[]>(() => {
     const map = new Map<string, { calories: number; protein: number }>();
     for (const log of trendLogs) {
@@ -150,6 +131,8 @@ export default function DailyBlueprintScreen() {
 
   const maxCal = Math.max(targetCal * 1.2, ...dailySummaries.map((d) => d.calories), 1);
   const maxPro = Math.max(targetPro * 1.2, ...dailySummaries.map((d) => d.protein), 1);
+  const calTargetBottomPct = Math.min(94, Math.max(8, Math.round((targetCal / maxCal) * 100)));
+  const proTargetBottomPct = Math.min(94, Math.max(8, Math.round((targetPro / maxPro) * 100)));
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -162,7 +145,15 @@ export default function DailyBlueprintScreen() {
           <Ionicons name="arrow-back" size={20} color={colors.text} />
         </TouchableOpacity>
         <View style={{ alignItems: "center" }}>
-          <Text style={[styles.eyebrow, { color: colors.primaryText }]}>{isToday ? "TODAY" : selectedDate}</Text>
+          <Text style={[styles.eyebrow, { color: colors.primaryText }]}>
+            {isToday
+              ? "TODAY"
+              : parseLocalDateString(selectedDate).toLocaleDateString("en-GB", {
+                  weekday: "short",
+                  day: "numeric",
+                  month: "short",
+                })}
+          </Text>
           <Text style={[styles.headerTitle, { color: colors.text }]}>Daily Blueprint</Text>
         </View>
         <View style={{ width: 38 }} />
@@ -204,30 +195,10 @@ export default function DailyBlueprintScreen() {
             })}
           </View>
         </View>
-        {/* Step & Activity Context */}
+        {/* 7 / 30-Day Consistency Trends */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardTop}>
-            <View style={styles.titleRow}>
-              <Footprints size={16} color={colors.primaryText} />
-              <Text style={[styles.cardTitle, { color: colors.text }]}>Movement & Activity</Text>
-            </View>
-            <Text style={[styles.stepPct, { color: colors.primaryText }]}>{stepPct}% of goal</Text>
-          </View>
-          <Text style={[styles.stepHeadline, { color: colors.text }]}>
-            {stepsForDate.toLocaleString()} <Text style={[styles.stepTarget, { color: colors.textMuted }]}>/ {stepGoal.toLocaleString()} steps</Text>
-          </Text>
-          <View style={[styles.track, { backgroundColor: colors.surfaceSubtle }]}>
-            <View style={[styles.fill, { width: `${stepPct}%`, backgroundColor: colors.primary }]} />
-          </View>
-        </View>
-
-        {/* Meal-by-Meal Macro Split */}
-        <MealBreakdownWidget defaultExpanded={false} showRagBadges={false} />
-
-        {/* 7 / 30-Day Adherence Trends */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.cardTop}>
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Adherence Trends</Text>
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Consistency Trends</Text>
             <Text style={[styles.stepPct, { color: colors.primaryText }]}>{stats.adherencePct}% on target</Text>
           </View>
           <View style={[styles.rangeRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
@@ -250,41 +221,83 @@ export default function DailyBlueprintScreen() {
               <View>
                 <View style={styles.chartMetaRow}>
                   <Text style={[styles.chartLabel, { color: colors.textSecondary }]}>Calories</Text>
-                  <Text style={[styles.chartMeta, { color: colors.textMuted }]}>Avg {stats.avgCal} kcal</Text>
+                  <Text style={[styles.chartMeta, { color: colors.textMuted }]}>
+                    Avg {stats.avgCal.toLocaleString("en-GB")} / {targetCal.toLocaleString("en-GB")} kcal
+                  </Text>
                 </View>
-                <View style={styles.barsRow}>
-                  {dailySummaries.map((d) => {
-                    const pct = Math.min(100, Math.round((d.calories / maxCal) * 100));
-                    const barColor = d.calories === 0 ? colors.surfaceSubtle : d.calories > targetCal * 1.15 ? colors.warning : colors.primary;
-                    return (
-                      <View key={`cal-${d.dateStr}`} style={styles.barCol}>
-                        <View style={[styles.barTrack, { backgroundColor: isDark ? colors.background : "#f1f5f9" }]}>
-                          <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: barColor }]} />
+                <View style={styles.chartPlotWrap}>
+                  <View style={styles.barsRow}>
+                    {dailySummaries.map((d) => {
+                      const pct = Math.min(100, Math.round((d.calories / maxCal) * 100));
+                      const barColor = d.calories === 0 ? colors.surfaceSubtle : d.calories > targetCal * 1.15 ? colors.warning : colors.primary;
+                      return (
+                        <View key={`cal-${d.dateStr}`} style={styles.barCol}>
+                          <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                            <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: barColor }]} />
+                          </View>
+                          {rangeDays === 7 && <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.label}</Text>}
                         </View>
-                        {rangeDays === 7 && <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.label}</Text>}
-                      </View>
-                    );
-                  })}
+                      );
+                    })}
+                  </View>
+                  <View pointerEvents="none" style={[styles.targetLineOverlay, { bottom: rangeDays === 7 ? 16 : 0, top: 0 }]}>
+                    <View style={[styles.targetDashedLine, { bottom: `${calTargetBottomPct}%`, borderColor: colors.textMuted }]} />
+                  </View>
+                </View>
+                <View style={styles.legendRow}>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Within target</Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Over 15%</Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDash, { borderColor: colors.textMuted }]} />
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Target</Text>
+                  </View>
                 </View>
               </View>
               <View>
                 <View style={styles.chartMetaRow}>
                   <Text style={[styles.chartLabel, { color: colors.textSecondary }]}>Protein</Text>
-                  <Text style={[styles.chartMeta, { color: colors.textMuted }]}>Avg {stats.avgPro}g / {targetPro}g</Text>
+                  <Text style={[styles.chartMeta, { color: colors.textMuted }]}>
+                    Avg {stats.avgPro} g / {targetPro} g
+                  </Text>
                 </View>
-                <View style={styles.barsRow}>
-                  {dailySummaries.map((d) => {
-                    const pct = Math.min(100, Math.round((d.protein / maxPro) * 100));
-                    const barColor = d.protein === 0 ? colors.surfaceSubtle : d.protein >= targetPro * 0.9 ? colors.primary : "#38bdf8";
-                    return (
-                      <View key={`pro-${d.dateStr}`} style={styles.barCol}>
-                        <View style={[styles.barTrack, { backgroundColor: isDark ? colors.background : "#f1f5f9" }]}>
-                          <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: barColor }]} />
+                <View style={styles.chartPlotWrap}>
+                  <View style={styles.barsRow}>
+                    {dailySummaries.map((d) => {
+                      const pct = Math.min(100, Math.round((d.protein / maxPro) * 100));
+                      const barColor = d.protein === 0 ? colors.surfaceSubtle : d.protein >= targetPro * 0.9 ? colors.primary : colors.primaryLight;
+                      return (
+                        <View key={`pro-${d.dateStr}`} style={styles.barCol}>
+                          <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                            <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: barColor }]} />
+                          </View>
+                          {rangeDays === 7 && <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.label}</Text>}
                         </View>
-                        {rangeDays === 7 && <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.label}</Text>}
-                      </View>
-                    );
-                  })}
+                      );
+                    })}
+                  </View>
+                  <View pointerEvents="none" style={[styles.targetLineOverlay, { bottom: rangeDays === 7 ? 16 : 0, top: 0 }]}>
+                    <View style={[styles.targetDashedLine, { bottom: `${proTargetBottomPct}%`, borderColor: colors.textMuted }]} />
+                  </View>
+                </View>
+                <View style={styles.legendRow}>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Hit (≥ 90%)</Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: colors.primaryLight }]} />
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Below target</Text>
+                  </View>
+                  <View style={styles.legendItem}>
+                    <View style={[styles.legendDash, { borderColor: colors.textMuted }]} />
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Target</Text>
+                  </View>
                 </View>
               </View>
             </View>
@@ -322,9 +335,18 @@ const styles = StyleSheet.create({
   rangeRow: { flexDirection: "row", borderRadius: 12, borderWidth: 1, padding: 3 },
   rangeBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", paddingVertical: 8, borderRadius: 9 },
   rangeText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
-  chartMetaRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 6 },
+  chartMetaRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 6, gap: 8 },
   chartLabel: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
-  chartMeta: { fontFamily: FONT_FAMILY.semibold, fontSize: 12 },
+  chartMeta: { fontFamily: FONT_FAMILY.semibold, fontSize: 12, fontVariant: ["tabular-nums"] },
+  chartPlotWrap: { position: "relative" },
+  targetLineOverlay: { position: "absolute", left: 0, right: 0 },
+  targetDashedLine: { position: "absolute", left: 0, right: 0, borderTopWidth: 1, borderStyle: "dashed", opacity: 0.7 },
+  targetTag: { position: "absolute", right: 0, top: -15, fontFamily: FONT_FAMILY.bold, fontSize: 10, paddingHorizontal: 4, fontVariant: ["tabular-nums"] },
+  legendRow: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: 6 },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendDash: { width: 12, height: 0, borderTopWidth: 1.5, borderStyle: "dashed" },
+  legendText: { fontFamily: FONT_FAMILY.medium, fontSize: 11 },
   barsRow: { flexDirection: "row", alignItems: "flex-end", height: 84, gap: 4 },
   barCol: { flex: 1, alignItems: "center", height: "100%", justifyContent: "flex-end", gap: 4 },
   barTrack: { width: "100%", flex: 1, borderRadius: 6, justifyContent: "flex-end", overflow: "hidden" },

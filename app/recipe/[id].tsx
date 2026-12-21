@@ -10,7 +10,6 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
@@ -20,6 +19,7 @@ import Toast from "react-native-toast-message";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { CustomAlert } from "../../components/CustomAlert";
 import { AddToPlannerSheet } from "../../components/planner/AddToPlannerSheet";
+import { AppText as Text } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
@@ -620,20 +620,20 @@ export default function RecipeDetailScreen() {
 
           <View style={styles.macroGrid}>
             <View style={styles.macroCard}>
-              <Text style={styles.macroValue}>{calories}</Text>
-              <Text style={styles.macroLabel}>CALORIES</Text>
+              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{calories}</Text>
+              <Text style={styles.macroLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>CALORIES</Text>
             </View>
             <View style={[styles.macroCard, styles.proteinCard]}>
-              <Text style={[styles.macroValue, styles.proteinValue]}>{protein}g</Text>
-              <Text style={[styles.macroLabel, styles.proteinLabel]}>PROTEIN</Text>
+              <Text style={[styles.macroValue, styles.proteinValue]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{protein}g</Text>
+              <Text style={[styles.macroLabel, styles.proteinLabel]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>PROTEIN</Text>
             </View>
             <View style={styles.macroCard}>
-              <Text style={styles.macroValue}>{carbs}g</Text>
-              <Text style={styles.macroLabel}>CARBS</Text>
+              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{carbs}g</Text>
+              <Text style={styles.macroLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>CARBS</Text>
             </View>
             <View style={styles.macroCard}>
-              <Text style={styles.macroValue}>{fats}g</Text>
-              <Text style={styles.macroLabel}>FATS</Text>
+              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{fats}g</Text>
+              <Text style={styles.macroLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>FATS</Text>
             </View>
           </View>
         </View>
@@ -645,30 +645,32 @@ export default function RecipeDetailScreen() {
             activeOpacity={0.85}
           >
             <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
-            <Text style={[styles.addToListBtnText, { color: colors.onPrimary }]}>
+            <Text style={[styles.addToListBtnText, { color: colors.onPrimary }]} numberOfLines={1}>
               Log Meal
             </Text>
           </TouchableOpacity>
 
           <View style={{ flexDirection: "row", gap: 10 }}>
             <TouchableOpacity
-              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1 }]}
+              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1, paddingHorizontal: 10 }]}
               onPress={() => setIsPlannerSheetOpen(true)}
               activeOpacity={0.8}
             >
               <Ionicons name="calendar-outline" size={17} color={colors.text} />
-              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]}>
+              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
                 Add to Planner
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1 }]}
+              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1, paddingHorizontal: 10 }]}
               onPress={() => router.push({ pathname: "/recipe/cooking-mode", params: { id } })}
               activeOpacity={0.8}
             >
               <Ionicons name="flame-outline" size={17} color={colors.primary} />
-              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]}>Cook Mode</Text>
+              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
+                Cook Mode
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -791,7 +793,8 @@ export default function RecipeDetailScreen() {
                   onPress={() => setLogServingsInput(String(preset))}
                   style={{
                     flex: 1,
-                    height: 42,
+                    minHeight: 42,
+                    paddingVertical: 8,
                     borderRadius: 10,
                     borderWidth: 1,
                     borderColor: active ? colors.primary : colors.cardBorder,
@@ -1017,6 +1020,7 @@ const createStyles = (colors: any, isDark: boolean) =>
       borderWidth: 1,
       borderColor: colors.cardBorder,
       paddingVertical: 10,
+      paddingHorizontal: 4,
       alignItems: "center",
     },
     macroValue: {
@@ -1025,11 +1029,11 @@ const createStyles = (colors: any, isDark: boolean) =>
       color: colors.text,
     },
     macroLabel: {
-      fontSize: 8,
+      fontSize: 9,
       fontWeight: "800",
       color: colors.textMuted,
       marginTop: 3,
-      letterSpacing: 0.5,
+      letterSpacing: 0.4,
     },
     proteinCard: {
       borderColor: colors.primaryBorder,
@@ -1130,9 +1134,10 @@ const createStyles = (colors: any, isDark: boolean) =>
       gap: 12,
     },
     stepBadge: {
-      width: 26,
-      height: 26,
-      borderRadius: 13,
+      minWidth: 28,
+      minHeight: 28,
+      paddingHorizontal: 6,
+      borderRadius: 14,
       backgroundColor: colors.primaryMuted,
       borderWidth: 1,
       borderColor: colors.primary,
@@ -1258,7 +1263,8 @@ const createStyles = (colors: any, isDark: boolean) =>
     floatingEditPill: {
       position: "absolute",
       right: 16,
-      height: 40,
+      minHeight: 40,
+      paddingVertical: 6,
       paddingHorizontal: 14,
       borderRadius: 20,
       backgroundColor: isDark ? "rgba(10, 10, 10, 0.78)" : "rgba(255, 255, 255, 0.9)",
@@ -1283,7 +1289,8 @@ const createStyles = (colors: any, isDark: boolean) =>
       zIndex: 10,
     },
     headerActionCancelBtn: {
-      height: 38,
+      minHeight: 38,
+      paddingVertical: 6,
       paddingHorizontal: 14,
       borderRadius: 19,
       backgroundColor: isDark ? "rgba(10, 10, 10, 0.8)" : "rgba(255, 255, 255, 0.92)",

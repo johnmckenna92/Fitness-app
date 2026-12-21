@@ -49,7 +49,7 @@ const CANONICAL_TIERS: TierPlan[] = [
     period: "per month",
     description: "Adaptive training blueprints, smart scanning, rolling activity scaling, and coaching tools.",
     features: [
-      "20 Daily Discovery Swipes & Unlimited Weekly Recipes",
+      "5 Daily Discovery Swipes & Unlimited Weekly Recipes",
       "Adaptive Training Blueprint",
       "Dynamic Activity Level (7-Day Rolling Scaling)",
       "Smart Label & Plan Scanner",

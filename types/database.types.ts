@@ -510,6 +510,10 @@ export type Database = {
           pt_notes: string | null
           role: string
           self_managed_macros: boolean | null
+          flex_reserve_enabled: boolean
+          flex_reserve_daily_kcal: number
+          flex_reserve_day: string
+          allow_flex_reserve: boolean
           sex: string | null
           step_goal: number
           stripe_customer_id: string | null
@@ -555,6 +559,10 @@ export type Database = {
           pt_notes?: string | null
           role?: string
           self_managed_macros?: boolean | null
+          flex_reserve_enabled?: boolean
+          flex_reserve_daily_kcal?: number
+          flex_reserve_day?: string
+          allow_flex_reserve?: boolean
           sex?: string | null
           step_goal?: number
           stripe_customer_id?: string | null
@@ -602,6 +610,10 @@ export type Database = {
           pt_notes?: string | null
           role?: string
           self_managed_macros?: boolean | null
+          flex_reserve_enabled?: boolean
+          flex_reserve_daily_kcal?: number
+          flex_reserve_day?: string
+          allow_flex_reserve?: boolean
           sex?: string | null
           step_goal?: number
           stripe_customer_id?: string | null

@@ -43,7 +43,7 @@ export interface UnifiedRecipe {
 }
 
 export interface RequestPayload {
-  action?: "search" | "get_recipe" | "fetch_deck" | "fetch_catalog" | "create_recipe" | "update_recipe";
+  action?: "search" | "get_recipe" | "fetch_deck" | "fetch_catalog" | "fetch_exclusion_vocab" | "list_user_stacks" | "create_recipe" | "update_recipe";
   id?: string | number;
   recipe_id?: string | number;
   recipe?: Record<string, any>;
@@ -230,6 +230,28 @@ export function shuffleArray<T>(array: T[]): T[] {
   return shuffled;
 }
 
+function seedDeckOrder<T extends { id?: string | number }>(
+  items: T[],
+  seed: string | null | undefined
+): T[] {
+  if (!seed) return shuffleArray(items);
+  return [...items].sort((a, b) => {
+    const hashFor = (id: string | number | undefined): number => {
+      const input = `${seed}:${String(id ?? "")}`;
+      let h = 2166136261;
+      for (let i = 0; i < input.length; i++) {
+        h ^= input.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    };
+    const ha = hashFor(a.id);
+    const hb = hashFor(b.id);
+    if (ha !== hb) return ha - hb;
+    return String(a.id ?? "").localeCompare(String(b.id ?? ""));
+  });
+}
+
 const EDGE_PROTEIN_SYNONYMS: Record<string, string[]> = {
   chicken: ["chicken", "poultry"],
   beef: ["beef", "steak", "mince", "sirloin", "ribeye", "brisket"],
@@ -358,6 +380,16 @@ export async function fetchLocalUnifiedRecipes(
   const { data } = await query;
   let mapped = (data || []).map(mapLocalRecipeToUnified);
 
+  if (targets.action === "fetch_catalog") {
+    mapped = mapped.filter(
+      (r) =>
+        !(
+          Array.isArray(r.tags) &&
+          r.tags.some((t: string) => String(t).toLowerCase() === "macrostack_stack")
+        )
+    );
+  }
+
   if (hasExclusions) {
     mapped = mapped.filter((r) =>
       passesServerDietaryFilter(r, dietaryContext?.dietaryPreferences, dietaryContext?.hardExclusions)
@@ -428,6 +460,13 @@ export async function fetchPersonalizedCatalog(
           const unified = mapLocalRecipeToUnified(raw);
           const idStr = String(unified.id);
           if (seen.has(idStr)) continue;
+          if (
+            targets.action === "fetch_catalog" &&
+            Array.isArray(unified.tags) &&
+            unified.tags.some((t: string) => String(t).toLowerCase() === "macrostack_stack")
+          ) {
+            continue;
+          }
           if (!passesServerDietaryFilter(unified, dietaryContext?.dietaryPreferences, dietaryContext?.hardExclusions)) {
             continue;
           }
@@ -572,7 +611,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: banProfile, error: banErr } = await supabase
       .from("profiles")
-      .select("id, trainer_id, client_state, is_banned, banned_reason, hard_exclusions, dietary_preferences")
+      .select("id, trainer_id, client_state, is_banned, banned_reason, hard_exclusions, dietary_preferences, subscription_tier, is_pro, trial_tier, trial_ends_at, subscription_expires_at")
       .eq("id", userId)
       .maybeSingle();
 
@@ -606,6 +645,28 @@ Deno.serve(async (req: Request) => {
       body = await req.json().catch(() => ({}));
     }
 
+    if (body.action === "fetch_exclusion_vocab") {
+      const { data: vocabRows, error: vocabErr } = await supabase
+        .from("recipes")
+        .select("id, title, ingredients, allergens, tags")
+        .eq("source", "macrostack_catalog")
+        .eq("has_valid_image", true)
+        .limit(250);
+
+      if (vocabErr) {
+        console.error("[get-recipes] fetch_exclusion_vocab error:", vocabErr.message);
+        return new Response(
+          JSON.stringify({ error: "Unable to load ingredient vocabulary right now." }),
+          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({ recipes: vocabRows ?? [] }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     if (body.action === "fetch_catalog") {
       const personalizedRecipes = await fetchPersonalizedCatalog(supabase, body, userId, dietaryContext);
       const { recipes: curatedRecipes, curatedFallbackApplied } = applyCuratedListPreferences(
@@ -630,6 +691,35 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    if (body.action === "list_user_stacks") {
+      const { data: stackRows, error: stackErr } = await supabase
+        .from("recipes")
+        .select(RECIPE_SELECT_COLUMNS)
+        .eq("user_id", userId)
+        .eq("source", "user_custom")
+        .contains("tags", ["macrostack_stack"])
+        .order("id", { ascending: false })
+        .limit(50);
+
+      if (stackErr) {
+        console.error("[get-recipes] list_user_stacks error:", stackErr.message);
+        return new Response(
+          JSON.stringify({ error: "Unable to load your saved Stacks right now." }),
+          { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const mappedStacks = (stackRows ?? []).map(mapLocalRecipeToUnified);
+      return new Response(
+        JSON.stringify({
+          recipes: mappedStacks,
+          data: mappedStacks,
+          saved_stack_count: mappedStacks.length,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     if (body.action === "create_recipe") {
       if (!userId) {
         return new Response(
@@ -638,6 +728,95 @@ Deno.serve(async (req: Request) => {
         );
       }
       const r = body.recipe || {};
+      const parsedTags = parseStringArray(r.tags);
+
+      // Server-authoritative 1-Stack save limit for Free / non-smart_kitchen trainer-linked users
+      if (parsedTags.includes("macrostack_stack")) {
+        const isActiveTrainerLinked = Boolean(
+          banProfile?.trainer_id && banProfile?.client_state !== "deactivated"
+        );
+        let hasUnlimitedStacks = false;
+
+        if (isActiveTrainerLinked) {
+          const { data: licenseRow } = await supabase
+            .from("trainer_licenses")
+            .select("add_ons")
+            .eq("trainer_id", banProfile!.trainer_id)
+            .eq("is_active", true)
+            .maybeSingle();
+          const addOns = Array.isArray(licenseRow?.add_ons)
+            ? licenseRow.add_ons.map((a: unknown) => String(a))
+            : [];
+          const smartKitchenKeys = [
+            "smart_kitchen",
+            "smart_label_scanner",
+            "recipe_ocr",
+            "web_recipe_importer",
+            "cooking_mode",
+            "ai_meal_planner",
+            "grocery_analytics",
+          ];
+          hasUnlimitedStacks = smartKitchenKeys.some((k) => addOns.includes(k));
+        } else {
+          const tier = String(banProfile?.subscription_tier || "free").toLowerCase();
+          const expiresAtMs = banProfile?.subscription_expires_at
+            ? Date.parse(String(banProfile.subscription_expires_at))
+            : NaN;
+          const withinGrace =
+            Number.isFinite(expiresAtMs) && expiresAtMs + 24 * 60 * 60 * 1000 > Date.now();
+          const trialEndsMs = banProfile?.trial_ends_at
+            ? Date.parse(String(banProfile.trial_ends_at))
+            : NaN;
+          const activeTrial =
+            (banProfile?.trial_tier === "pro" || banProfile?.trial_tier === "athlete") &&
+            Number.isFinite(trialEndsMs) &&
+            trialEndsMs > Date.now();
+          hasUnlimitedStacks =
+            Boolean(banProfile?.is_pro) ||
+            tier === "pro" ||
+            tier === "athlete" ||
+            withinGrace ||
+            activeTrial;
+        }
+
+        if (!hasUnlimitedStacks) {
+          const { count: existingStackCount, error: countErr } = await supabase
+            .from("recipes")
+            .select("id", { count: "exact", head: true })
+            .eq("user_id", userId)
+            .eq("source", "user_custom")
+            .contains("tags", ["macrostack_stack"]);
+
+          if (countErr) {
+            console.error("[get-recipes] stack count error:", countErr.message);
+            return new Response(
+              JSON.stringify({ error: "Unable to verify saved Stack limit right now." }),
+              { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+
+          if ((existingStackCount ?? 0) >= 1) {
+            if (isActiveTrainerLinked) {
+              return new Response(
+                JSON.stringify({
+                  code: "STACK_LIMIT_COACH_LOCKED",
+                  error:
+                    "Your current coaching plan includes 1 saved Stack. Contact your coach in Coach Hub to unlock unlimited Stacks.",
+                }),
+                { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+              );
+            }
+            return new Response(
+              JSON.stringify({
+                code: "STACK_LIMIT_REACHED",
+                error: "Free accounts can save 1 custom Stack. Upgrade to Pro for unlimited Stacks.",
+              }),
+              { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+            );
+          }
+        }
+      }
+
       const insertPayload = {
         user_id: userId,
         source: "user_custom",
@@ -680,8 +859,9 @@ Deno.serve(async (req: Request) => {
         .single();
 
       if (createErr) {
+        console.error("[get-recipes] create_recipe error:", createErr.message);
         return new Response(
-          JSON.stringify({ error: createErr.message }),
+          JSON.stringify({ error: "Could not save recipe right now." }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
@@ -737,8 +917,15 @@ Deno.serve(async (req: Request) => {
       if (typeof u.description === "string") safeUpdates.description = u.description.trim();
       if (typeof u.prep_time === "string") safeUpdates.prep_time = u.prep_time;
       if (typeof u.cook_time === "string") safeUpdates.cook_time = u.cook_time;
-      if (typeof u.servings === "number") safeUpdates.servings = u.servings;
+      if (typeof u.total_time === "string") safeUpdates.total_time = u.total_time;
+      if (typeof u.servings === "number") safeUpdates.servings = Math.max(1, u.servings);
+      if (typeof u.calories === "number") safeUpdates.calories = Math.round(u.calories);
+      if (typeof u.protein === "number") safeUpdates.protein = Math.round(u.protein);
+      if (typeof u.carbs === "number") safeUpdates.carbs = Math.round(u.carbs);
+      if (typeof u.fats === "number") safeUpdates.fats = Math.round(u.fats);
       if (Array.isArray(u.ingredients)) safeUpdates.ingredients = u.ingredients;
+      if (Array.isArray(u.ingredient_quantities)) safeUpdates.ingredient_quantities = u.ingredient_quantities;
+      if (Array.isArray(u.instructions)) safeUpdates.instructions = u.instructions;
       if (Array.isArray(u.tags)) safeUpdates.tags = parseStringArray(u.tags);
       if (Array.isArray(u.meal_types)) safeUpdates.meal_types = parseStringArray(u.meal_types);
       if (Array.isArray(u.allergens)) safeUpdates.allergens = parseStringArray(u.allergens);
@@ -760,8 +947,9 @@ Deno.serve(async (req: Request) => {
         .single();
 
       if (updateErr) {
+        console.error("[get-recipes] update_recipe error:", updateErr.message);
         return new Response(
-          JSON.stringify({ error: updateErr.message }),
+          JSON.stringify({ error: "Could not update recipe right now." }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
@@ -820,7 +1008,7 @@ Deno.serve(async (req: Request) => {
 
     const mergedRecipes =
       body.action === "fetch_deck"
-        ? shuffleArray(combined).slice(0, Math.min(Math.max(body.limit ?? 30, 1), 150))
+        ? seedDeckOrder(combined, userId).slice(0, Math.min(Math.max(body.limit ?? 30, 1), 150))
         : shuffleArray(combined);
 
     return new Response(
@@ -837,9 +1025,10 @@ Deno.serve(async (req: Request) => {
         },
       }
     );
-  } catch (err: any) {
+  } catch (err) {
+    console.error("[get-recipes] Unexpected error:", err);
     return new Response(
-      JSON.stringify({ error: err?.message || "Internal server error" }),
+      JSON.stringify({ error: "Internal server error" }),
       {
         status: 500,
         headers: {

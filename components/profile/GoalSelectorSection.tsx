@@ -17,6 +17,7 @@ interface GoalSelectorSectionProps {
   focusAreas: FocusAreaOption[];
   onToggleFocusArea: (area: FocusAreaOption) => void;
   disabled?: boolean;
+  primaryGoalLocked?: boolean;
   compact?: boolean;
 }
 
@@ -26,9 +27,11 @@ export function GoalSelectorSection({
   focusAreas,
   onToggleFocusArea,
   disabled = false,
+  primaryGoalLocked = false,
   compact = false,
 }: GoalSelectorSectionProps) {
   const { colors, isDark } = useTheme();
+  const isPrimaryDisabled = disabled || primaryGoalLocked;
 
   return (
     <View
@@ -36,25 +39,35 @@ export function GoalSelectorSection({
       pointerEvents={disabled ? "none" : "auto"}
     >
       <View style={styles.sectionHeader}>
-        <AppText style={[styles.sectionLabel, { color: colors.textSecondary }]}>
-          PRIMARY NUTRITION GOAL *
-        </AppText>
+        <View style={styles.sectionHeaderRow}>
+          <AppText style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+            PRIMARY NUTRITION GOAL *
+          </AppText>
+          {primaryGoalLocked && (
+            <View style={[styles.managedBadge, { backgroundColor: colors.primaryMuted }]}>
+              <Ionicons name="lock-closed" size={10} color={colors.success} style={{ marginRight: 4 }} />
+              <AppText style={[styles.managedBadgeText, { color: colors.success }]}>COACH MANAGED</AppText>
+            </View>
+          )}
+        </View>
         <AppText style={[styles.sectionHint, { color: colors.textMuted }]}>
-          Sets your calorie and macro baseline
+          {primaryGoalLocked
+            ? "Calibrated by your coach to match your calorie and macro targets"
+            : "Sets your calorie and macro baseline"}
         </AppText>
       </View>
 
-      <View style={styles.primaryList}>
+      <View style={[styles.primaryList, primaryGoalLocked && styles.disabledWrap]}>
         {PRIMARY_NUTRITION_GOALS.map((goal) => {
           const isSelected = primaryGoal === goal.id;
           return (
             <TouchableOpacity
               key={goal.id}
-              disabled={disabled}
+              disabled={isPrimaryDisabled}
               onPress={() => onSelectPrimaryGoal(goal.id)}
               activeOpacity={0.75}
               accessibilityRole="radio"
-              accessibilityState={{ selected: isSelected, disabled }}
+              accessibilityState={{ selected: isSelected, disabled: isPrimaryDisabled }}
               style={[
                 styles.primaryCard,
                 compact && styles.primaryCardCompact,
@@ -167,6 +180,24 @@ const styles = StyleSheet.create({
   },
   sectionHeader: {
     gap: 2,
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  managedBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  managedBadgeText: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 9,
+    letterSpacing: 0.3,
   },
   focusHeader: {
     gap: 2,

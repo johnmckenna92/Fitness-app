@@ -2,8 +2,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router, useFocusEffect } from "expo-router";
 import { Plus, Scale, TrendingDown, TrendingUp } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
 import Svg, { Circle, Defs, Line, LinearGradient, Polygon, Polyline, Stop } from "react-native-svg";
+import { AppText as Text } from "../ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
@@ -31,7 +32,7 @@ const SPARKLINE_H = 34;
 
 export default function WeightProgressWidget({ showDelta = true }: WeightProgressWidgetProps) {
   const { profile, session } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const selectedDate = useAppStore((s) => s.selectedDate);
   const weightLogsByDate = useAppStore((s) => s.weightLogsByDate);
   const loadWeightLogsForDate = useAppStore((s) => s.loadWeightLogsForDate);

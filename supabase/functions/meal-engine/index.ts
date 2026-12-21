@@ -79,6 +79,16 @@ function isRecipeVisibleForUser(
   return false;
 }
 
+function hashSeededTieBreaker(recipeId: string, dateSeed: string): number {
+  const input = `${dateSeed}:${recipeId}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) % 45;
+}
+
 function selectRecipeForSlot(params: {
   safePool: any[];
   category: BaseCategory;
@@ -86,6 +96,8 @@ function selectRecipeForSlot(params: {
   targetProtein: number;
   curated: CuratedListResolution;
   usedRecipeIds: Set<string>;
+  avoidRecipeIds?: Set<string>;
+  dateSeed?: string;
 }): {
   recipe: any | null;
   servings: number;
@@ -93,7 +105,16 @@ function selectRecipeForSlot(params: {
   fallbackApplied: boolean;
   fallbackReason: string | null;
 } {
-  const { safePool, category, targetCalories, targetProtein, curated, usedRecipeIds } = params;
+  const {
+    safePool,
+    category,
+    targetCalories,
+    targetProtein,
+    curated,
+    usedRecipeIds,
+    avoidRecipeIds,
+    dateSeed = "",
+  } = params;
   const restrictSet = getRestrictSetForCategory(curated, category);
   const boostSet = getBoostSetForCategory(curated, category);
 
@@ -111,8 +132,15 @@ function selectRecipeForSlot(params: {
       const calDiff = Math.abs(scaledCal - targetCalories);
       const proDiff = Math.abs(scaledPro - targetProtein) * 2;
       const boostBonus = boostSet.has(String(r.id)) ? -120 : 0;
-      const repeatPenalty = usedRecipeIds.has(String(r.id)) ? 250 : 0;
-      scored.push({ recipe: r, servings: mult, score: calDiff + proDiff + boostBonus + repeatPenalty });
+      const idStr = String(r.id);
+      const sameDayPenalty = usedRecipeIds.has(idStr) ? 900 : 0;
+      const weekRepeatPenalty = avoidRecipeIds?.has(idStr) ? 450 : 0;
+      const varietyJitter = dateSeed ? hashSeededTieBreaker(idStr, dateSeed) : 0;
+      scored.push({
+        recipe: r,
+        servings: mult,
+        score: calDiff + proDiff + boostBonus + sameDayPenalty + weekRepeatPenalty + varietyJitter,
+      });
     }
     scored.sort((a, b) => a.score - b.score);
     return scored[0] ?? null;
@@ -189,7 +217,9 @@ function buildSlotsFromTemplate(
   targets: { calories: number; protein: number; carbs: number; fats: number },
   userSlots: UserMealSlotRow[],
   safePool: any[],
-  curated: CuratedListResolution
+  curated: CuratedListResolution,
+  avoidRecipeIds?: Set<string>,
+  dateSeed?: string
 ) {
   const totalPct = templateSlots.reduce((s, x) => s + (Number(x?.target_pct) || 0), 0) || 100;
   const usedRecipeIds = new Set<string>();
@@ -232,6 +262,8 @@ function buildSlotsFromTemplate(
         targetProtein,
         curated,
         usedRecipeIds,
+        avoidRecipeIds,
+        dateSeed,
       });
       if (selected.recipe) {
         const r = selected.recipe;
@@ -251,6 +283,10 @@ function buildSlotsFromTemplate(
 
     if (recipeId) usedRecipeIds.add(String(recipeId));
     const mult = !raw?.recipe_id && recipeId ? scale : (baseServings > 0 ? scale / baseServings : 1);
+    const perServingCal = baseCalories > 0 ? Math.round(baseCalories / (!raw?.recipe_id && recipeId ? 1 : baseServings)) : targetCalories;
+    const perServingPro = baseProtein > 0 ? Math.round(baseProtein / (!raw?.recipe_id && recipeId ? 1 : baseServings)) : targetProtein;
+    const perServingCarb = baseCarbs > 0 ? Math.round(baseCarbs / (!raw?.recipe_id && recipeId ? 1 : baseServings)) : targetCarbs;
+    const perServingFat = baseFats > 0 ? Math.round(baseFats / (!raw?.recipe_id && recipeId ? 1 : baseServings)) : targetFats;
 
     return {
       slot_id: String(raw?.slot_id || `slot_${idx + 1}`),
@@ -261,6 +297,10 @@ function buildSlotsFromTemplate(
       recipe_id: recipeId,
       title,
       servings: scale,
+      base_calories: perServingCal,
+      base_protein: perServingPro,
+      base_carbs: perServingCarb,
+      base_fats: perServingFat,
       calories: baseCalories > 0 ? Math.round(baseCalories * mult) : targetCalories,
       protein: baseProtein > 0 ? Math.round(baseProtein * mult) : targetProtein,
       carbs: baseCarbs > 0 ? Math.round(baseCarbs * mult) : targetCarbs,
@@ -287,13 +327,16 @@ function buildSlotsFromUserSlots(
   userSlots: UserMealSlotRow[],
   targets: { calories: number; protein: number; carbs: number; fats: number },
   safePool: any[],
-  curated: CuratedListResolution
+  curated: CuratedListResolution,
+  avoidRecipeIds?: Set<string>,
+  dateSeed?: string
 ) {
   const activeSlots = userSlots.length > 0 ? userSlots : DEFAULT_USER_MEAL_SLOTS;
   const totalPct = activeSlots.reduce((s, x) => s + (Number(x.calorie_share_pct) || 0), 0) || 100;
   const usedRecipeIds = new Set<string>();
   let anyFallback = false;
   let fallbackReason: string | null = null;
+  let cumulativeCalories = 0;
 
   const slots = activeSlots.map((uSlot, idx) => {
     const pct = (Number(uSlot.calorie_share_pct) || 100 / Math.max(1, activeSlots.length)) / totalPct;
@@ -309,6 +352,8 @@ function buildSlotsFromUserSlots(
       targetProtein,
       curated,
       usedRecipeIds,
+      avoidRecipeIds,
+      dateSeed,
     });
 
     if (selected.fallbackApplied) {
@@ -318,7 +363,23 @@ function buildSlotsFromUserSlots(
 
     const r = selected.recipe;
     if (r) usedRecipeIds.add(String(r.id));
-    const mult = selected.servings || 1;
+    let mult = selected.servings || 1;
+    const baseCal = Number(r?.calories) || 0;
+    const basePro = Number(r?.protein) || 0;
+    const baseCarb = Number(r?.carbs) || 0;
+    const baseFat = Number(r?.fats) || 0;
+
+    // Enforce daily +5% calorie cap on the final slot if cumulative rounding overshoots
+    const isLastSlot = idx === activeSlots.length - 1;
+    if (isLastSlot && r && baseCal > 0 && targets.calories > 0) {
+      const maxAllowedTotal = Math.round(targets.calories * 1.05);
+      while (cumulativeCalories + Math.round(baseCal * mult) > maxAllowedTotal && mult > 0.5) {
+        mult = roundQuarter(mult - 0.25);
+      }
+    }
+
+    const slotCalories = r && baseCal > 0 ? Math.round(baseCal * mult) : targetCalories;
+    cumulativeCalories += slotCalories;
 
     return {
       slot_id: `ums_${uSlot.id || idx + 1}`,
@@ -329,10 +390,14 @@ function buildSlotsFromUserSlots(
       recipe_id: r?.id ?? null,
       title: r ? String(r.title || uSlot.name) : uSlot.name,
       servings: mult,
-      calories: r && Number(r.calories) > 0 ? Math.round(Number(r.calories) * mult) : targetCalories,
-      protein: r && Number(r.protein) > 0 ? Math.round(Number(r.protein) * mult) : targetProtein,
-      carbs: r && Number(r.carbs) > 0 ? Math.round(Number(r.carbs) * mult) : targetCarbs,
-      fats: r && Number(r.fats) > 0 ? Math.round(Number(r.fats) * mult) : targetFats,
+      base_calories: r && baseCal > 0 ? Math.round(baseCal) : targetCalories,
+      base_protein: r && basePro > 0 ? Math.round(basePro) : targetProtein,
+      base_carbs: r && baseCarb > 0 ? Math.round(baseCarb) : targetCarbs,
+      base_fats: r && baseFat > 0 ? Math.round(baseFat) : targetFats,
+      calories: slotCalories,
+      protein: r && basePro > 0 ? Math.round(basePro * mult) : targetProtein,
+      carbs: r && baseCarb > 0 ? Math.round(baseCarb * mult) : targetCarbs,
+      fats: r && baseFat > 0 ? Math.round(baseFat * mult) : targetFats,
       ingredients: Array.isArray(r?.ingredients) ? r.ingredients.map(String) : [],
       image_url: enforceHttps(r?.image_url),
       target_calories: targetCalories,
@@ -491,6 +556,14 @@ Deno.serve(async (req: Request) => {
       let anyFallback = false;
       let fallbackReason: string | null = null;
 
+      const rawAvoidIds = Array.isArray(body?.avoid_recipe_ids) ? body.avoid_recipe_ids : [];
+      const avoidRecipeIds = new Set<string>(
+        rawAvoidIds
+          .slice(0, 100)
+          .map((id: unknown) => String(id ?? "").trim())
+          .filter(Boolean)
+      );
+
       if (targetProfile.assigned_meal_template_id) {
         const { data: template } = await admin
           .from("coach_meal_templates")
@@ -511,11 +584,11 @@ Deno.serve(async (req: Request) => {
 
         const needsPool = rawSlots.some((s: any) => !s?.recipe_id);
         const safePool = needsPool ? await fetchSafeRecipePool(admin, targetUserId, targetProfile, curated) : [];
-        slots = buildSlotsFromTemplate(rawSlots, targets, activeUserSlots, safePool, curated);
+        slots = buildSlotsFromTemplate(rawSlots, targets, activeUserSlots, safePool, curated, avoidRecipeIds, targetDate);
         anyFallback = slots.some((s: any) => s.curated_fallback_applied === true);
       } else {
         const safePool = await fetchSafeRecipePool(admin, targetUserId, targetProfile, curated);
-        const built = buildSlotsFromUserSlots(activeUserSlots, targets, safePool, curated);
+        const built = buildSlotsFromUserSlots(activeUserSlots, targets, safePool, curated, avoidRecipeIds, targetDate);
         slots = built.slots;
         anyFallback = built.anyFallback;
         fallbackReason = built.fallbackReason;
@@ -693,6 +766,10 @@ Deno.serve(async (req: Request) => {
             title: r.title,
             image_url: enforceHttps(r.image_url),
             servings: idealMult,
+            base_calories: Math.round(baseCal),
+            base_protein: Math.round(basePro),
+            base_carbs: Math.round(Number(r.carbs) || 0),
+            base_fats: Math.round(Number(r.fats) || 0),
             calories: Math.round(baseCal * idealMult),
             protein: Math.round(basePro * idealMult),
             carbs: Math.round((Number(r.carbs) || 0) * idealMult),
@@ -932,6 +1009,9 @@ Deno.serve(async (req: Request) => {
     return Response.json({ error: `Unknown action: ${action}` }, { status: 400, headers: corsHeaders });
   } catch (err: any) {
     console.error("[meal-engine] Unexpected error:", err);
-    return Response.json({ error: err?.message || "Internal error" }, { status: 500, headers: corsHeaders });
+    return Response.json(
+      { error: "Unable to update your meal plan right now. Please try again." },
+      { status: 500, headers: corsHeaders }
+    );
   }
 });

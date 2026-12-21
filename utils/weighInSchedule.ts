@@ -120,3 +120,23 @@ export function resolveWeighInScheduleConfig(params: {
 
   return { days: effectiveDays, primaryDay, time };
 }
+
+export function getNextScheduledWeighInDate(
+  scheduledDays: number[],
+  now: Date = new Date()
+): { dayName: string; dateLabel: string } {
+  const validDays = scheduledDays.length > 0 ? scheduledDays : DEFAULT_FREE_WEIGH_IN_DAYS;
+  for (let offset = 1; offset <= 7; offset++) {
+    const candidate = new Date(now);
+    candidate.setDate(now.getDate() + offset);
+    if (validDays.includes(candidate.getDay())) {
+      const dayName = formatWeighInWeekday(candidate.getDay());
+      const dateLabel = candidate.toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+      });
+      return { dayName, dateLabel };
+    }
+  }
+  return { dayName: "Sunday", dateLabel: "" };
+}

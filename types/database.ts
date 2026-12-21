@@ -323,6 +323,102 @@ export interface MonthlyReviewSinceDayOne {
   total_weight_delta_kg: number | null;
 }
 
+export type MeasurementSite =
+  | "neck"
+  | "shoulders"
+  | "chest"
+  | "waist"
+  | "hips"
+  | "left_arm"
+  | "right_arm"
+  | "left_thigh"
+  | "right_thigh"
+  | "left_calf"
+  | "right_calf";
+
+export type MeasurementCadence = "one_off" | "weekly" | "fortnightly" | "monthly";
+export type MeasurementRequestStatus = "active" | "completed" | "dismissed" | "cancelled";
+
+export interface BodyMeasurement {
+  id: string;
+  user_id: string;
+  site: MeasurementSite;
+  value_cm: number;
+  measured_date: string;
+  note: string | null;
+  request_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CoachMeasurementRequest {
+  id: string;
+  trainer_id: string;
+  client_id: string;
+  sites: MeasurementSite[];
+  cadence: MeasurementCadence;
+  due_date: string | null;
+  note: string | null;
+  status: MeasurementRequestStatus;
+  last_completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MonthlyMeasurementSiteDelta {
+  site: MeasurementSite;
+  start_cm: number;
+  end_cm: number;
+  delta_cm: number | null;
+  readings_count: number;
+}
+
+export interface MonthlyMeasurementSummary {
+  waist_start_cm: number | null;
+  waist_end_cm: number | null;
+  waist_delta_cm: number | null;
+  sites: MonthlyMeasurementSiteDelta[];
+}
+
+export interface MonthlyTrainingSummary {
+  total_sessions: number;
+  resistance_sessions: number;
+  class_conditioning_sessions: number;
+  cardio_sessions: number;
+  total_minutes: number;
+  total_sets: number;
+  pb_count: number;
+}
+
+export interface MonthlyWeekdayStatItem {
+  label: string;
+  on_track_pct: number;
+  avg_calories: number;
+  avg_protein: number;
+  sample_count: number;
+}
+
+export interface MonthlyWeekdayStats {
+  uniformly_consistent: boolean;
+  strongest: MonthlyWeekdayStatItem | null;
+  trickiest: MonthlyWeekdayStatItem | null;
+  days: MonthlyWeekdayStatItem[];
+}
+
+export interface MonthlyTargetDeltas {
+  target_calories: number;
+  avg_calories_delta: number;
+  target_protein: number;
+  avg_protein_delta: number;
+  macro_variance: number;
+}
+
+export interface MonthlyTakeaway {
+  went_well: string;
+  slipped: string;
+  next_focus: string;
+}
+
 export interface MonthlyReview {
   id: string;
   user_id: string;
@@ -343,6 +439,11 @@ export interface MonthlyReview {
   skipped_meals: MonthlyReviewSkippedItem[];
   next_month_focus: MonthlyReviewFocus;
   since_day_one: MonthlyReviewSinceDayOne | null;
+  measurement_summary?: MonthlyMeasurementSummary | null;
+  training_summary?: MonthlyTrainingSummary | null;
+  weekday_stats?: MonthlyWeekdayStats | null;
+  target_deltas?: MonthlyTargetDeltas | null;
+  month_takeaway?: MonthlyTakeaway | null;
   headline: string | null;
   headline_generated_at: string | null;
   created_at: string;

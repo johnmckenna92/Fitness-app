@@ -1,4 +1,3 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { ChevronRight, Shield, ShieldCheck, Trash2 } from "lucide-react-native";
 import React, { useCallback, useEffect, useState } from "react";
@@ -12,10 +11,10 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { showAppAlert } from "../components/CustomAlert";
 import { ConsentDisclosureModal, HealthConsentMode } from "../components/health/ConsentDisclosureModal";
 import { AppText as Text } from "../components/ui/AppText";
+import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
@@ -56,6 +55,7 @@ export default function HealthSyncPrivacyScreen() {
     Boolean((profile as any)?.share_activity_with_coach)
   );
   const [disclosureMode, setDisclosureMode] = useState<HealthConsentMode | null>(null);
+  const [inlineNotice, setInlineNotice] = useState<{ tone: "info" | "error"; text: string } | null>(null);
 
   if (profile !== prevProfile) {
     setPrevProfile(profile);
@@ -87,6 +87,7 @@ export default function HealthSyncPrivacyScreen() {
 
   const handleConnectHealthConnect = async () => {
     if (connecting) return;
+    setInlineNotice(null);
     setConnecting(true);
     try {
       const granted = await requestAllHealthConnectPermissions();
@@ -99,10 +100,9 @@ export default function HealthSyncPrivacyScreen() {
         triggerSaveTick();
       } else {
         await checkHealthStatus();
-        Toast.show({
-          type: "info",
-          text1: "Permissions Needed",
-          text2: "Enable Health Connect access in Settings if the prompt did not appear.",
+        setInlineNotice({
+          tone: "info",
+          text: "Enable Health Connect access in your device settings if the prompt did not appear.",
         });
       }
     } finally {
@@ -112,6 +112,7 @@ export default function HealthSyncPrivacyScreen() {
 
   const updateConsent = async (mode: HealthConsentMode, nextVal: boolean) => {
     if (!userId) return;
+    setInlineNotice(null);
     const nowIso = new Date().toISOString();
     const patch =
       mode === "enhanced_context"
@@ -126,7 +127,7 @@ export default function HealthSyncPrivacyScreen() {
 
     const { error } = await supabase.from("profiles").update(patch as any).eq("id", userId);
     if (error) {
-      Toast.show({ type: "error", text1: "Update Failed", text2: error.message });
+      setInlineNotice({ tone: "error", text: error.message || "Could not update sharing preference." });
       return;
     }
 
@@ -159,7 +160,7 @@ export default function HealthSyncPrivacyScreen() {
     if (!userId) return;
     showAppAlert(
       "Delete Synced Summaries?",
-      "This permanently removes all daily activity rollups previously shared with your coach. Your on-device history remains intact.",
+      "This permanently removes all daily activity totals previously shared with your coach. Your on-device history stays untouched.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -217,24 +218,38 @@ export default function HealthSyncPrivacyScreen() {
   })();
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      <View style={[styles.header, { borderBottomColor: colors.borderSubtle }]}>
-        <TouchableOpacity
-          onPress={() => (router.canGoBack() ? router.back() : router.replace("/(tabs)/profile" as any))}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-          style={[styles.iconBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-        >
-          <Ionicons name="arrow-back" size={18} color={colors.text} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: colors.text }]}>Health Sync & Privacy</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="Health Sync & Privacy"
+        onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
+      />
 
       <ScrollView
         contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(insets.bottom, 24) + 24 }]}
         showsVerticalScrollIndicator={false}
       >
+        {inlineNotice ? (
+          <View
+            style={[
+              styles.noticeBox,
+              {
+                backgroundColor:
+                  inlineNotice.tone === "error" ? colors.destructiveBg : colors.surfaceSubtle,
+                borderColor:
+                  inlineNotice.tone === "error" ? colors.destructive : colors.borderSubtle,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.noticeText,
+                { color: inlineNotice.tone === "error" ? colors.destructive : colors.textSecondary },
+              ]}
+            >
+              {inlineNotice.text}
+            </Text>
+          </View>
+        ) : null}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardHeaderRow}>
             <View style={styles.rowCenter}>
@@ -293,7 +308,7 @@ export default function HealthSyncPrivacyScreen() {
             style={[styles.rationaleRow, { borderTopColor: colors.borderSubtle }]}
           >
             <Text style={[styles.rationaleText, { color: colors.primaryText }]}>
-              View Permissions & Data Rationale
+              How we use your health data
             </Text>
             <ChevronRight size={16} color={colors.primaryText} />
           </TouchableOpacity>
@@ -312,7 +327,7 @@ export default function HealthSyncPrivacyScreen() {
                 Enhanced Context in MacroStack Coach
               </Text>
               <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
-                Includes a minimised 7-day activity & recovery summary transiently in MacroStack Coach and Fix My Meal. Never stored on servers.
+                Shares a brief 7-day summary of your steps, workouts, and sleep with MacroStack Coach and Fix My Meal while you chat. Nothing is saved on our servers.
               </Text>
             </View>
             <Switch
@@ -336,7 +351,7 @@ export default function HealthSyncPrivacyScreen() {
                     Share Daily Activity Summaries with My Coach
                   </Text>
                   <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
-                    Syncs daily step, workout, and recovery rollups to your assigned coach.
+                    Shares your daily step, workout, and sleep totals with your coach.
                   </Text>
                 </View>
                 <Switch
@@ -380,24 +395,6 @@ export default function HealthSyncPrivacyScreen() {
 }
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-  },
-  iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 16 },
-  headerSpacer: { width: 38 },
   scroll: { padding: 20, gap: 16 },
   card: { borderRadius: 22, borderWidth: 1, padding: 18, gap: 12 },
   cardHeaderRow: {
@@ -461,4 +458,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   deleteCloudText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  noticeBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  noticeText: {
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
 });

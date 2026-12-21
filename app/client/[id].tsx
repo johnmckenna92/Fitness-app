@@ -154,13 +154,13 @@ export default function ClientDetailScreen() {
                   Grocery & Shopping Habits
                 </Text>
                 <Text style={[styles.cardSubtitle, { color: colors.textMuted }]}>
-                  Client ingredient procurement adherence
+                  Shopping list progress
                 </Text>
               </View>
               {shoppingSummary && (
                 <View style={[styles.adherenceBadge, { backgroundColor: shoppingSummary.adherenceRate >= 80 ? colors.primaryMuted : 'rgba(234, 179, 8, 0.15)' }]}>
                   <Text style={[styles.adherenceBadgeText, { color: shoppingSummary.adherenceRate >= 80 ? colors.primaryText : '#eab308' }]}>
-                    {shoppingSummary.adherenceRate}% ADHERENCE
+                    {shoppingSummary.adherenceRate}% COMPLETE
                   </Text>
                 </View>
               )}

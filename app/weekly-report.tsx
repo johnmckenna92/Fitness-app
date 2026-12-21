@@ -2,9 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { ChevronLeft, ChevronRight, Lock } from "lucide-react-native";
 import React, { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Polyline } from "react-native-svg";
+import Svg, { Circle, Polyline } from "react-native-svg";
+import { AppText as Text } from "../components/ui/AppText";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
@@ -181,7 +182,7 @@ export default function WeeklyReportScreen() {
           </View>
           <View style={[styles.summaryBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Text style={[styles.summaryText, { color: colors.textSecondary }]}>{report.days_logged} / 7 days logged</Text>
-            <Text style={[styles.summaryAdherence, { color: colors.primaryText }]}>{report.adherence_pct}% target adherence</Text>
+            <Text style={[styles.summaryAdherence, { color: colors.primaryText }]}>{report.adherence_pct}% target consistency</Text>
           </View>
           {!hasProAccess ? (
             <View style={[styles.lockedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -243,83 +244,143 @@ function WeeklyTrendCharts({
   const maxCal = Math.max(targetCalories * 1.2, ...series.map((d) => d.calories), 1);
   const maxPro = Math.max(targetProtein * 1.2, ...series.map((d) => d.protein), 1);
   const maxSteps = Math.max(stepGoal * 1.1, ...series.map((d) => d.steps ?? 0), 1);
+  const calTargetBottomPct = Math.min(94, Math.max(8, Math.round((targetCalories / maxCal) * 100)));
+  const proTargetBottomPct = Math.min(94, Math.max(8, Math.round((targetProtein / maxPro) * 100)));
+  const stepTargetBottomPct = Math.min(94, Math.max(8, Math.round((stepGoal / maxSteps) * 100)));
 
   const weights = series.map((d) => d.weight_kg).filter((w): w is number => typeof w === "number" && w > 0);
   const minW = weights.length > 0 ? Math.min(...weights) - 0.5 : 0;
   const maxW = weights.length > 0 ? Math.max(...weights) + 0.5 : 1;
-  const weightPoints = useMemo(() => {
+  const weightPlot = useMemo(() => {
     const valid = series
       .map((d, idx) => ({ w: d.weight_kg, idx }))
       .filter((x): x is { w: number; idx: number } => typeof x.w === "number" && x.w > 0);
-    if (valid.length < 2) return "";
+    if (valid.length < 2) return null;
     const wSpan = Math.max(0.5, maxW - minW);
-    return valid
-      .map((pt) => {
-        const x = (pt.idx / Math.max(1, series.length - 1)) * 260 + 10;
-        const y = 68 - ((pt.w - minW) / wSpan) * 52;
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(" ");
+    const coords = valid.map((pt) => {
+      const x = (pt.idx / Math.max(1, series.length - 1)) * 260 + 10;
+      const y = 68 - ((pt.w - minW) / wSpan) * 52;
+      return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), w: pt.w };
+    });
+    return {
+      points: coords.map((c) => `${c.x},${c.y}`).join(" "),
+      first: coords[0],
+      last: coords[coords.length - 1],
+    };
   }, [series, minW, maxW]);
 
   return (
     <View style={{ gap: 14 }}>
       <View style={[styles.chartCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Text style={[styles.chartTitle, { color: colors.text }]}>Calorie & Weight Trend</Text>
-        {weightPoints ? (
+        <View style={styles.chartHeaderRow}>
+          <Text style={[styles.chartTitle, { color: colors.text }]}>Calorie &amp; Weight Trend</Text>
+          {weightPlot ? (
+            <Text style={[styles.chartMetaTag, { color: colors.primaryText }]}>
+              {weightPlot.first.w.toFixed(1)} kg → {weightPlot.last.w.toFixed(1)} kg
+            </Text>
+          ) : null}
+        </View>
+        {weightPlot ? (
           <Svg width="100%" height={76} viewBox="0 0 280 76">
-            <Polyline fill="none" stroke={colors.primary} strokeWidth="2.5" points={weightPoints} />
+            <Polyline fill="none" stroke={colors.primary} strokeWidth="2.5" points={weightPlot.points} />
+            <Circle cx={weightPlot.first.x} cy={weightPlot.first.y} r="3.5" fill={colors.primary} />
+            <Circle cx={weightPlot.last.x} cy={weightPlot.last.y} r="3.5" fill={colors.primary} />
           </Svg>
         ) : (
           <Text style={[styles.chartHint, { color: colors.textMuted }]}>Log 2+ weigh-ins during the week to plot weight trend.</Text>
         )}
-        <View style={styles.barsRow}>
-          {series.map((d) => {
-            const pct = Math.min(100, Math.round((d.calories / maxCal) * 100));
-            return (
-              <View key={`cal-${d.date}`} style={styles.barCol}>
-                <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
-                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.calories > 0 ? colors.primary : colors.borderSubtle }]} />
+        <View style={styles.chartPlotWrap}>
+          <View style={styles.barsRow}>
+            {series.map((d) => {
+              const pct = Math.min(100, Math.round((d.calories / maxCal) * 100));
+              return (
+                <View key={`cal-${d.date}`} style={styles.barCol}>
+                  <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                    <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.calories > 0 ? colors.primary : colors.borderSubtle }]} />
+                  </View>
+                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
                 </View>
-                <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
-              </View>
-            );
-          })}
+              );
+            })}
+          </View>
+          <View pointerEvents="none" style={styles.targetLineOverlay}>
+            <View style={[styles.targetDashedLine, { bottom: `${calTargetBottomPct}%`, borderColor: colors.textMuted }]}>
+              <Text style={[styles.targetTag, { color: colors.textMuted, backgroundColor: colors.card }]}>
+                Target {targetCalories.toLocaleString("en-GB")} kcal
+              </Text>
+            </View>
+          </View>
         </View>
       </View>
 
       <View style={[styles.chartCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Text style={[styles.chartTitle, { color: colors.text }]}>Macro Consistency (Protein)</Text>
-        <View style={styles.barsRow}>
-          {series.map((d) => {
-            const pct = Math.min(100, Math.round((d.protein / maxPro) * 100));
-            return (
-              <View key={`pro-${d.date}`} style={styles.barCol}>
-                <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
-                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.protein >= targetProtein * 0.9 ? colors.primary : colors.primaryLight }]} />
+        <View style={styles.chartHeaderRow}>
+          <Text style={[styles.chartTitle, { color: colors.text }]}>Macro Consistency (Protein)</Text>
+          <Text style={[styles.chartMetaTag, { color: colors.textMuted }]}>Target {targetProtein} g</Text>
+        </View>
+        <View style={styles.chartPlotWrap}>
+          <View style={styles.barsRow}>
+            {series.map((d) => {
+              const pct = Math.min(100, Math.round((d.protein / maxPro) * 100));
+              return (
+                <View key={`pro-${d.date}`} style={styles.barCol}>
+                  <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                    <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.protein >= targetProtein * 0.9 ? colors.primary : colors.primaryLight }]} />
+                  </View>
+                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
                 </View>
-                <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
-              </View>
-            );
-          })}
+              );
+            })}
+          </View>
+          <View pointerEvents="none" style={styles.targetLineOverlay}>
+            <View style={[styles.targetDashedLine, { bottom: `${proTargetBottomPct}%`, borderColor: colors.textMuted }]} />
+          </View>
+        </View>
+        <View style={styles.legendRow}>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
+            <Text style={[styles.legendText, { color: colors.textMuted }]}>Hit (≥ 90%)</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.primaryLight }]} />
+            <Text style={[styles.legendText, { color: colors.textMuted }]}>Below target</Text>
+          </View>
         </View>
       </View>
 
       <View style={[styles.chartCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <Text style={[styles.chartTitle, { color: colors.text }]}>Step Trend</Text>
-        <View style={styles.barsRow}>
-          {series.map((d) => {
-            const s = d.steps ?? 0;
-            const pct = Math.min(100, Math.round((s / maxSteps) * 100));
-            return (
-              <View key={`stp-${d.date}`} style={styles.barCol}>
-                <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
-                  <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: s >= stepGoal ? colors.primary : colors.warning }]} />
+        <View style={styles.chartHeaderRow}>
+          <Text style={[styles.chartTitle, { color: colors.text }]}>Step Trend</Text>
+          <Text style={[styles.chartMetaTag, { color: colors.textMuted }]}>Goal {stepGoal.toLocaleString("en-GB")}</Text>
+        </View>
+        <View style={styles.chartPlotWrap}>
+          <View style={styles.barsRow}>
+            {series.map((d) => {
+              const s = d.steps ?? 0;
+              const pct = Math.min(100, Math.round((s / maxSteps) * 100));
+              return (
+                <View key={`stp-${d.date}`} style={styles.barCol}>
+                  <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
+                    <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: s >= stepGoal ? colors.primary : colors.warning }]} />
+                  </View>
+                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
                 </View>
-                <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
-              </View>
-            );
-          })}
+              );
+            })}
+          </View>
+          <View pointerEvents="none" style={styles.targetLineOverlay}>
+            <View style={[styles.targetDashedLine, { bottom: `${stepTargetBottomPct}%`, borderColor: colors.textMuted }]} />
+          </View>
+        </View>
+        <View style={styles.legendRow}>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.primary }]} />
+            <Text style={[styles.legendText, { color: colors.textMuted }]}>Goal met</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
+            <Text style={[styles.legendText, { color: colors.textMuted }]}>Under goal</Text>
+          </View>
         </View>
       </View>
     </View>
@@ -355,8 +416,18 @@ const styles = StyleSheet.create({
   upgradeBtn: { width: "100%", minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
   upgradeBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
   chartCard: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
+  chartHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" },
   chartTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 15 },
+  chartMetaTag: { fontFamily: FONT_FAMILY.bold, fontSize: 12, fontVariant: ["tabular-nums"] },
   chartHint: { fontFamily: FONT_FAMILY.regular, fontSize: 12 },
+  chartPlotWrap: { position: "relative" },
+  targetLineOverlay: { position: "absolute", left: 0, right: 0, top: 0, bottom: 16 },
+  targetDashedLine: { position: "absolute", left: 0, right: 0, borderTopWidth: 1, borderStyle: "dashed", opacity: 0.7 },
+  targetTag: { position: "absolute", right: 0, top: -15, fontFamily: FONT_FAMILY.bold, fontSize: 10, paddingHorizontal: 4, fontVariant: ["tabular-nums"] },
+  legendRow: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: 2 },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { fontFamily: FONT_FAMILY.medium, fontSize: 11 },
   barsRow: { flexDirection: "row", alignItems: "flex-end", height: 84, gap: 6 },
   barCol: { flex: 1, alignItems: "center", height: "100%", justifyContent: "flex-end", gap: 4 },
   barTrack: { width: "100%", flex: 1, borderRadius: 6, justifyContent: "flex-end", overflow: "hidden" },

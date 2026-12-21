@@ -1,0 +1,1687 @@
+import { Ionicons } from "@expo/vector-icons";
+import { Image } from "expo-image";
+import { router, useLocalSearchParams } from "expo-router";
+import { ChevronDown, ChevronUp } from "lucide-react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Animated,
+  FlatList,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BottomSheetModal } from "../components/BottomSheetModal";
+import { AddToPlannerSheet } from "../components/planner/AddToPlannerSheet";
+import { StackLayerEditorSheet } from "../components/stack/StackLayerEditorSheet";
+import { StackLayerVisual, type LayerChangeBadge } from "../components/stack/StackLayerVisual";
+import { StackShareModal } from "../components/stack/StackShareModal";
+import { WeeklyFlexReserveSheet } from "../components/stack/WeeklyFlexReserveSheet";
+import { AppText } from "../components/ui/AppText";
+import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
+import { ScreenHeader } from "../components/ui/ScreenHeader";
+import {
+  buildStarterSelectionForArchetype,
+  STACK_ARCHETYPES,
+  STACK_CATALOGUE,
+  STACK_SLOT_META,
+  STACK_SLOT_ORDER,
+  StackArchetypeId,
+  StackLayerSlot,
+  StackSelectionItem,
+  sumStackMacros,
+} from "../constants/stackCatalogue";
+import { FONT_FAMILY } from "../constants/Typography";
+import { useAuth } from "../ctx/AuthContext";
+import { useTheme } from "../ctx/ThemeContext";
+import { useDailyBlueprint } from "../hooks/useDailyBlueprint";
+import { useEntitlements } from "../hooks/useEntitlements";
+import {
+  fetchDailyLogs,
+  getLocalDateString,
+  summarizeDailyLogs,
+} from "../services/dailyLogsService";
+import { addMealsToPlanner, getWeekStartDate } from "../services/mealPlannerService";
+import {
+  fetchUserSavedStacks,
+  saveStackAsRecipe,
+  sendStackToShoppingList,
+} from "../services/stackService";
+import { MealType, Recipe } from "../types/database";
+import {
+  filterEligibleStackCatalogue,
+  getEligibleForArchetypeAndSlot,
+  resolveSafeSwap,
+} from "../utils/stackDietaryFilter";
+import {
+  fitStackToBudget,
+  resolveSelectionLayers,
+  StackBudgetTarget,
+  StackSolveResult,
+} from "../utils/stackSolver";
+
+type BudgetMode = "remaining_today" | "meal_slot" | "weekend_flex";
+
+const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
+  meal_slot: "Meal Target",
+  remaining_today: "Remaining Today",
+  weekend_flex: "Weekend Flex",
+};
+
+const STACK_STUDIO_ASSETS: Record<StackArchetypeId, number> = {
+  burger: require("../assets/images/stack-burger.webp"),
+  loaded_bowl: require("../assets/images/stack-bowl.webp"),
+  flatbread: require("../assets/images/stack-flatbread.webp"),
+  wrap: require("../assets/images/stack-wrap.webp"),
+  fries: require("../assets/images/stack-fries.webp"),
+  curry: require("../assets/images/stack-curry.webp"),
+  chinese: require("../assets/images/stack-chinese.webp"),
+  sweet_stack: require("../assets/images/stack-sweet.webp"),
+  chocolate: require("../assets/images/stack-chocolate.webp"),
+  cookie_dough: require("../assets/images/stack-cookie-dough.webp"),
+};
+
+const ALLOWED_ARCHETYPE_IDS = new Set<StackArchetypeId>(
+  STACK_ARCHETYPES.map((a) => a.id)
+);
+const CATALOGUE_BY_NAME_LOWER = new Map(
+  STACK_CATALOGUE.map((item) => [item.name.toLowerCase(), item])
+);
+
+const CAROUSEL_ITEM_WIDTH = 196;
+const CAROUSEL_ITEM_GAP = 12;
+const CAROUSEL_SNAP_INTERVAL = CAROUSEL_ITEM_WIDTH + CAROUSEL_ITEM_GAP;
+
+export default function BuildStackScreen() {
+  const insets = useSafeAreaInsets();
+  const { stackId } = useLocalSearchParams<{ stackId?: string }>();
+  const { colors } = useTheme();
+  const { profile } = useAuth();
+  const { hasFeature, isActiveTrainerLinked } = useEntitlements();
+  const {
+    effectiveTargets,
+    isFlexReserveActive,
+    weekendFlexBudgetKcal,
+  } = useDailyBlueprint();
+
+  const hasFullStackAccess = hasFeature("flex_stack_builder");
+
+  const eligibleCatalogue = useMemo(
+    () =>
+      filterEligibleStackCatalogue(
+        STACK_CATALOGUE,
+        profile?.dietary_preferences ?? null,
+        profile?.hard_exclusions ?? null
+      ),
+    [profile?.dietary_preferences, profile?.hard_exclusions]
+  );
+
+  const eligibleById = useMemo(
+    () => new Map(eligibleCatalogue.map((i) => [i.id, i])),
+    [eligibleCatalogue]
+  );
+  const allById = useMemo(
+    () => new Map(STACK_CATALOGUE.map((i) => [i.id, i])),
+    []
+  );
+
+  const [archetype, setArchetype] = useState<StackArchetypeId>("burger");
+  const [selection, setSelection] = useState<StackSelectionItem[]>(() =>
+    buildStarterSelectionForArchetype("burger", eligibleCatalogue)
+  );
+  const [stackTitle, setStackTitle] = useState<string>(
+    STACK_ARCHETYPES[0].defaultTitle
+  );
+  const [loadedRecipeId, setLoadedRecipeId] = useState<string | number | null>(
+    null
+  );
+  const [activeLayerSlot, setActiveLayerSlot] = useState<StackLayerSlot | null>(
+    null
+  );
+  const [saveSheetVisible, setSaveSheetVisible] = useState(false);
+  const [budgetMode, setBudgetMode] = useState<BudgetMode>("meal_slot");
+  const [budgetSheetVisible, setBudgetSheetVisible] = useState(false);
+  const [todayLoggedCalories, setTodayLoggedCalories] = useState(0);
+  const [todayLoggedProtein, setTodayLoggedProtein] = useState(0);
+  const [carouselScrollX] = useState(() => new Animated.Value(0));
+
+  const [savedStacks, setSavedStacks] = useState<Recipe[]>([]);
+  const [savedStackCount, setSavedStackCount] = useState(0);
+  const [savedSheetVisible, setSavedSheetVisible] = useState(false);
+  const [fitDetailsExpanded, setFitDetailsExpanded] = useState(false);
+  const hasAppliedInitialStackIdRef = useRef(false);
+
+  const [undoSelection, setUndoSelection] = useState<StackSelectionItem[] | null>(
+    null
+  );
+  const [fitResult, setFitResult] = useState<StackSolveResult | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineInfo, setInlineInfo] = useState<string | null>(null);
+  const [gateNotice, setGateNotice] = useState<string | null>(null);
+
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSendingToShop, setIsSendingToShop] = useState(false);
+  const [plannerSheetVisible, setPlannerSheetVisible] = useState(false);
+  const [shareModalVisible, setShareModalVisible] = useState(false);
+  const [flexSheetVisible, setFlexSheetVisible] = useState(false);
+
+  const refreshSavedStacks = useCallback(async () => {
+    const stacksRes = await fetchUserSavedStacks();
+    setSavedStacks(stacksRes.stacks);
+    setSavedStackCount(stacksRes.count);
+  }, []);
+
+  useEffect(() => {
+    const userId = profile?.id;
+    if (!userId) return;
+    let active = true;
+    void Promise.all([
+      fetchDailyLogs(userId, getLocalDateString()).catch(() => []),
+      fetchUserSavedStacks(),
+    ]).then(([logs, stacksRes]) => {
+      if (!active) return;
+      const summary = summarizeDailyLogs(logs);
+      setTodayLoggedCalories(summary.totals.calories);
+      setTodayLoggedProtein(summary.totals.protein);
+      setSavedStacks(stacksRes.stacks);
+      setSavedStackCount(stacksRes.count);
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile?.id]);
+
+  const layers = useMemo(
+    () => resolveSelectionLayers(selection, eligibleById),
+    [selection, eligibleById]
+  );
+  const totals = useMemo(() => sumStackMacros(layers), [layers]);
+
+  const availableSlots = useMemo(
+    () =>
+      STACK_SLOT_ORDER.filter(
+        (slot) =>
+          getEligibleForArchetypeAndSlot(eligibleCatalogue, archetype, slot)
+            .length > 0
+      ),
+    [eligibleCatalogue, archetype]
+  );
+
+  const currentBudget: StackBudgetTarget = useMemo(() => {
+    const mealsPerDay = Math.max(2, Number(profile?.meals_per_day) || 4);
+    const mealSlotCal = Math.max(
+      350,
+      Math.round(effectiveTargets.calories / mealsPerDay)
+    );
+    const mealSlotProt = Math.max(
+      25,
+      Math.round(effectiveTargets.protein / mealsPerDay)
+    );
+
+    if (budgetMode === "remaining_today") {
+      return {
+        calories: Math.max(250, effectiveTargets.calories - todayLoggedCalories),
+        protein: Math.max(20, effectiveTargets.protein - todayLoggedProtein),
+      };
+    }
+    if (budgetMode === "weekend_flex") {
+      const reserve =
+        isFlexReserveActive && weekendFlexBudgetKcal > 0
+          ? weekendFlexBudgetKcal
+          : 500;
+      return {
+        calories: mealSlotCal + reserve,
+        protein: mealSlotProt,
+      };
+    }
+    return {
+      calories: mealSlotCal,
+      protein: mealSlotProt,
+    };
+  }, [
+    budgetMode,
+    effectiveTargets.calories,
+    effectiveTargets.protein,
+    todayLoggedCalories,
+    todayLoggedProtein,
+    profile?.meals_per_day,
+    isFlexReserveActive,
+    weekendFlexBudgetKcal,
+  ]);
+
+  const budgetRatio =
+    currentBudget.calories > 0 ? totals.calories / currentBudget.calories : 1;
+  const budgetToneColor =
+    budgetRatio > 1
+      ? colors.destructive
+      : budgetRatio >= 0.9
+      ? colors.warning
+      : colors.primary;
+
+  const showEntitlementNotice = (featureLabel: string) => {
+    setInlineError(null);
+    if (isActiveTrainerLinked) {
+      setGateNotice(
+        `${featureLabel} is included with the Smart Kitchen coaching suite. Contact your coach in Coach Hub to enable it.`
+      );
+    } else {
+      setGateNotice(
+        `${featureLabel} is a Pro feature. Upgrade to Pro to unlock Fit My Limits, Weekly Flex Reserve, Planner export, and unlimited Stacks.`
+      );
+    }
+  };
+
+  const handleSelectArchetype = (nextId: StackArchetypeId) => {
+    setArchetype(nextId);
+    setSelection(buildStarterSelectionForArchetype(nextId, eligibleCatalogue));
+    const meta = STACK_ARCHETYPES.find((a) => a.id === nextId);
+    setStackTitle(meta?.defaultTitle || "Custom Stack");
+    setLoadedRecipeId(null);
+    setUndoSelection(null);
+    setFitResult(null);
+    setInlineError(null);
+    setInlineInfo(null);
+    setGateNotice(null);
+  };
+
+  const handleSelectIngredient = (slot: StackLayerSlot, ingredientId: string) => {
+    const ing = eligibleById.get(ingredientId);
+    if (!ing) return;
+    setFitResult(null);
+    setInlineError(null);
+    setSelection((prev) => {
+      const idx = prev.findIndex((p) => p.slot === slot);
+      if (idx === -1) {
+        return [...prev, { slot, ingredientId, grams: ing.portionG }];
+      }
+      const next = [...prev];
+      next[idx] = { slot, ingredientId, grams: ing.portionG };
+      return next;
+    });
+  };
+
+  const handleRemoveOptionalSlot = (slot: StackLayerSlot) => {
+    if (STACK_SLOT_META[slot].required) return;
+    setFitResult(null);
+    setSelection((prev) => prev.filter((p) => p.slot !== slot));
+    setActiveLayerSlot(null);
+  };
+
+  const handleStepGrams = (slot: StackLayerSlot, deltaDir: -1 | 1) => {
+    setFitResult(null);
+    setSelection((prev) =>
+      prev.map((item) => {
+        if (item.slot !== slot) return item;
+        const ing = eligibleById.get(item.ingredientId);
+        if (!ing) return item;
+        const step = Math.max(5, ing.stepG);
+        const nextG = Math.min(
+          ing.maxG,
+          Math.max(ing.minG, item.grams + deltaDir * step)
+        );
+        return { ...item, grams: nextG };
+      })
+    );
+  };
+
+  const handleFitMyLimits = () => {
+    if (!hasFullStackAccess) {
+      showEntitlementNotice("Fit My Limits");
+      return;
+    }
+    setInlineError(null);
+    setGateNotice(null);
+    const snapshot = selection.map((s) => ({ ...s }));
+    const res = fitStackToBudget(
+      selection,
+      currentBudget,
+      eligibleCatalogue,
+      STACK_CATALOGUE
+    );
+    setUndoSelection(snapshot);
+    setSelection(res.fittedSelection);
+    setFitResult(res);
+  };
+
+  const handleUndoFit = () => {
+    if (!undoSelection) return;
+    setSelection(undoSelection);
+    setUndoSelection(null);
+    setFitResult(null);
+  };
+
+  const handleSaveStack = async (): Promise<Recipe | null> => {
+    if (isSaving || layers.length === 0) return null;
+    if (!loadedRecipeId && !hasFullStackAccess && savedStackCount >= 1) {
+      showEntitlementNotice("Saving more than 1 Stack");
+      return null;
+    }
+
+    setIsSaving(true);
+    setInlineError(null);
+    setInlineInfo(null);
+    setGateNotice(null);
+    try {
+      const res = await saveStackAsRecipe({
+        existingRecipeId: loadedRecipeId,
+        title: stackTitle,
+        archetype,
+        layers,
+      });
+      if (res.limitCode) {
+        setGateNotice(res.error || null);
+        return null;
+      }
+      if (res.error || !res.recipe) {
+        setInlineError(res.error || "Could not save your Stack right now.");
+        return null;
+      }
+      setLoadedRecipeId(res.recipe.id);
+      setSaveSheetVisible(false);
+      triggerSaveTick();
+      setInlineInfo("Stack saved to your custom recipes.");
+      void refreshSavedStacks();
+      return res.recipe;
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const [plannerRecipe, setPlannerRecipe] = useState<Recipe | null>(null);
+
+  const handleOpenPlanner = async () => {
+    if (!hasFullStackAccess) {
+      showEntitlementNotice("Add to Planner");
+      return;
+    }
+    const saved = await handleSaveStack();
+    if (!saved) return;
+    setPlannerRecipe(saved);
+    setPlannerSheetVisible(true);
+  };
+
+  const handleConfirmPlanner = async (sel: {
+    dayIndices: number[];
+    mealType: MealType;
+    slotId?: string | null;
+    slotLabel?: string | null;
+    servings: number;
+  }) => {
+    if (!profile?.id || !plannerRecipe) return;
+    await addMealsToPlanner(
+      profile.id,
+      getWeekStartDate(),
+      sel.dayIndices.map((dayIndex) => ({
+        dayIndex,
+        mealType: sel.mealType,
+        slotId: sel.slotId ?? null,
+        slotLabel: sel.slotLabel ?? null,
+        recipeId: String(plannerRecipe.id),
+        title: plannerRecipe.title || stackTitle,
+        calories: totals.calories,
+        protein: totals.protein,
+        carbs: totals.carbs,
+        fats: totals.fats,
+        servings: sel.servings,
+        ingredients: plannerRecipe.ingredients || [],
+      }))
+    );
+    setPlannerSheetVisible(false);
+    triggerSaveTick();
+    setInlineInfo("Added Stack to your weekly meal planner.");
+  };
+
+  const handleSendToShop = async () => {
+    if (!hasFullStackAccess) {
+      showEntitlementNotice("Shopping List Export");
+      return;
+    }
+    if (!profile?.id || isSendingToShop || layers.length === 0) return;
+    setIsSendingToShop(true);
+    setInlineError(null);
+    try {
+      await sendStackToShoppingList(layers, profile.id);
+      triggerSaveTick();
+      setInlineInfo("Ingredients sent to your shopping list.");
+    } catch {
+      setInlineError("Could not send ingredients to your shopping list.");
+    } finally {
+      setIsSendingToShop(false);
+    }
+  };
+
+  const handleOpenShare = () => {
+    if (!hasFullStackAccess) {
+      showEntitlementNotice("Obsidian Stack Share Card");
+      return;
+    }
+    setShareModalVisible(true);
+  };
+
+  const handleLoadSavedStack = useCallback((recipe: Recipe) => {
+    const archTag = (recipe.tags || []).find((t) => typeof t === "string" && t.startsWith("stack_"));
+    const rawArch = archTag ? archTag.replace("stack_", "") : "";
+    const nextArch: StackArchetypeId = ALLOWED_ARCHETYPE_IDS.has(rawArch as StackArchetypeId)
+      ? (rawArch as StackArchetypeId)
+      : "burger";
+
+    setArchetype(nextArch);
+    setStackTitle(recipe.title || "Custom Stack");
+    setLoadedRecipeId(recipe.id);
+
+    const parsedSelection: StackSelectionItem[] = [];
+    const seenSlots = new Set<StackLayerSlot>();
+    for (const rawIng of recipe.ingredients || []) {
+      const m = String(rawIng).match(/^(\d+)g\s+(.+)$/i);
+      const grams = m ? Number(m[1]) : 100;
+      const name = (m ? m[2] : String(rawIng)).trim().toLowerCase();
+      const matched = CATALOGUE_BY_NAME_LOWER.get(name);
+      if (
+        matched &&
+        eligibleById.has(matched.id) &&
+        !seenSlots.has(matched.slot)
+      ) {
+        seenSlots.add(matched.slot);
+        parsedSelection.push({
+          slot: matched.slot,
+          ingredientId: matched.id,
+          grams: Math.min(matched.maxG, Math.max(matched.minG, Math.round(grams))),
+        });
+      }
+    }
+
+    if (parsedSelection.length > 0) {
+      setSelection(parsedSelection);
+    } else {
+      setSelection(buildStarterSelectionForArchetype(nextArch, eligibleCatalogue));
+    }
+    setUndoSelection(null);
+    setFitResult(null);
+    setFitDetailsExpanded(false);
+    setSavedSheetVisible(false);
+    setInlineInfo("Loaded saved Stack.");
+  }, [eligibleCatalogue, eligibleById]);
+
+  useEffect(() => {
+    if (!stackId || hasAppliedInitialStackIdRef.current || savedStacks.length === 0) return;
+    const match = savedStacks.find((s) => String(s.id) === String(stackId));
+    if (match) {
+      hasAppliedInitialStackIdRef.current = true;
+      queueMicrotask(() => handleLoadSavedStack(match));
+    }
+  }, [stackId, savedStacks, handleLoadSavedStack]);
+
+  const activeSlotLayer = useMemo(
+    () => layers.find((l) => l.slot === activeLayerSlot) || null,
+    [layers, activeLayerSlot]
+  );
+
+  const activeSlotCandidates = useMemo(() => {
+    if (!activeLayerSlot) return [];
+    return getEligibleForArchetypeAndSlot(
+      eligibleCatalogue,
+      archetype,
+      activeLayerSlot
+    );
+  }, [eligibleCatalogue, archetype, activeLayerSlot]);
+
+  const lighterSwapOption = useMemo(() => {
+    if (!activeSlotLayer) return null;
+    return resolveSafeSwap(
+      activeSlotLayer.ingredient.id,
+      "lighter",
+      eligibleById,
+      allById
+    );
+  }, [activeSlotLayer, eligibleById, allById]);
+
+  const layerChangeMap = useMemo(() => {
+    if (!fitResult) return undefined;
+    const map = new Map<StackLayerSlot, LayerChangeBadge>();
+    for (const sw of fitResult.swapsApplied) {
+      map.set(sw.slot, {
+        kind: "swapped",
+        summary: `from ${sw.fromName} · -${sw.kcalSaved} kcal`,
+      });
+    }
+    for (const tr of fitResult.trimsApplied) {
+      map.set(tr.slot, {
+        kind: "trimmed",
+        summary: `from ${tr.fromGrams}g · -${tr.kcalSaved} kcal`,
+      });
+    }
+    return map.size > 0 ? map : undefined;
+  }, [fitResult]);
+
+  const { width: windowWidth } = useWindowDimensions();
+  const carouselRef = useRef<FlatList<(typeof STACK_ARCHETYPES)[number]>>(null);
+  const carouselSidePadding = Math.max(
+    16,
+    Math.round((windowWidth - CAROUSEL_ITEM_WIDTH) / 2)
+  );
+
+  useEffect(() => {
+    const idx = STACK_ARCHETYPES.findIndex((a) => a.id === archetype);
+    if (idx >= 0) {
+      carouselRef.current?.scrollToIndex({ index: idx, animated: true });
+    }
+  }, [archetype]);
+
+  const activeArchetypeMeta = useMemo(
+    () => STACK_ARCHETYPES.find((a) => a.id === archetype) || STACK_ARCHETYPES[0],
+    [archetype]
+  );
+
+  const isOverBudget = totals.calories > currentBudget.calories;
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScreenHeader
+        title="Build Your Stack"
+        rightElement={
+          savedStacks.length > 0 ? (
+            <TouchableOpacity
+              onPress={() => setSavedSheetVisible(true)}
+              activeOpacity={0.8}
+              style={[
+                styles.headerFlexBtn,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.borderSubtle,
+                },
+              ]}
+            >
+              <Ionicons name="bookmark-outline" size={13} color={colors.primaryText} />
+              <AppText style={[styles.headerFlexText, { color: colors.text }]}>
+                Saved ({savedStacks.length})
+              </AppText>
+            </TouchableOpacity>
+          ) : undefined
+        }
+      />
+
+      {/* Pinned Macro Budget Bar */}
+      <View
+        style={[
+          styles.budgetCard,
+          { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle },
+        ]}
+      >
+        <View style={styles.budgetStatsRow}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <TouchableOpacity
+              onPress={() => setBudgetSheetVisible(true)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`Target mode: ${BUDGET_MODE_LABELS[budgetMode]}`}
+              style={[
+                styles.compactTargetPill,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+              ]}
+            >
+              <AppText style={[styles.compactTargetText, { color: colors.textSecondary }]} numberOfLines={1}>
+                {BUDGET_MODE_LABELS[budgetMode]} · {currentBudget.calories.toLocaleString("en-GB")} kcal
+              </AppText>
+              <ChevronDown size={13} color={colors.textSecondary} />
+            </TouchableOpacity>
+            <AppText style={[styles.budgetKcal, { color: budgetToneColor }]}>
+              {totals.calories} / {currentBudget.calories} kcal
+            </AppText>
+            <AppText style={[styles.budgetMacros, { color: colors.textSecondary }]}>
+              {totals.protein}g P · {totals.carbs}g C · {totals.fats}g F
+            </AppText>
+          </View>
+
+          <View style={styles.fitActionsRow}>
+            {undoSelection ? (
+              <TouchableOpacity
+                onPress={handleUndoFit}
+                activeOpacity={0.8}
+                style={[
+                  styles.undoBtn,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+                ]}
+              >
+                <AppText style={[styles.undoBtnText, { color: colors.text }]}>Undo Fit</AppText>
+              </TouchableOpacity>
+            ) : null}
+
+            {isOverBudget ? (
+              <TouchableOpacity
+                onPress={handleFitMyLimits}
+                activeOpacity={0.85}
+                style={[styles.fitBtn, { backgroundColor: colors.destructive }]}
+              >
+                <Ionicons name="options-outline" size={14} color={colors.onPrimary} />
+                <AppText style={[styles.fitBtnText, { color: colors.onPrimary }]}>
+                  Fit My Limits
+                </AppText>
+              </TouchableOpacity>
+            ) : (
+              <View
+                style={[
+                  styles.withinBudgetPill,
+                  { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+                ]}
+              >
+                <Ionicons name="checkmark-circle" size={13} color={colors.primaryText} />
+                <AppText style={[styles.withinBudgetText, { color: colors.primaryText }]}>
+                  Within Budget
+                </AppText>
+              </View>
+            )}
+          </View>
+        </View>
+
+        <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle }]}>
+          <View
+            style={[
+              styles.progressFill,
+              {
+                backgroundColor: budgetToneColor,
+                width: `${Math.min(100, Math.round(budgetRatio * 100))}%`,
+              },
+            ]}
+          />
+        </View>
+
+        {fitResult ? (
+          <View
+            style={[
+              styles.fitDiffBox,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+            ]}
+          >
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setFitDetailsExpanded((prev) => !prev)}
+              style={styles.fitDiffHeader}
+            >
+              <AppText style={[styles.fitDiffTitle, { color: colors.primaryText }]} numberOfLines={1}>
+                {fitResult.summaryText} ({fitResult.beforeTotals.calories.toLocaleString("en-GB")} → {fitResult.afterTotals.calories.toLocaleString("en-GB")})
+              </AppText>
+              {(fitResult.swapsApplied.length > 0 || fitResult.trimsApplied.length > 0) ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                  <AppText style={[styles.fitDiffDelta, { color: colors.primaryText }]}>
+                    {fitDetailsExpanded ? "Hide" : "Details"}
+                  </AppText>
+                  {fitDetailsExpanded ? (
+                    <ChevronUp size={14} color={colors.primaryText} />
+                  ) : (
+                    <ChevronDown size={14} color={colors.primaryText} />
+                  )}
+                </View>
+              ) : null}
+            </TouchableOpacity>
+            {fitDetailsExpanded ? (
+              <View style={{ gap: 3, marginTop: 4 }}>
+                {fitResult.swapsApplied.map((sw) => (
+                  <AppText key={`sw-${sw.slot}`} style={[styles.fitDiffLine, { color: colors.text }]} numberOfLines={1}>
+                    • {sw.fromName} → {sw.toName} (-{sw.kcalSaved} kcal)
+                  </AppText>
+                ))}
+                {fitResult.trimsApplied.map((tr) => (
+                  <AppText key={`tr-${tr.slot}`} style={[styles.fitDiffLine, { color: colors.text }]} numberOfLines={1}>
+                    • {tr.name}: {tr.fromGrams}g → {tr.toGrams}g (-{tr.kcalSaved} kcal)
+                  </AppText>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 120 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Single Snap-Centred 10-Meal Carousel */}
+        <View style={styles.carouselSection}>
+          <Animated.FlatList
+            ref={carouselRef as any}
+            data={STACK_ARCHETYPES}
+            keyExtractor={(item) => item.id}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            snapToInterval={CAROUSEL_SNAP_INTERVAL}
+            snapToAlignment="start"
+            decelerationRate="fast"
+            disableIntervalMomentum
+            contentContainerStyle={{
+              paddingHorizontal: carouselSidePadding,
+            }}
+            ItemSeparatorComponent={() => <View style={{ width: CAROUSEL_ITEM_GAP }} />}
+            getItemLayout={(_, index) => ({
+              length: CAROUSEL_ITEM_WIDTH,
+              offset: CAROUSEL_SNAP_INTERVAL * index,
+              index,
+            })}
+            onScroll={Animated.event(
+              [{ nativeEvent: { contentOffset: { x: carouselScrollX } } }],
+              { useNativeDriver: true }
+            )}
+            scrollEventThrottle={16}
+            onMomentumScrollEnd={(ev) => {
+              const idx = Math.round(
+                ev.nativeEvent.contentOffset.x / CAROUSEL_SNAP_INTERVAL
+              );
+              const clamped = Math.max(0, Math.min(STACK_ARCHETYPES.length - 1, idx));
+              const target = STACK_ARCHETYPES[clamped];
+              if (target && target.id !== archetype) {
+                handleSelectArchetype(target.id);
+              }
+            }}
+            renderItem={({ item, index }) => {
+              const inputRange = [
+                (index - 1) * CAROUSEL_SNAP_INTERVAL,
+                index * CAROUSEL_SNAP_INTERVAL,
+                (index + 1) * CAROUSEL_SNAP_INTERVAL,
+              ];
+              const scale = carouselScrollX.interpolate({
+                inputRange,
+                outputRange: [0.84, 1, 0.84],
+                extrapolate: "clamp",
+              });
+              const opacity = carouselScrollX.interpolate({
+                inputRange,
+                outputRange: [0.55, 1, 0.55],
+                extrapolate: "clamp",
+              });
+              const isSelected = item.id === archetype;
+              return (
+                <Animated.View
+                  style={[
+                    styles.carouselSlide,
+                    {
+                      width: CAROUSEL_ITEM_WIDTH,
+                      opacity,
+                      transform: [{ scale }],
+                    },
+                  ]}
+                >
+                  <TouchableOpacity
+                    activeOpacity={0.9}
+                    onPress={() => {
+                      if (!isSelected) {
+                        handleSelectArchetype(item.id);
+                      }
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Select ${item.label}`}
+                    style={[
+                      styles.carouselCard,
+                      {
+                        backgroundColor: colors.card,
+                        borderColor: isSelected ? colors.primaryBorder : colors.cardBorder,
+                      },
+                    ]}
+                  >
+                    <Image
+                      source={STACK_STUDIO_ASSETS[item.id]}
+                      style={styles.carouselImage}
+                      contentFit="contain"
+                      transition={120}
+                    />
+                    <AppText
+                      style={[
+                        styles.carouselChipLabel,
+                        { color: isSelected ? colors.primaryText : colors.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.shortLabel}
+                    </AppText>
+                  </TouchableOpacity>
+                </Animated.View>
+              );
+            }}
+          />
+
+          <View style={styles.heroMeta}>
+            <AppText style={[styles.heroTitle, { color: colors.text }]} numberOfLines={1}>
+              {activeArchetypeMeta.label}
+            </AppText>
+            <AppText style={[styles.heroSub, { color: colors.textSecondary }]} numberOfLines={2}>
+              {activeArchetypeMeta.subtitle}
+            </AppText>
+          </View>
+        </View>
+
+        {/* Interactive Layered Stack Visual */}
+        <View style={styles.sectionBlock}>
+          <AppText style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+            STACK LAYERS (TAP ANY LAYER TO CUSTOMISE)
+          </AppText>
+          <StackLayerVisual
+            archetype={archetype}
+            layers={layers}
+            activeLayerSlot={activeLayerSlot}
+            availableSlots={availableSlots}
+            layerChangeMap={layerChangeMap}
+            onSelectLayer={(slot) => setActiveLayerSlot(slot)}
+          />
+        </View>
+
+        {gateNotice ? (
+          <View
+            style={[
+              styles.noticeCard,
+              {
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primaryBorder,
+              },
+            ]}
+          >
+            <AppText style={[styles.noticeText, { color: colors.text }]}>
+              {gateNotice}
+            </AppText>
+            {!isActiveTrainerLinked ? (
+              <TouchableOpacity
+                onPress={() => router.push("/subscription" as any)}
+                activeOpacity={0.85}
+                style={[styles.noticeBtn, { backgroundColor: colors.primary }]}
+              >
+                <AppText style={[styles.noticeBtnText, { color: colors.onPrimary }]}>
+                  Upgrade to Pro
+                </AppText>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
+        {inlineError ? (
+          <AppText style={[styles.inlineError, { color: colors.destructive }]}>
+            {inlineError}
+          </AppText>
+        ) : null}
+
+        {inlineInfo ? (
+          <AppText style={[styles.inlineInfo, { color: colors.primaryText }]}>
+            {inlineInfo}
+          </AppText>
+        ) : null}
+      </ScrollView>
+
+      {/* Action Footer */}
+      <View
+        style={[
+          styles.footer,
+          {
+            backgroundColor: colors.surface,
+            borderTopColor: colors.borderSubtle,
+            paddingBottom: Math.max(insets.bottom, 12),
+          },
+        ]}
+      >
+        <TouchableOpacity
+          onPress={() => setSaveSheetVisible(true)}
+          disabled={isSaving || layers.length === 0}
+          activeOpacity={0.85}
+          style={[styles.primaryFooterBtn, { backgroundColor: colors.primary }]}
+        >
+          <AppText style={[styles.primaryFooterText, { color: colors.onPrimary }]}>
+            {loadedRecipeId ? "Update Stack" : "Save Stack"}
+          </AppText>
+        </TouchableOpacity>
+
+        <View style={styles.secondaryFooterRow}>
+          <TouchableOpacity
+            onPress={() => void handleOpenPlanner()}
+            activeOpacity={0.8}
+            style={[
+              styles.secondaryFooterBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderSubtle,
+              },
+            ]}
+          >
+            <Ionicons name="calendar-outline" size={15} color={colors.text} />
+            <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
+              Planner
+            </AppText>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => void handleSendToShop()}
+            disabled={isSendingToShop}
+            activeOpacity={0.8}
+            style={[
+              styles.secondaryFooterBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderSubtle,
+              },
+            ]}
+          >
+            <Ionicons name="cart-outline" size={15} color={colors.text} />
+            <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
+              Shop List
+            </AppText>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleOpenShare}
+            activeOpacity={0.8}
+            style={[
+              styles.secondaryFooterBtn,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderSubtle,
+              },
+            ]}
+          >
+            <Ionicons name="share-social-outline" size={15} color={colors.text} />
+            <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
+              Share
+            </AppText>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <AddToPlannerSheet
+        visible={plannerSheetVisible}
+        recipe={plannerRecipe}
+        onClose={() => setPlannerSheetVisible(false)}
+        onConfirm={handleConfirmPlanner}
+      />
+
+      <StackShareModal
+        visible={shareModalVisible}
+        onClose={() => setShareModalVisible(false)}
+        title={stackTitle}
+        archetype={archetype}
+        layers={layers}
+      />
+
+      <WeeklyFlexReserveSheet
+        visible={flexSheetVisible}
+        onClose={() => setFlexSheetVisible(false)}
+        onUpgradePress={() => {
+          setFlexSheetVisible(false);
+          router.push("/subscription" as any);
+        }}
+      />
+
+      <StackLayerEditorSheet
+        visible={Boolean(activeLayerSlot)}
+        slot={activeLayerSlot}
+        activeLayer={activeSlotLayer}
+        candidates={activeSlotCandidates}
+        lighterSwapOption={lighterSwapOption}
+        onClose={() => setActiveLayerSlot(null)}
+        onRemoveOptional={handleRemoveOptionalSlot}
+        onStepGrams={handleStepGrams}
+        onSelectIngredient={handleSelectIngredient}
+      />
+
+      {/* Save Stack Bottom Sheet */}
+      <BottomSheetModal
+        visible={saveSheetVisible}
+        onClose={() => setSaveSheetVisible(false)}
+        enableSwipeToDismiss
+      >
+        <View
+          style={[
+            styles.sheetBody,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+            },
+          ]}
+        >
+          <View style={styles.drawerHeader}>
+            <AppText style={[styles.drawerTitle, { color: colors.text }]}>
+              {loadedRecipeId ? "Update Stack" : "Save Stack"}
+            </AppText>
+            <TouchableOpacity
+              onPress={() => setSaveSheetVisible(false)}
+              activeOpacity={0.75}
+              accessibilityLabel="Close save stack sheet"
+            >
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          <AppText style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+            STACK NAME
+          </AppText>
+          <TextInput
+            value={stackTitle}
+            onChangeText={setStackTitle}
+            maxLength={60}
+            placeholder="Name your Stack"
+            placeholderTextColor={colors.textMuted}
+            style={[
+              styles.titleInput,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: colors.borderSubtle,
+                color: colors.text,
+              },
+            ]}
+          />
+
+          <AppText style={[styles.budgetMacros, { color: colors.textSecondary }]}>
+            {totals.calories} kcal · {totals.protein}g P · {totals.carbs}g C · {totals.fats}g F
+          </AppText>
+
+          <TouchableOpacity
+            onPress={() => void handleSaveStack()}
+            disabled={isSaving || layers.length === 0}
+            activeOpacity={0.85}
+            style={[styles.primaryFooterBtn, { backgroundColor: colors.primary }]}
+          >
+            {isSaving ? (
+              <ActivityIndicator size="small" color={colors.onPrimary} />
+            ) : (
+              <AppText style={[styles.primaryFooterText, { color: colors.onPrimary }]}>
+                {loadedRecipeId ? "Confirm Update" : "Confirm Save"}
+              </AppText>
+            )}
+          </TouchableOpacity>
+        </View>
+      </BottomSheetModal>
+
+      {/* Saved Stacks Picker Bottom Sheet */}
+      <BottomSheetModal
+        visible={savedSheetVisible}
+        onClose={() => setSavedSheetVisible(false)}
+        enableSwipeToDismiss
+      >
+        <View
+          style={[
+            styles.sheetBody,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+              maxHeight: 420,
+            },
+          ]}
+        >
+          <View style={styles.drawerHeader}>
+            <AppText style={[styles.drawerTitle, { color: colors.text }]}>
+              Saved Stacks ({savedStacks.length})
+            </AppText>
+            <TouchableOpacity
+              onPress={() => setSavedSheetVisible(false)}
+              activeOpacity={0.75}
+              accessibilityLabel="Close saved stacks"
+            >
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {savedStacks.map((s) => {
+              const isLoaded = loadedRecipeId === s.id;
+              return (
+                <TouchableOpacity
+                  key={String(s.id)}
+                  onPress={() => handleLoadSavedStack(s)}
+                  activeOpacity={0.8}
+                  style={[
+                    styles.candidateRow,
+                    {
+                      backgroundColor: isLoaded ? colors.primarySoft : colors.surfaceSubtle,
+                      borderColor: isLoaded ? colors.primary : colors.borderSubtle,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <AppText style={[styles.candidateName, { color: colors.text }]} numberOfLines={1}>
+                      {s.title}
+                    </AppText>
+                    <AppText style={[styles.candidateMeta, { color: colors.textSecondary }]}>
+                      {s.calories} kcal · {s.protein}g P · {s.carbs}g C · {s.fats}g F
+                    </AppText>
+                  </View>
+                  {isLoaded ? (
+                    <Ionicons name="checkmark-circle" size={18} color={colors.primaryText} />
+                  ) : (
+                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </BottomSheetModal>
+
+      {/* Target Mode Selector Bottom Sheet */}
+      <BottomSheetModal
+        visible={budgetSheetVisible}
+        onClose={() => setBudgetSheetVisible(false)}
+        enableSwipeToDismiss
+      >
+        <View
+          style={[
+            styles.sheetBody,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+            },
+          ]}
+        >
+          <View style={styles.drawerHeader}>
+            <AppText style={[styles.drawerTitle, { color: colors.text }]}>
+              Stack Macro Target
+            </AppText>
+            <TouchableOpacity
+              onPress={() => setBudgetSheetVisible(false)}
+              activeOpacity={0.75}
+              accessibilityLabel="Close target selector"
+            >
+              <Ionicons name="close" size={20} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+
+          {(
+            [
+              {
+                id: "meal_slot" as const,
+                label: "Meal Target",
+                desc: "Matches your average single meal allowance.",
+              },
+              {
+                id: "remaining_today" as const,
+                label: "Remaining Today",
+                desc: "Fits into whatever calories and protein you have left today.",
+              },
+              {
+                id: "weekend_flex" as const,
+                label: "Weekend Flex",
+                desc: isFlexReserveActive
+                  ? `Includes your +${weekendFlexBudgetKcal} kcal banked Weekly Flex Reserve.`
+                  : "Adds a +500 kcal weekend allowance to your meal target.",
+              },
+            ]
+          ).map((opt) => {
+            const active = budgetMode === opt.id;
+            return (
+              <TouchableOpacity
+                key={opt.id}
+                onPress={() => {
+                  setBudgetMode(opt.id);
+                  setBudgetSheetVisible(false);
+                }}
+                activeOpacity={0.8}
+                style={[
+                  styles.candidateRow,
+                  {
+                    backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
+                    borderColor: active ? colors.primary : colors.borderSubtle,
+                  },
+                ]}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <AppText style={[styles.candidateName, { color: colors.text }]}>
+                    {opt.label}
+                  </AppText>
+                  <AppText style={[styles.candidateMeta, { color: colors.textSecondary }]}>
+                    {opt.desc}
+                  </AppText>
+                </View>
+                {active ? (
+                  <Ionicons name="checkmark-circle" size={18} color={colors.primaryText} />
+                ) : null}
+              </TouchableOpacity>
+            );
+          })}
+
+          <TouchableOpacity
+            onPress={() => {
+              setBudgetSheetVisible(false);
+              setFlexSheetVisible(true);
+            }}
+            activeOpacity={0.8}
+            style={[
+              styles.flexInlineRow,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+            ]}
+          >
+            <AppText style={[styles.flexInlineText, { color: colors.textSecondary }]} numberOfLines={1}>
+              {isFlexReserveActive
+                ? `Weekly Flex Reserve: +${weekendFlexBudgetKcal} kcal banked`
+                : "Configure Weekly Flex Reserve"}
+            </AppText>
+            <AppText style={[styles.flexInlineLink, { color: colors.primaryText }]}>
+              Configure
+            </AppText>
+          </TouchableOpacity>
+        </View>
+      </BottomSheetModal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  headerFlexBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  headerFlexText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  budgetCard: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
+  compactTargetPill: {
+    alignSelf: "flex-start",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  compactTargetText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 11.5,
+    fontVariant: ["tabular-nums"],
+  },
+  carouselSection: {
+    gap: 10,
+  },
+  carouselSlide: {
+    alignItems: "center",
+  },
+  carouselCard: {
+    width: "100%",
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    gap: 6,
+  },
+  carouselImage: {
+    width: 148,
+    height: 148,
+  },
+  carouselChipLabel: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  heroMeta: {
+    paddingHorizontal: 16,
+    alignItems: "center",
+    gap: 2,
+  },
+  heroTitle: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 17,
+  },
+  heroSub: {
+    fontFamily: FONT_FAMILY.regular,
+    fontSize: 12,
+    textAlign: "center",
+    lineHeight: 16,
+  },
+  budgetModeRow: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  budgetModePill: {
+    flex: 1,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    alignItems: "center",
+  },
+  budgetModeText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 11,
+  },
+  budgetStatsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  budgetKcal: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 18,
+    fontVariant: ["tabular-nums"],
+  },
+  budgetMacros: {
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  fitActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  undoBtn: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  undoBtnText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  fitBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  fitBtnText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: 999,
+    overflow: "hidden",
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: 999,
+  },
+  fitSummaryText: {
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 12,
+  },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    gap: 16,
+  },
+  sectionBlock: {
+    gap: 8,
+  },
+  sectionLabel: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 11,
+    letterSpacing: 0.6,
+  },
+  savedChipRow: {
+    gap: 8,
+  },
+  savedChip: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    maxWidth: 190,
+    gap: 2,
+  },
+  savedChipTitle: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 13,
+  },
+  savedChipMeta: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+  },
+  archGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  archPill: {
+    width: "48.5%",
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  archPillText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12.5,
+  },
+  titleInput: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 14,
+  },
+  flexInlineRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 8,
+  },
+  flexInlineText: {
+    flex: 1,
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  flexInlineLink: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  withinBudgetPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  withinBudgetText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  fitDiffBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 4,
+  },
+  fitDiffHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  fitDiffTitle: {
+    flex: 1,
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  fitDiffDelta: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 12,
+    fontVariant: ["tabular-nums"],
+  },
+  fitDiffLine: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 11.5,
+    fontVariant: ["tabular-nums"],
+  },
+  sheetBody: {
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+    gap: 12,
+  },
+  deltaText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 11,
+    marginTop: 2,
+    fontVariant: ["tabular-nums"],
+  },
+  drawerHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  drawerTitle: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 15,
+  },
+  removeText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  portionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  portionLabel: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 11,
+  },
+  portionValue: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 14,
+    fontVariant: ["tabular-nums"],
+  },
+  stepperGroup: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  stepBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  swapChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  swapChipText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+    flex: 1,
+  },
+  candidateList: {
+    gap: 8,
+  },
+  candidateRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  candidateName: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 13,
+  },
+  candidateMeta: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 11,
+    fontVariant: ["tabular-nums"],
+  },
+  noticeCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  noticeText: {
+    fontFamily: FONT_FAMILY.medium,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  noticeBtn: {
+    alignSelf: "flex-start",
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  noticeBtnText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+  inlineError: {
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 12,
+  },
+  inlineInfo: {
+    fontFamily: FONT_FAMILY.semibold,
+    fontSize: 12,
+  },
+  footer: {
+    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    gap: 8,
+  },
+  primaryFooterBtn: {
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  primaryFooterText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 14,
+  },
+  secondaryFooterRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  secondaryFooterBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingVertical: 9,
+  },
+  secondaryFooterText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 12,
+  },
+});
+

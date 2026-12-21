@@ -22,6 +22,12 @@ import {
   markAllAsRead,
   markAsRead,
 } from "../services/notificationService";
+import { cancelWeeklyTasteCheckInReminder } from "../services/pushNotificationService";
+import {
+  getCalibrationEligibility,
+  snoozeCalibrationWeek,
+} from "../services/tasteCalibrationService";
+import { useAppStore } from "../store/useAppStore";
 import { Notification } from "../types/database";
 
 interface NotificationTarget {
@@ -33,8 +39,11 @@ const ALLOWED_ROUTE_PREFIXES = [
   "/weekly-report",
   "/monthly-review",
   "/(tabs)/",
+  "/profile",
+  "/(onboarding)/taste-profile",
   "/weight",
   "/progress-photos",
+  "/body-measurements",
   "/movement-activity",
   "/health-sync",
   "/dietary-allergens",
@@ -103,15 +112,25 @@ function resolveNotificationTarget(item: Notification): NotificationTarget | nul
   }
 
   if (rawCandidate) {
-    const cleanPath = rawCandidate.split("?")[0];
+    const profileNormalised =
+      rawCandidate === "/(tabs)/profile" || rawCandidate.startsWith("/(tabs)/profile/")
+        ? rawCandidate.replace("/(tabs)/profile", "/profile")
+        : rawCandidate;
+    const normalisedCandidate =
+      profileNormalised.split("?")[0] === "/training"
+        ? "/(tabs)/training"
+        : profileNormalised;
+    const cleanPath = normalisedCandidate.split("?")[0];
     if (isAllowedRoute(cleanPath)) {
-      const tab = extractQueryParam(rawCandidate, payload, "tab");
-      const requestId = extractQueryParam(rawCandidate, payload, "requestId", "request_id");
-      const month = extractQueryParam(rawCandidate, payload, "month", "month_start_date");
+      const tab = extractQueryParam(normalisedCandidate, payload, "tab");
+      const requestId = extractQueryParam(normalisedCandidate, payload, "requestId", "request_id");
+      const month = extractQueryParam(normalisedCandidate, payload, "month", "month_start_date");
+      const mode = extractQueryParam(normalisedCandidate, payload, "mode");
       const params: Record<string, string> = {};
       if (tab) params.tab = tab;
       if (requestId) params.requestId = requestId;
       if (month) params.month = month;
+      if (mode) params.mode = mode;
       return {
         pathname: cleanPath,
         ...(Object.keys(params).length > 0 ? { params } : {}),
@@ -128,7 +147,7 @@ function resolveNotificationTarget(item: Notification): NotificationTarget | nul
       };
     }
     case "swipe_reminder":
-      return { pathname: "/(tabs)/recipes", params: { mode: "swipe" } };
+      return { pathname: "/(onboarding)/taste-profile", params: { mode: "weekly" } };
     case "weigh_in":
     case "weight_reminder":
       return { pathname: "/weight" };
@@ -139,13 +158,20 @@ function resolveNotificationTarget(item: Notification): NotificationTarget | nul
         ...(requestId ? { params: { requestId } } : {}),
       };
     }
+    case "body_measurement_request": {
+      const requestId = extractQueryParam(rawCandidate, payload, "requestId", "request_id");
+      return {
+        pathname: "/body-measurements",
+        ...(requestId ? { params: { requestId } } : {}),
+      };
+    }
     case "meal_plan":
       return { pathname: "/(tabs)/shopping-list" };
     case "coach_document":
       return { pathname: "/coach-hub", params: { tab: "documents" } };
     case "coach_qa_reply":
     case "coach_message":
-      return { pathname: "/coach-hub", params: { tab: "qa" } };
+      return { pathname: "/coach-hub", params: { tab: "info" } };
     case "coach_nudge":
       return { pathname: "/coach-hub" };
     default:
@@ -160,25 +186,37 @@ export default function NotificationsScreen() {
   const userId = profile?.id;
 
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [isTasteDue, setIsTasteDue] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async (showSpinner = false) => {
     if (!userId) {
       setNotifications([]);
+      setIsTasteDue(false);
       setIsLoading(false);
       return;
     }
     if (showSpinner) setIsLoading(true);
     try {
-      const data = await fetchNotifications(userId);
+      const [data, tasteCheck] = await Promise.all([
+        fetchNotifications(userId),
+        getCalibrationEligibility({
+          userId,
+          dietaryPreferences: profile?.dietary_preferences,
+          hardExclusions: profile?.hard_exclusions,
+        }).catch(() => ({ eligible: false })),
+      ]);
       setNotifications(data);
+      setIsTasteDue(tasteCheck.eligible);
+      const dbUnread = data.filter((n) => !n.is_read).length;
+      useAppStore.getState().setUnreadNotificationCount(dbUnread + (tasteCheck.eligible ? 1 : 0));
     } catch (err) {
       console.warn("[notifications] Failed to load notifications:", err);
     } finally {
       setIsLoading(false);
     }
-  }, [userId]);
+  }, [userId, profile]);
 
   useFocusEffect(
     useCallback(() => {
@@ -192,7 +230,7 @@ export default function NotificationsScreen() {
     setRefreshing(false);
   };
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const unreadCount = notifications.filter((n) => !n.is_read).length + (isTasteDue ? 1 : 0);
 
   const handleMarkRead = async (item: Notification) => {
     if (item.is_read || !userId) return;
@@ -312,16 +350,65 @@ export default function NotificationsScreen() {
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />}
         >
-          {notifications.length === 0 ? (
+          {notifications.length === 0 && !isTasteDue ? (
             <View style={styles.emptyState}>
               <Ionicons name="notifications-off-outline" size={40} color={colors.textMuted} />
               <Text style={[styles.emptyTitle, { color: colors.text }]}>All caught up</Text>
               <Text style={[styles.emptySub, { color: colors.textMuted }]}>
-                Updates from your coach and protocol reminders will appear here.
+                Updates from your coach and reminders will appear here.
               </Text>
             </View>
           ) : (
-            notifications.map((item) => {
+            <>
+              {isTasteDue && (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => router.replace("/(onboarding)/taste-profile?mode=weekly" as any)}
+                  style={[
+                    styles.card,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.primary,
+                    },
+                  ]}
+                >
+                  <View style={styles.cardTopRow}>
+                    <View style={styles.cardTitleWrap}>
+                      <View style={[styles.unreadDot, { backgroundColor: colors.primary }]} />
+                      <Text style={[styles.cardTitle, { color: colors.text, fontFamily: FONT_FAMILY.bold }]} numberOfLines={1}>
+                        Taste Check-In
+                      </Text>
+                    </View>
+                    <View style={styles.cardTopRight}>
+                      <Text style={[styles.cardDate, { color: colors.primaryText }]}>Due</Text>
+                      <ChevronRight size={15} color={colors.textMuted} />
+                    </View>
+                  </View>
+                  <Text style={[styles.cardMessage, { color: colors.textSecondary }]}>
+                    5 quick swipes to keep your recipe recommendations tuned to your tastes.
+                  </Text>
+                  <View style={[styles.cardFooter, { justifyContent: "space-between", marginTop: 6 }]}>
+                    <Text style={[styles.cardFooterText, { color: colors.primaryText }]}>
+                      Start (5 swipes)
+                    </Text>
+                    <TouchableOpacity
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        setIsTasteDue(false);
+                        useAppStore.getState().setUnreadNotificationCount(
+                          notifications.filter((n) => !n.is_read).length
+                        );
+                        if (userId) void snoozeCalibrationWeek(userId);
+                        void cancelWeeklyTasteCheckInReminder();
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <Text style={[styles.cardFooterText, { color: colors.textMuted }]}>Later</Text>
+                    </TouchableOpacity>
+                  </View>
+                </TouchableOpacity>
+              )}
+              {notifications.map((item) => {
               const target = resolveNotificationTarget(item);
               return (
                 <TouchableOpacity
@@ -366,7 +453,8 @@ export default function NotificationsScreen() {
                   )}
                 </TouchableOpacity>
               );
-            })
+            })}
+            </>
           )}
         </ScrollView>
       )}

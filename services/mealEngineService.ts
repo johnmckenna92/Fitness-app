@@ -59,8 +59,9 @@ export async function getOrGenerateDailyInstance(params: {
   isTrainingDay: boolean;
   effectiveTargets: DailyTargets;
   forceRegenerate?: boolean;
+  avoidRecipeIds?: string[];
 }): Promise<ClientDailyMealInstance | null> {
-  const { userId, dateStr, isTrainingDay, effectiveTargets, forceRegenerate } = params;
+  const { userId, dateStr, isTrainingDay, effectiveTargets, forceRegenerate, avoidRecipeIds } = params;
   if (!userId) return null;
 
   try {
@@ -76,6 +77,9 @@ export async function getOrGenerateDailyInstance(params: {
           fats: effectiveTargets.fats,
         },
         force_regenerate: Boolean(forceRegenerate),
+        ...(Array.isArray(avoidRecipeIds) && avoidRecipeIds.length > 0
+          ? { avoid_recipe_ids: avoidRecipeIds.slice(0, 100) }
+          : {}),
       },
     });
     if (!error && data?.instance) {

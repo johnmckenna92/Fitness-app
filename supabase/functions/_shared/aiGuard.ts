@@ -66,7 +66,25 @@ function resolveEffectiveTier(profile: any): EffectiveTier {
   const isTrainerLinked = Boolean(
     profile.trainer_id && profile.client_state !== "deactivated"
   );
+
+  // Enforce Play Billing expiry with a 24-hour renewal grace buffer
+  if (
+    !isTrainerLinked &&
+    profile.billing_provider === "google_play" &&
+    profile.subscription_expires_at &&
+    activeTrial === null
+  ) {
+    const expMs = new Date(profile.subscription_expires_at).getTime();
+    if (!Number.isNaN(expMs) && Date.now() > expMs + 24 * 60 * 60 * 1000) {
+      tier = "free";
+    }
+  }
+
   if (isTrainerLinked && tier === "free") {
+    tier = "pro";
+  }
+
+  if (String(profile.role || "").toLowerCase() === "trainer" && tier === "free") {
     tier = "pro";
   }
 
@@ -132,7 +150,7 @@ export async function enforceAiGuard(params: {
         ? db
             .from("profiles")
             .select(
-              "is_banned, banned_reason, subscription_tier, subscription_status, is_pro, trainer_id, client_state, trial_tier, trial_ends_at"
+              "role, is_banned, banned_reason, subscription_tier, subscription_status, is_pro, trainer_id, client_state, trial_tier, trial_ends_at, billing_provider, subscription_expires_at"
             )
             .eq("id", userId)
             .maybeSingle()
@@ -156,6 +174,9 @@ export async function enforceAiGuard(params: {
         allowed: false,
         response: Response.json(
           {
+            code: "MAINTENANCE_PAUSED",
+            message:
+              "Smart features are temporarily paused for maintenance. Please try again shortly.",
             error:
               "Smart features are temporarily paused for maintenance. Please try again shortly.",
           },

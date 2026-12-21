@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   StyleProp,
   StyleSheet,
@@ -19,6 +20,8 @@ interface BottomSheetModalProps {
   children: React.ReactNode;
   sheetStyle?: StyleProp<ViewStyle>;
   backdropColor?: string;
+  enableSwipeToDismiss?: boolean;
+  handleColor?: string;
 }
 
 export function BottomSheetModal({
@@ -27,6 +30,8 @@ export function BottomSheetModal({
   children,
   sheetStyle,
   backdropColor = "rgba(0, 0, 0, 0.65)",
+  enableSwipeToDismiss = false,
+  handleColor = "rgba(148, 163, 184, 0.45)",
 }: BottomSheetModalProps) {
   const { height: windowHeight } = useWindowDimensions();
   const maxSheetHeight = Math.max(320, Math.round(windowHeight * 0.85));
@@ -37,6 +42,38 @@ export function BottomSheetModal({
   const [backdropOpacity] = useState(() => new Animated.Value(visible ? 1 : 0));
   const [sheetTranslateY] = useState(() => new Animated.Value(visible ? 0 : windowHeight));
   const isClosingRef = useRef(false);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => enableSwipeToDismiss,
+        onMoveShouldSetPanResponder: (_, gesture) =>
+          enableSwipeToDismiss && gesture.dy > 4 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderMove: (_, gesture) => {
+          if (gesture.dy > 0) {
+            sheetTranslateY.setValue(gesture.dy);
+          }
+        },
+        onPanResponderRelease: (_, gesture) => {
+          if (gesture.dy > 80 || gesture.vy > 0.6) {
+            onClose();
+          } else {
+            Animated.spring(sheetTranslateY, {
+              toValue: 0,
+              useNativeDriver: true,
+              bounciness: 4,
+            }).start();
+          }
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(sheetTranslateY, {
+            toValue: 0,
+            useNativeDriver: true,
+          }).start();
+        },
+      }),
+    [enableSwipeToDismiss, sheetTranslateY, onClose]
+  );
 
   if (visible && !rendered) {
     setRendered(true);
@@ -110,6 +147,11 @@ export function BottomSheetModal({
         sheetStyle,
       ]}
     >
+      {enableSwipeToDismiss && (
+        <View style={styles.dragHandleZone} {...panResponder.panHandlers}>
+          <View style={[styles.dragHandlePill, { backgroundColor: handleColor }]} />
+        </View>
+      )}
       {children}
     </Animated.View>
   );
@@ -120,6 +162,7 @@ export function BottomSheetModal({
       transparent
       animationType="none"
       statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={onClose}
     >
       <View style={styles.root}>
@@ -168,6 +211,19 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
     overflow: "hidden",
+  },
+  dragHandleZone: {
+    width: "100%",
+    minHeight: 28,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 10,
+    paddingBottom: 6,
+  },
+  dragHandlePill: {
+    width: 44,
+    height: 4,
+    borderRadius: 2,
   },
 });
 

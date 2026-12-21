@@ -129,6 +129,20 @@ export async function getDailySwipeStatus(
   };
 }
 
+export async function restoreDailySwipeFromServer(
+  userId: string | null | undefined,
+  currentTier?: SubscriptionTier | string | null,
+  trainerId?: string | null,
+  serverSwipesToday?: number | null
+): Promise<SwipeLimitStatus> {
+  if (userId && typeof serverSwipesToday === "number") {
+    const today = getTodayDateString();
+    const localKey = `@daily_swipes_${userId}_${today}`;
+    await AsyncStorage.setItem(localKey, String(Math.max(0, serverSwipesToday)));
+  }
+  return getDailySwipeStatus(userId, currentTier, trainerId);
+}
+
 export async function recordDailySwipe(
   userId: string | null | undefined,
   currentTier?: SubscriptionTier | string | null,

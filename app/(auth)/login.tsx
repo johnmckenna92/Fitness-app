@@ -4,35 +4,47 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '../../ctx/ThemeContext';
 import { AppText } from '../../components/ui/AppText';
+import { MacroStackLogo } from '../../components/ui/MacroStackLogo';
 
 export default function LoginScreen() {
   const { colors } = useTheme();
-  const [email, setEmail] = useState('');
+  const params = useLocalSearchParams<{ email?: string }>();
+  const [email, setEmail] = useState(
+    typeof params.email === 'string' ? params.email.trim().toLowerCase() : ''
+  );
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [unconfirmedEmail, setUnconfirmedEmail] = useState<string | null>(null);
 
   const handleLogin = async () => {
     setLoginError(null);
-    if (!email.trim() || !password) {
+    setUnconfirmedEmail(null);
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
       setLoginError('Enter your email and password.');
       return;
     }
     setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    const { error } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
     setLoading(false);
     if (error) {
-      setLoginError('Incorrect email or password.');
+      const msg = (error.message || '').toLowerCase();
+      if (msg.includes('email not confirmed') || msg.includes('not confirmed')) {
+        setUnconfirmedEmail(cleanEmail);
+        setLoginError('Please confirm your email address before signing in.');
+      } else {
+        setLoginError('Incorrect email or password.');
+      }
     } else {
       router.replace('/');
     }
@@ -50,8 +62,11 @@ export default function LoginScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.content}>
-            <Text style={[styles.title, { color: colors.text }]}>Welcome Back</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Sign in to your account</Text>
+            <View style={{ marginBottom: 24, alignItems: 'flex-start' }}>
+              <MacroStackLogo variant="wordmark" size="md" />
+            </View>
+            <AppText style={[styles.title, { color: colors.text }]}>Welcome Back</AppText>
+            <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>Sign in to your account</AppText>
 
             <TextInput
               style={[
@@ -65,9 +80,11 @@ export default function LoginScreen() {
               placeholder="Email"
               placeholderTextColor={colors.textMuted}
               value={email}
+              maxLength={254}
               onChangeText={(val) => {
                 setEmail(val);
                 if (loginError) setLoginError(null);
+                if (unconfirmedEmail) setUnconfirmedEmail(null);
               }}
               autoCapitalize="none"
               keyboardType="email-address"
@@ -84,6 +101,7 @@ export default function LoginScreen() {
               placeholder="Password"
               placeholderTextColor={colors.textMuted}
               value={password}
+              maxLength={128}
               onChangeText={(val) => {
                 setPassword(val);
                 if (loginError) setLoginError(null);
@@ -97,11 +115,28 @@ export default function LoginScreen() {
               </AppText>
             ) : null}
 
+            {unconfirmedEmail ? (
+              <TouchableOpacity
+                style={[styles.verifyBanner, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
+                onPress={() =>
+                  router.push({
+                    pathname: '/(auth)/check-email',
+                    params: { email: unconfirmedEmail },
+                  } as any)
+                }
+                activeOpacity={0.8}
+              >
+                <AppText style={[styles.verifyBannerText, { color: colors.primaryText }]}>
+                  Open Email Verification Screen
+                </AppText>
+              </TouchableOpacity>
+            ) : null}
+
             <TouchableOpacity
               style={styles.forgotBtn}
               onPress={() => router.push('/(auth)/forgot-password')}
             >
-              <Text style={[styles.forgotText, { color: colors.primary }]}>Forgot password?</Text>
+              <AppText style={[styles.forgotText, { color: colors.primary }]}>Forgot password?</AppText>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -110,13 +145,13 @@ export default function LoginScreen() {
               disabled={loading}
               activeOpacity={0.8}
             >
-              <Text style={styles.buttonText}>{loading ? 'Signing In...' : 'Sign In'}</Text>
+              <AppText style={[styles.buttonText, { color: colors.onPrimary }]}>{loading ? 'Signing In...' : 'Sign In'}</AppText>
             </TouchableOpacity>
 
             <View style={styles.footer}>
-              <Text style={[styles.footerText, { color: colors.textSecondary }]}>Don&apos;t have an account? </Text>
+              <AppText style={[styles.footerText, { color: colors.textSecondary }]}>Don&apos;t have an account? </AppText>
               <TouchableOpacity onPress={() => router.push('/(auth)/signup')}>
-                <Text style={[styles.linkText, { color: colors.primary }]}>Register</Text>
+                <AppText style={[styles.linkText, { color: colors.primary }]}>Register</AppText>
               </TouchableOpacity>
             </View>
           </View>
@@ -173,6 +208,18 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: -6,
     marginBottom: 14,
+  },
+  verifyBanner: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  verifyBannerText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
 });
 

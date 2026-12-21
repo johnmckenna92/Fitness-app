@@ -9,6 +9,8 @@ export interface EffectiveTierProfile {
   trial_ends_at?: string | null;
   trainer_id?: string | null;
   client_state?: string | null;
+  billing_provider?: string | null;
+  subscription_expires_at?: string | null;
 }
 
 export interface EffectiveTierInfo {
@@ -92,6 +94,19 @@ export function getEffectiveTier(
     rawTier = 'pro';
   } else if (isActiveTrainerLinked) {
     rawTier = 'pro';
+  }
+
+  // Enforce Play Billing expiry with a 24-hour renewal grace buffer
+  if (
+    !isActiveTrainerLinked &&
+    profile.billing_provider === 'google_play' &&
+    profile.subscription_expires_at &&
+    activeTrialTier === null
+  ) {
+    const expMs = new Date(profile.subscription_expires_at).getTime();
+    if (!Number.isNaN(expMs) && Date.now() > expMs + 24 * 60 * 60 * 1000) {
+      rawTier = 'free';
+    }
   }
 
   const isPro = rawTier === 'pro' || rawTier === 'athlete' || isActiveTrainerLinked;

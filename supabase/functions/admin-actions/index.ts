@@ -1,5 +1,10 @@
 import { createClient } from "jsr:@supabase/supabase-js@^2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import {
+  escapeHtml,
+  renderBrandedEmail,
+  sendTransactionalEmail,
+} from "../_shared/email.ts";
 
 type AdminAction =
   | "get_overview"
@@ -7,8 +12,15 @@ type AdminAction =
   | "grant_trial"
   | "set_ban_status"
   | "toggle_system_ai"
+  | "update_maintenance_config"
   | "get_usage_leaderboard"
-  | "get_audit_logs";
+  | "get_audit_logs"
+  | "list_support_tickets"
+  | "get_support_ticket_thread"
+  | "reply_support_ticket"
+  | "update_support_ticket_status"
+  | "list_ideas"
+  | "update_idea";
 
 interface RequestBody {
   action?: AdminAction;
@@ -83,11 +95,11 @@ Deno.serve(async (req: Request) => {
 
     const { data: callerProfile, error: profileErr } = await adminDb
       .from("profiles")
-      .select("id, is_super_admin, full_name")
+      .select("id, is_super_admin, is_banned, full_name")
       .eq("id", callerUser.id)
       .maybeSingle();
 
-    if (profileErr || callerProfile?.is_super_admin !== true) {
+    if (profileErr || callerProfile?.is_super_admin !== true || callerProfile?.is_banned === true) {
       return jsonResponse({ error: "Forbidden: Super-admin clearance required" }, 403);
     }
 
@@ -139,22 +151,57 @@ Deno.serve(async (req: Request) => {
       const today = utcTodayDate();
       const nowIso = new Date().toISOString();
       const [cfgRes, totalRes, trialsRes, bannedRes, usageRes] = await Promise.all([
-        adminDb.from("system_config").select("value, updated_at").eq("key", "ai_enabled").maybeSingle(),
+        adminDb
+          .from("system_config")
+          .select("key, value, updated_at")
+          .in("key", [
+            "ai_enabled",
+            "app_maintenance_lockout",
+            "maintenance_notice_active",
+            "maintenance_message",
+            "maintenance_starts_at",
+            "maintenance_ends_at",
+          ]),
         adminDb.from("profiles").select("id", { count: "exact", head: true }),
         adminDb.from("profiles").select("id", { count: "exact", head: true }).not("trial_tier", "is", null).gt("trial_ends_at", nowIso),
         adminDb.from("profiles").select("id", { count: "exact", head: true }).eq("is_banned", true),
         adminDb.from("ai_usage_daily").select("count").eq("usage_date", today),
       ]);
 
-      const aiEnabled =
-        cfgRes.data?.value === undefined || cfgRes.data?.value === null
-          ? true
-          : cfgRes.data.value !== false && cfgRes.data.value !== "false";
+      const cfgMap = new Map<string, { value: unknown; updated_at: string | null }>();
+      for (const row of cfgRes.data ?? []) {
+        cfgMap.set(row.key, { value: row.value, updated_at: row.updated_at ?? null });
+      }
 
+      const readBool = (key: string, fallback: boolean): boolean => {
+        const entry = cfgMap.get(key);
+        if (!entry || entry.value === undefined || entry.value === null) return fallback;
+        return entry.value !== false && entry.value !== "false";
+      };
+      const readBoolTrueDefaultFalse = (key: string): boolean => {
+        const entry = cfgMap.get(key);
+        if (!entry) return false;
+        return entry.value === true || entry.value === "true";
+      };
+      const readString = (key: string): string => {
+        const entry = cfgMap.get(key);
+        return typeof entry?.value === "string" ? entry.value : "";
+      };
+      const readNullableString = (key: string): string | null => {
+        const entry = cfgMap.get(key);
+        return typeof entry?.value === "string" && entry.value.trim().length > 0 ? entry.value : null;
+      };
+
+      const aiEnabled = readBool("ai_enabled", true);
       const todaysCalls = (usageRes.data ?? []).reduce((sum, row) => sum + (Number(row.count) || 0), 0);
       return jsonResponse({
         ai_enabled: aiEnabled,
-        ai_updated_at: cfgRes.data?.updated_at ?? null,
+        ai_updated_at: cfgMap.get("ai_enabled")?.updated_at ?? null,
+        app_maintenance_lockout: readBoolTrueDefaultFalse("app_maintenance_lockout"),
+        maintenance_notice_active: readBoolTrueDefaultFalse("maintenance_notice_active"),
+        maintenance_message: readString("maintenance_message"),
+        maintenance_starts_at: readNullableString("maintenance_starts_at"),
+        maintenance_ends_at: readNullableString("maintenance_ends_at"),
         total_users: totalRes.count ?? 0,
         active_trials: trialsRes.count ?? 0,
         suspended_accounts: bannedRes.count ?? 0,
@@ -319,6 +366,70 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ success: true, ai_enabled: enabled, updated_at: nowIso });
     }
 
+    if (action === "update_maintenance_config") {
+      const nowIso = new Date().toISOString();
+      const parseOptionalIso = (raw: unknown, fieldName: string): { ok: true; value: string | null } | { ok: false; error: string } => {
+        if (raw === null || raw === undefined || raw === "") return { ok: true, value: null };
+        if (typeof raw !== "string") return { ok: false, error: `${fieldName} must be an ISO timestamp or null.` };
+        const ms = Date.parse(raw);
+        if (Number.isNaN(ms)) return { ok: false, error: `${fieldName} is not a valid date/time.` };
+        return { ok: true, value: new Date(ms).toISOString() };
+      };
+
+      const aiEnabled = typeof payload.ai_enabled === "boolean" ? payload.ai_enabled : undefined;
+      const lockout = typeof payload.app_maintenance_lockout === "boolean" ? payload.app_maintenance_lockout : undefined;
+      const noticeActive = typeof payload.maintenance_notice_active === "boolean" ? payload.maintenance_notice_active : undefined;
+      const rawMessage = typeof payload.maintenance_message === "string" ? payload.maintenance_message.trim() : undefined;
+
+      if (rawMessage !== undefined && rawMessage.length > 280) {
+        return jsonResponse({ error: "Maintenance notice message must be 280 characters or fewer." }, 400);
+      }
+      if (noticeActive === true && (!rawMessage || rawMessage.length === 0)) {
+        return jsonResponse({ error: "Please enter a maintenance notice message before enabling the banner." }, 400);
+      }
+
+      const startsRes = "maintenance_starts_at" in payload
+        ? parseOptionalIso(payload.maintenance_starts_at, "maintenance_starts_at")
+        : { ok: true as const, value: undefined };
+      if (!startsRes.ok) return jsonResponse({ error: startsRes.error }, 400);
+
+      const endsRes = "maintenance_ends_at" in payload
+        ? parseOptionalIso(payload.maintenance_ends_at, "maintenance_ends_at")
+        : { ok: true as const, value: undefined };
+      if (!endsRes.ok) return jsonResponse({ error: endsRes.error }, 400);
+
+      if (startsRes.value && endsRes.value && Date.parse(endsRes.value) <= Date.parse(startsRes.value)) {
+        return jsonResponse({ error: "Maintenance end time must be after start time." }, 400);
+      }
+
+      const rows: Array<{ key: string; value: unknown; updated_at: string }> = [];
+      if (aiEnabled !== undefined) rows.push({ key: "ai_enabled", value: aiEnabled, updated_at: nowIso });
+      if (lockout !== undefined) rows.push({ key: "app_maintenance_lockout", value: lockout, updated_at: nowIso });
+      if (noticeActive !== undefined) rows.push({ key: "maintenance_notice_active", value: noticeActive, updated_at: nowIso });
+      if (rawMessage !== undefined) rows.push({ key: "maintenance_message", value: rawMessage, updated_at: nowIso });
+      if (startsRes.value !== undefined) rows.push({ key: "maintenance_starts_at", value: startsRes.value, updated_at: nowIso });
+      if (endsRes.value !== undefined) rows.push({ key: "maintenance_ends_at", value: endsRes.value, updated_at: nowIso });
+
+      if (rows.length === 0) {
+        return jsonResponse({ error: "No maintenance fields provided to update." }, 400);
+      }
+
+      const { error: upsertErr } = await adminDb
+        .from("system_config")
+        .upsert(rows, { onConflict: "key" });
+      if (upsertErr) return jsonResponse({ error: "Failed to update maintenance configuration." }, 500);
+
+      const auditDetails: Record<string, unknown> = {};
+      for (const r of rows) auditDetails[r.key] = r.value;
+      await writeAuditLog("update_maintenance_config", null, auditDetails);
+
+      return jsonResponse({
+        success: true,
+        ...auditDetails,
+        updated_at: nowIso,
+      });
+    }
+
     if (action === "get_usage_leaderboard") {
       const period = String(payload.period ?? "daily") === "monthly" ? "monthly" : "daily";
       const sinceDate = period === "daily" ? utcTodayDate() : utcDaysAgoDate(30);
@@ -375,6 +486,274 @@ Deno.serve(async (req: Request) => {
         details: row.details ?? {}, created_at: row.created_at,
       }));
       return jsonResponse({ logs });
+    }
+
+    if (action === "list_support_tickets") {
+      const statusFilter = String(payload.status ?? "all").trim().toLowerCase();
+      const [ticketsRes, profilesRes, authMap] = await Promise.all([
+        adminDb
+          .from("support_tickets")
+          .select("id, user_id, subject, message, ai_reply, status, created_at, updated_at")
+          .order("updated_at", { ascending: false, nullsFirst: false })
+          .limit(100),
+        adminDb.from("profiles").select("id, full_name, role"),
+        fetchAuthUserMap(),
+      ]);
+
+      if (ticketsRes.error) return jsonResponse({ error: "Failed to load support tickets." }, 500);
+      const profileMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p]));
+
+      const tickets = (ticketsRes.data ?? [])
+        .map((t) => {
+          const prof = profileMap.get(t.user_id);
+          const authInfo = authMap.get(t.user_id);
+          return {
+            ...t,
+            user_name: prof?.full_name ?? null,
+            user_email: authInfo?.email ?? null,
+            user_role: prof?.role ?? "client",
+          };
+        })
+        .filter((t) => statusFilter === "all" || t.status === statusFilter);
+
+      return jsonResponse({ tickets });
+    }
+
+    if (action === "get_support_ticket_thread") {
+      const ticketId = String(payload.ticket_id ?? "").trim();
+      if (!ticketId) return jsonResponse({ error: "ticket_id is required" }, 400);
+
+      const { data: messages, error: msgErr } = await adminDb
+        .from("support_ticket_messages")
+        .select("id, ticket_id, sender_id, sender_role, body, created_at")
+        .eq("ticket_id", ticketId)
+        .order("created_at", { ascending: true });
+
+      if (msgErr) return jsonResponse({ error: "Failed to load ticket messages." }, 500);
+      return jsonResponse({ messages: messages ?? [] });
+    }
+
+    if (action === "reply_support_ticket") {
+      const ticketId = String(payload.ticket_id ?? "").trim();
+      const bodyText = String(payload.body ?? "").trim();
+      const nextStatus = String(payload.status ?? "replied").trim();
+      if (!ticketId) return jsonResponse({ error: "ticket_id is required" }, 400);
+      if (!bodyText || bodyText.length > 2000) {
+        return jsonResponse({ error: "Reply must be between 1 and 2,000 characters." }, 400);
+      }
+      if (!["open", "replied", "resolved"].includes(nextStatus)) {
+        return jsonResponse({ error: "Invalid ticket status." }, 400);
+      }
+
+      const { data: ticket, error: ticketErr } = await adminDb
+        .from("support_tickets")
+        .select("id, user_id, subject")
+        .eq("id", ticketId)
+        .maybeSingle();
+
+      if (ticketErr || !ticket) return jsonResponse({ error: "Support ticket not found." }, 404);
+
+      const nowIso = new Date().toISOString();
+      const { data: insertedMsg, error: msgErr } = await adminDb
+        .from("support_ticket_messages")
+        .insert({
+          ticket_id: ticketId,
+          sender_id: callerUser.id,
+          sender_role: "admin",
+          body: bodyText,
+        })
+        .select("*")
+        .single();
+
+      if (msgErr || !insertedMsg) {
+        return jsonResponse({ error: "Failed to post support reply." }, 500);
+      }
+
+      const { error: updErr } = await adminDb
+        .from("support_tickets")
+        .update({ status: nextStatus, updated_at: nowIso })
+        .eq("id", ticketId);
+      if (updErr) return jsonResponse({ error: "Failed to update ticket status." }, 500);
+
+      // In-app notification for ticket creator (clean hook point for Pass G email alert)
+      await adminDb
+        .from("notifications")
+        .insert({
+          user_id: ticket.user_id,
+          type: "support_reply",
+          title: `Support Reply: ${String(ticket.subject || "Your Enquiry").slice(0, 80)}`,
+          message: bodyText.slice(0, 180),
+          deep_link: "/(tabs)/profile/help-support",
+          action_payload: { ticket_id: ticketId, route: "/(tabs)/profile/help-support" },
+          is_read: false,
+        })
+        .then(() => {}, (e) => console.warn("[admin-actions] Support notification skipped:", e));
+
+      // Non-blocking branded email alert (privacy-safe: escaped subject + portal link only)
+      try {
+        const { data: ticketUserData } = await adminDb.auth.admin.getUserById(ticket.user_id);
+        const recipientEmail = ticketUserData?.user?.email;
+        if (recipientEmail) {
+          const safeSubjectTitle = String(ticket.subject || "Your Enquiry").slice(0, 80);
+          const { html, text } = renderBrandedEmail({
+            preheader: "You have a new reply from MacroStack Support.",
+            heading: "New reply to your support enquiry",
+            bodyHtml: `
+              <p style="margin:0 0 12px 0;">Hello,</p>
+              <p style="margin:0 0 12px 0;">
+                Our team has replied to your support enquiry: <strong>${escapeHtml(safeSubjectTitle)}</strong>.
+              </p>
+              <p style="margin:0;">
+                Open the Support page in MacroStack to read the full reply and respond if needed.
+              </p>
+            `,
+            ctaLabel: "View Support Thread",
+            ctaUrl: "https://macrostack.co.uk/support",
+            footerNote: "MacroStack Support · Replies are handled securely inside your account.",
+          });
+
+          await sendTransactionalEmail({
+            to: recipientEmail,
+            from: "MacroStack Support <support@macrostack.co.uk>",
+            replyTo: "support@macrostack.co.uk",
+            subject: `Support Reply: ${safeSubjectTitle}`,
+            html,
+            text,
+          });
+        }
+      } catch (emailErr) {
+        console.warn("[admin-actions] Support reply email alert skipped:", emailErr);
+      }
+
+      await writeAuditLog("reply_support_ticket", ticket.user_id, {
+        ticket_id: ticketId,
+        status: nextStatus,
+      });
+
+      return jsonResponse({ message: insertedMsg, status: nextStatus });
+    }
+
+    if (action === "update_support_ticket_status") {
+      const ticketId = String(payload.ticket_id ?? "").trim();
+      const nextStatus = String(payload.status ?? "").trim();
+      if (!ticketId) return jsonResponse({ error: "ticket_id is required" }, 400);
+      if (!["open", "replied", "resolved"].includes(nextStatus)) {
+        return jsonResponse({ error: "Invalid ticket status." }, 400);
+      }
+
+      const { data: updated, error: updErr } = await adminDb
+        .from("support_tickets")
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq("id", ticketId)
+        .select("id, user_id, status")
+        .maybeSingle();
+
+      if (updErr || !updated) return jsonResponse({ error: "Failed to update ticket status." }, 500);
+
+      await writeAuditLog("update_support_ticket_status", updated.user_id, {
+        ticket_id: ticketId,
+        status: nextStatus,
+      });
+
+      return jsonResponse({ success: true, status: nextStatus });
+    }
+
+    if (action === "list_ideas") {
+      const [ideasRes, profilesRes] = await Promise.all([
+        adminDb
+          .from("ideas_hub")
+          .select("id, user_id, title, description, category, upvotes_count, status, admin_note, show_submitter_credit, submitter_first_name, reward_granted_at, reward_note, created_at, updated_at")
+          .order("upvotes_count", { ascending: false }),
+        adminDb.from("profiles").select("id, full_name, role"),
+      ]);
+
+      if (ideasRes.error) return jsonResponse({ error: "Failed to load ideas." }, 500);
+      const profileMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p]));
+
+      const ideas = (ideasRes.data ?? []).map((idea) => {
+        const prof = profileMap.get(idea.user_id);
+        return {
+          ...idea,
+          submitter_name: prof?.full_name ?? null,
+          submitter_role: prof?.role ?? "client",
+        };
+      });
+
+      return jsonResponse({ ideas });
+    }
+
+    if (action === "update_idea") {
+      const ideaId = String(payload.idea_id ?? "").trim();
+      if (!ideaId) return jsonResponse({ error: "idea_id is required" }, 400);
+
+      const { data: existingIdea, error: fetchErr } = await adminDb
+        .from("ideas_hub")
+        .select("id, user_id, status, show_submitter_credit, submitter_first_name, reward_granted_at")
+        .eq("id", ideaId)
+        .maybeSingle();
+
+      if (fetchErr || !existingIdea) return jsonResponse({ error: "Idea not found." }, 404);
+
+      const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+
+      if (typeof payload.status === "string") {
+        const status = payload.status.trim();
+        if (!["submitted", "under_review", "planned", "in_progress", "shipped", "completed", "declined"].includes(status)) {
+          return jsonResponse({ error: "Invalid roadmap status." }, 400);
+        }
+        updates.status = status;
+      }
+
+      if ("admin_note" in payload) {
+        const note = typeof payload.admin_note === "string" ? payload.admin_note.trim() : "";
+        if (note.length > 500) return jsonResponse({ error: "Admin note must be 500 characters or fewer." }, 400);
+        updates.admin_note = note || null;
+      }
+
+      if (typeof payload.show_submitter_credit === "boolean") {
+        updates.show_submitter_credit = payload.show_submitter_credit;
+        if (payload.show_submitter_credit) {
+          const { data: subProf } = await adminDb
+            .from("profiles")
+            .select("full_name")
+            .eq("id", existingIdea.user_id)
+            .maybeSingle();
+          const firstName = String(subProf?.full_name || "").trim().split(/\s+/)[0] || null;
+          updates.submitter_first_name = firstName ? firstName.slice(0, 60) : null;
+        } else {
+          updates.submitter_first_name = null;
+        }
+      }
+
+      if (typeof payload.grant_contributor_badge === "boolean") {
+        updates.reward_granted_at = payload.grant_contributor_badge
+          ? existingIdea.reward_granted_at || new Date().toISOString()
+          : null;
+      }
+
+      if ("reward_note" in payload) {
+        const rNote = typeof payload.reward_note === "string" ? payload.reward_note.trim() : "";
+        if (rNote.length > 200) return jsonResponse({ error: "Reward note must be 200 characters or fewer." }, 400);
+        updates.reward_note = rNote || null;
+      }
+
+      const { data: updatedIdea, error: updErr } = await adminDb
+        .from("ideas_hub")
+        .update(updates)
+        .eq("id", ideaId)
+        .select("*")
+        .single();
+
+      if (updErr || !updatedIdea) return jsonResponse({ error: "Failed to update idea." }, 500);
+
+      await writeAuditLog("update_idea", existingIdea.user_id, {
+        idea_id: ideaId,
+        status: updatedIdea.status,
+        show_submitter_credit: updatedIdea.show_submitter_credit,
+        reward_granted: Boolean(updatedIdea.reward_granted_at),
+      });
+
+      return jsonResponse({ idea: updatedIdea });
     }
 
     return jsonResponse({ error: `Unsupported action: ${action}` }, 400);

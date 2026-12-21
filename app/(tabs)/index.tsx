@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { BarChart3, Bell, Scale } from "lucide-react-native";
+import { Bell, Scale } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
@@ -14,13 +14,16 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WidgetRenderer from "../../components/home/WidgetRenderer";
 import { QuickStartCard } from "../../components/home/QuickStartCard";
+import { ScheduledMaintenanceBanner } from "../../components/maintenance/ScheduledMaintenanceBanner";
 import { AppText } from "../../components/ui/AppText";
+import { ProfileAvatarButton } from "../../components/ui/ProfileAvatarButton";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { hasWeightLogForDate } from "../../services/dailyLogsService";
 import { getUnreadCount } from "../../services/notificationService";
+import { getCalibrationEligibility } from "../../services/tasteCalibrationService";
 import { useAppStore } from "../../store/useAppStore";
 import {
   getLocalWeighInSchedule,
@@ -41,8 +44,7 @@ export default function CommandCenterScreen() {
     isLoadingConfig,
     selectedDate,
     syncCalendarDayOnResume,
-    loadDailyLogsForDate,
-    loadWeightLogsForDate,
+    loadWeekWindow,
     prefetchAdjacentDays,
   } = useAppStore();
   const [refreshing, setRefreshing] = useState(false);
@@ -86,12 +88,21 @@ export default function CommandCenterScreen() {
   const fetchUnreadBadge = useCallback(async () => {
     if (!userId) return;
     try {
-      const count = await getUnreadCount(userId);
-      setUnreadCount(count);
+      const [dbUnread, tasteCheck] = await Promise.all([
+        getUnreadCount(userId),
+        getCalibrationEligibility({
+          userId,
+          dietaryPreferences: profile?.dietary_preferences,
+          hardExclusions: profile?.hard_exclusions,
+        }).catch(() => ({ eligible: false })),
+      ]);
+      const totalUnread = dbUnread + (tasteCheck.eligible ? 1 : 0);
+      setUnreadCount(totalUnread);
+      useAppStore.getState().setUnreadNotificationCount(totalUnread);
     } catch (err) {
       console.error("Failed to query unread notification count:", err);
     }
-  }, [userId]);
+  }, [userId, profile]);
 
   useFocusEffect(
     useCallback(() => {
@@ -100,22 +111,19 @@ export default function CommandCenterScreen() {
       if (userId) {
         const currentSelectedDate = useAppStore.getState().selectedDate;
         syncHealth(userId, stepGoal, { interactive: false });
-        void loadDailyLogsForDate(userId, currentSelectedDate, true);
-        void loadWeightLogsForDate(userId, currentSelectedDate, true);
+        void loadWeekWindow(userId, currentSelectedDate, { forceRefresh: true, prefetchPrior: true });
         void fetchUnreadBadge();
         void checkWeighInStatus();
         setQuickStartRefresh((c) => c + 1);
       }
-    }, [userId, trainerId, stepGoal, fetchDynamicConfig, syncHealth, loadDailyLogsForDate, loadWeightLogsForDate, fetchUnreadBadge, checkWeighInStatus]),
+    }, [userId, trainerId, stepGoal, fetchDynamicConfig, syncHealth, loadWeekWindow, fetchUnreadBadge, checkWeighInStatus]),
   );
 
   useEffect(() => {
     if (profile?.id && selectedDate) {
-      void loadDailyLogsForDate(profile.id, selectedDate);
-      void loadWeightLogsForDate(profile.id, selectedDate);
       prefetchAdjacentDays(profile.id, selectedDate);
     }
-  }, [profile?.id, selectedDate, loadDailyLogsForDate, loadWeightLogsForDate, prefetchAdjacentDays]);
+  }, [profile?.id, selectedDate, prefetchAdjacentDays]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener(
@@ -127,8 +135,7 @@ export default function CommandCenterScreen() {
           if (profile?.id) {
             const currentSelectedDate = useAppStore.getState().selectedDate;
             syncHealth(profile.id, profile.step_goal ?? 10000, { interactive: false });
-            void loadDailyLogsForDate(profile.id, currentSelectedDate, true);
-            void loadWeightLogsForDate(profile.id, currentSelectedDate, true);
+            void loadWeekWindow(profile.id, currentSelectedDate, { forceRefresh: true, prefetchPrior: true });
             void fetchUnreadBadge();
             void checkWeighInStatus();
           }
@@ -139,7 +146,7 @@ export default function CommandCenterScreen() {
     return () => {
       subscription.remove();
     };
-  }, [profile?.id, profile?.trainer_id, profile?.step_goal, syncCalendarDayOnResume, fetchDynamicConfig, syncHealth, loadDailyLogsForDate, loadWeightLogsForDate, fetchUnreadBadge, checkWeighInStatus]);
+  }, [profile?.id, profile?.trainer_id, profile?.step_goal, syncCalendarDayOnResume, fetchDynamicConfig, syncHealth, loadWeekWindow, fetchUnreadBadge, checkWeighInStatus]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -149,10 +156,7 @@ export default function CommandCenterScreen() {
         ? syncHealth(profile.id, profile.step_goal ?? 10000, { interactive: false })
         : Promise.resolve(),
       profile?.id
-        ? loadDailyLogsForDate(profile.id, selectedDate, true)
-        : Promise.resolve(),
-      profile?.id
-        ? loadWeightLogsForDate(profile.id, selectedDate, true)
+        ? loadWeekWindow(profile.id, selectedDate, { forceRefresh: true, prefetchPrior: true })
         : Promise.resolve(),
       fetchUnreadBadge(),
       checkWeighInStatus(),
@@ -181,23 +185,6 @@ export default function CommandCenterScreen() {
         </View>
 
         <View style={styles.headerActions}>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => router.push("/weekly-report" as any)}
-            accessibilityLabel="Weekly Review and Trends"
-            accessibilityRole="button"
-            style={[
-              styles.headerIconBtn,
-              {
-                backgroundColor: colors.surfaceSubtle,
-                borderColor: colors.borderSubtle,
-                marginRight: 8,
-              },
-            ]}
-          >
-            <BarChart3 size={18} color={colors.text} />
-          </TouchableOpacity>
-
           <TouchableOpacity
             activeOpacity={0.8}
             onPress={() => router.push("/notifications" as any)}
@@ -237,12 +224,14 @@ export default function CommandCenterScreen() {
               {
                 backgroundColor: colors.primarySoft,
                 borderColor: colors.primary,
-                marginRight: 0,
+                marginRight: 8,
               },
             ]}
           >
             <Ionicons name="chatbubbles-outline" size={20} color={colors.primaryText} />
           </TouchableOpacity>
+
+          <ProfileAvatarButton />
         </View>
       </View>
 
@@ -289,7 +278,7 @@ export default function CommandCenterScreen() {
                   Weigh-In Due Today
                 </AppText>
                 <AppText style={[styles.weighInSub, { color: colors.textSecondary }]}>
-                  Log your morning weight to keep your protocol on track.
+                  Log your morning weight to keep your trend up to date.
                 </AppText>
               </View>
             </View>
@@ -309,6 +298,9 @@ export default function CommandCenterScreen() {
             </TouchableOpacity>
           </View>
         )}
+
+        {/* Slim Scheduled Maintenance Banner */}
+        <ScheduledMaintenanceBanner />
 
         {/* Slim Collapsible Quick Start Card */}
         <QuickStartCard profile={profile} refreshTrigger={quickStartRefresh} />

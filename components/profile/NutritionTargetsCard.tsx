@@ -6,6 +6,7 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { GoalSelectorSection } from "./GoalSelectorSection";
 import { AppText } from "../ui/AppText";
 import {
@@ -100,7 +101,7 @@ export function NutritionTargetsCard({
         {isTrainerLinked && (
           <View style={[styles.managedBadge, { backgroundColor: colors.primaryMuted }]}>
             <Ionicons name="lock-closed" size={10} color={colors.success} style={{ marginRight: 4 }} />
-            <AppText style={[styles.managedBadgeText, { color: colors.success }]}>MANAGED BY COACH</AppText>
+            <AppText style={[styles.managedBadgeText, { color: colors.success }]}>COACH MANAGED</AppText>
           </View>
         )}
       </View>
@@ -183,7 +184,7 @@ export function NutritionTargetsCard({
       <AppText style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 10 }]}>
         {isTrainerLinked
           ? "Daily movement target calibrated by your coach (1,000 – 100,000 steps)."
-          : "Set your daily step target for on-device compliance pacing (1,000 – 100,000)."}
+          : "Set your daily step target for daily movement pacing (1,000 – 100,000)."}
       </AppText>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <TextInput
@@ -211,15 +212,32 @@ export function NutritionTargetsCard({
       </View>
       <View style={styles.divider} />
 
-      {/* Fitness Goals */}
+      {/* Primary Nutrition Goal locked when coach-managed; Focus Areas remain client-editable */}
       <GoalSelectorSection
         primaryGoal={parsedGoals.primaryGoal}
         onSelectPrimaryGoal={handleSelectPrimaryGoal}
         focusAreas={parsedGoals.focusAreas}
         onToggleFocusArea={handleToggleFocusArea}
-        disabled={isTrainerLinked}
+        disabled={false}
+        primaryGoalLocked={isTrainerLinked}
         compact
       />
+
+      {isTrainerLinked && (
+        <TouchableOpacity
+          onPress={() => router.push("/coach-hub?tab=info" as any)}
+          activeOpacity={0.85}
+          style={[
+            styles.coachHubBtn,
+            { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+          ]}
+        >
+          <Ionicons name="person-circle-outline" size={16} color={colors.primaryText} />
+          <AppText style={[styles.coachHubBtnText, { color: colors.primaryText }]}>
+            Contact Coach in Coach Hub
+          </AppText>
+        </TouchableOpacity>
+      )}
 
       <View style={styles.divider} />
 
@@ -245,7 +263,7 @@ export function NutritionTargetsCard({
       <AppText style={[styles.varianceSubtext, { color: colors.textMuted, marginBottom: 12 }]}>
         {isTrainerLinked
           ? "Target tolerance before nutrition check alerts flag a discrepancy. Calibrated by your coach."
-          : "Allowed macro variance tolerance before compliance warnings trigger."}
+          : "Allowed macro variance tolerance before on-track warnings trigger."}
       </AppText>
 
       {isTrainerLinked ? (
@@ -348,6 +366,18 @@ const styles = StyleSheet.create({
   varianceText: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
   managedBadge: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
   managedBadgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 9, letterSpacing: 0.3 },
+  coachHubBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minHeight: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    marginTop: 12,
+  },
+  coachHubBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 13.5 },
   varianceBox: {
     flexDirection: "row",
     alignItems: "center",

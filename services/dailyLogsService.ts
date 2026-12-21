@@ -93,15 +93,30 @@ export async function fetchDailyLogsRange(
   const { startIso } = getLocalDayBoundsISO(startDateStr);
   const { nextDayStartIso } = getLocalDayBoundsISO(endDateStr);
 
-  const { data, error } = await supabase
+  const { data, error } = await (supabase as any)
     .from("daily_logs")
-    .select("id, user_id, meal_type, food_name, barcode, calories, protein, carbs, fats, serving_size, logged_at")
+    .select("id, user_id, meal_type, slot_id, slot_label, food_name, barcode, calories, protein, carbs, fats, serving_size, serving_unit, logged_at")
     .eq("user_id", userId)
     .gte("logged_at", startIso)
     .lt("logged_at", nextDayStartIso)
     .order("logged_at", { ascending: true });
 
-  if (error) throw error;
+  if (error) {
+    const msg = error.message?.toLowerCase() || "";
+    if (msg.includes("serving_unit") || msg.includes("slot_id") || msg.includes("slot_label")) {
+      const fallback = await supabase
+        .from("daily_logs")
+        .select("id, user_id, meal_type, food_name, barcode, calories, protein, carbs, fats, serving_size, logged_at")
+        .eq("user_id", userId)
+        .gte("logged_at", startIso)
+        .lt("logged_at", nextDayStartIso)
+        .order("logged_at", { ascending: true });
+      if (fallback.error) throw fallback.error;
+      return (fallback.data ?? []) as DailyLog[];
+    }
+    throw error;
+  }
+
   return (data ?? []) as DailyLog[];
 }
 
@@ -327,6 +342,33 @@ export async function hasWeightLogForDate(
   }
 }
 
+export async function countDistinctWeightDaysLast7(userId: string): Promise<number> {
+  if (!userId) return 0;
+  try {
+    const start = new Date();
+    start.setDate(start.getDate() - 6);
+    const startDateStr = getLocalDateString(start);
+    const { startIso } = getLocalDayBoundsISO(startDateStr);
+
+    const { data, error } = await (supabase as any)
+      .from("weight_logs")
+      .select("logged_at")
+      .eq("user_id", userId)
+      .gte("logged_at", startIso);
+
+    if (error || !Array.isArray(data)) return 0;
+    const distinctDays = new Set<string>();
+    for (const row of data) {
+      if (row?.logged_at) {
+        distinctDays.add(getLocalDateString(new Date(row.logged_at)));
+      }
+    }
+    return distinctDays.size;
+  } catch {
+    return 0;
+  }
+}
+
 export async function recordWeightLog(
   userId: string,
   weightKg: number,
@@ -335,6 +377,19 @@ export async function recordWeightLog(
 ): Promise<void> {
   const safeWeight = Math.round(weightKg * 10) / 10;
   const shouldUpdateProfile = options?.updateProfileBaseline !== false;
+
+  try {
+    const { error: rpcError } = await (supabase as any).rpc("upsert_daily_weight_log", {
+      p_weight_kg: safeWeight,
+      p_logged_at: loggedAtIso,
+      p_update_profile_baseline: shouldUpdateProfile,
+    });
+    if (!rpcError) {
+      return;
+    }
+  } catch {
+    // Fallback below if RPC is not yet applied
+  }
 
   if (shouldUpdateProfile) {
     const { error: profileError } = await supabase
@@ -350,13 +405,32 @@ export async function recordWeightLog(
     }
   }
 
-  // Best-effort insert into weight_logs (if manual SQL migration has been applied)
+  // Fallback same-day update or insert into weight_logs
   try {
-    await (supabase as any).from("weight_logs").insert({
-      user_id: userId,
-      weight_kg: safeWeight,
-      logged_at: loggedAtIso,
-    });
+    const dateStr = getLocalDateString(new Date(loggedAtIso));
+    const { startIso, nextDayStartIso } = getLocalDayBoundsISO(dateStr);
+    const { data: existing } = await (supabase as any)
+      .from("weight_logs")
+      .select("id")
+      .eq("user_id", userId)
+      .gte("logged_at", startIso)
+      .lt("logged_at", nextDayStartIso)
+      .order("logged_at", { ascending: false })
+      .limit(1);
+
+    if (Array.isArray(existing) && existing.length > 0 && existing[0]?.id) {
+      await (supabase as any)
+        .from("weight_logs")
+        .update({ weight_kg: safeWeight, logged_at: loggedAtIso })
+        .eq("id", existing[0].id)
+        .eq("user_id", userId);
+    } else {
+      await (supabase as any).from("weight_logs").insert({
+        user_id: userId,
+        weight_kg: safeWeight,
+        logged_at: loggedAtIso,
+      });
+    }
   } catch {
     // Non-blocking if weight_logs table is not yet provisioned
   }
