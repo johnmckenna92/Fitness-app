@@ -31,6 +31,7 @@ export default function ProfileLayout() {
       <Stack.Screen name="notifications-reminders" options={{ headerShown: false }} />
       <Stack.Screen name="account-security" options={{ headerShown: false }} />
       <Stack.Screen name="help-support" options={{ headerShown: false }} />
+      <Stack.Screen name="credits" options={{ headerShown: false }} />
     </Stack>
   );
 }

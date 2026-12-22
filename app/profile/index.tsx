@@ -134,9 +134,16 @@ export default function ProfileMenuScreen() {
           {
             id: "help-support",
             title: "Help & Support",
-            subtitle: "FAQs, Quick Start reset & OGL v3.0 attribution",
+            subtitle: "FAQs, Quick Start reset & legal links",
             icon: "help-circle-outline",
             route: "/profile/help-support",
+          },
+          {
+            id: "credits",
+            title: "Credits & Licences",
+            subtitle: "RepDB visuals, UK CoFID OGL v3.0 & Open Food Facts",
+            icon: "document-text-outline",
+            route: "/profile/credits",
           },
         ],
       },

@@ -34,6 +34,7 @@ export interface Exercise {
   equipment: EquipmentType | string;
   coach_cue: string | null;
   external_form_url: string | null;
+  image_url: string | null;
   is_archived: boolean;
   created_at: string;
   updated_at: string;
@@ -117,6 +118,10 @@ export interface WorkoutSessionSummary {
   notes: string | null;
   client_offline_id?: string | null;
   sets_count?: number;
+  working_sets_count?: number;
+  total_volume_kg?: number;
+  pb_count?: number;
+  exercises_count?: number;
   is_pending_sync?: boolean;
 }
 

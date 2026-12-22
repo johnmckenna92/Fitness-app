@@ -52,6 +52,7 @@ const ALLOWED_ROUTE_PREFIXES = [
   "/coach-hub",
   "/fix-meal",
   "/subscription",
+  "/workout/live",
 ] as const;
 
 function isAllowedRoute(pathname: string): boolean {

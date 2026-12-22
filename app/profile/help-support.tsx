@@ -32,6 +32,7 @@ import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { askHelpAssistant } from "../../lib/gemini";
 import { EdgeFunctionError } from "../../utils/edgeFunctionError";
+import { setIsIntentionalBackground } from "../../utils/intentionalBackground";
 
 export default function HelpSupportScreen() {
   const router = useRouter();
@@ -66,6 +67,7 @@ export default function HelpSupportScreen() {
 
   const openWebUrl = async (url: string) => {
     try {
+      setIsIntentionalBackground(true);
       await WebBrowser.openBrowserAsync(url);
     } catch {
       setInlineError("Unable to open browser. Please visit macrostack.co.uk directly.");
@@ -226,6 +228,15 @@ export default function HelpSupportScreen() {
               <Ionicons name="document-text-outline" size={15} color={colors.primaryText} />
               <AppText style={[styles.linkPillText, { color: colors.text }]}>Terms of Service</AppText>
               <Ionicons name="open-outline" size={13} color={colors.textMuted} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.linkPill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+              onPress={() => router.push("/profile/credits" as any)}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="ribbon-outline" size={15} color={colors.primaryText} />
+              <AppText style={[styles.linkPillText, { color: colors.text }]}>Credits &amp; Licences</AppText>
+              <Ionicons name="chevron-forward" size={13} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
 

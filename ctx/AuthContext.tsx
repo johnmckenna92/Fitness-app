@@ -41,6 +41,7 @@ const PRESERVED_DEVICE_PREFIXES = ['@app_notif_prefs_'];
 const USER_SCOPED_KEY_PREFIXES = [
   '@shopping_list_',
   '@shopping_list_cleared_sig_',
+  '@shopping_list_week_start_',
   '@protocol_weekly_ingredients',
   '@user_recipe_preferences_v1',
   '@taste_engine_calibrated',
@@ -510,6 +511,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
               try {
                 const { data: wasCancelled } = await (supabase as any).rpc('cancel_account_deletion');
                 if (wasCancelled) {
+                  void supabase.functions
+                    .invoke('stripe-portal', {
+                      body: { action: 'resume_subscriptions_on_reactivation' },
+                    })
+                    .catch(() => {});
                   const refreshed = await fetchProfileWithFallback(newSession.user.id);
                   if (refreshed) finalProfile = refreshed;
                 }

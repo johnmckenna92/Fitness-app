@@ -144,6 +144,9 @@ function formatNumber(n: number): string {
   return Number.isInteger(rounded) ? String(rounded) : String(rounded).replace(/\.?0+$/, "");
 }
 
+const LIQUID_VOLUME_REGEX =
+  /\b(olive oil|rapeseed oil|sesame oil|vegetable oil|sunflower oil|coconut oil|soy sauce|vinegar|honey|maple syrup|milk|cream|stock|passata|lemon juice|lime juice|sriracha|hot sauce|worcestershire|dressing)\b/i;
+
 function parseUnitToken(rawUnit: string): { family: UnitFamily; factor: number } | null {
   const u = rawUnit.toLowerCase().replace(/\.$/, "");
   if (u === "g" || u === "gram" || u === "grams") return { family: "g", factor: 1 };
@@ -182,14 +185,19 @@ export function parseIngredientString(raw: string): ParsedIngredient | null {
     const unitInfo = parseUnitToken(qtyUnitMatch[2]);
     const name = qtyUnitMatch[3].trim();
     if (Number.isFinite(rawQty) && rawQty > 0 && unitInfo && name) {
-      const qty = rawQty * unitInfo.factor * trailingMult;
+      let qty = rawQty * unitInfo.factor * trailingMult;
+      let family = unitInfo.family;
+      if ((family === "tsp" || family === "tbsp") && LIQUID_VOLUME_REGEX.test(name)) {
+        qty = qty * (family === "tbsp" ? 15 : 5);
+        family = "ml";
+      }
       const canonicalName = normaliseNameForKey(name);
       return {
         qty,
-        unitFamily: unitInfo.family,
+        unitFamily: family,
         canonicalName,
         displayName: name,
-        itemKey: `${canonicalName}|${unitInfo.family}`,
+        itemKey: `${canonicalName}|${family}`,
       };
     }
   }
@@ -328,7 +336,7 @@ export function consolidateShoppingList(
 ): ChecklistSection[] {
   const grouped = new Map<
     string,
-    { qty: number; unitFamily: UnitFamily; displayName: string; itemKey: string }
+    { qty: number; unitFamily: UnitFamily; canonicalName: string; displayName: string; itemKey: string }
   >();
 
   for (const raw of rawIngredients) {
@@ -349,9 +357,29 @@ export function consolidateShoppingList(
       grouped.set(parsed.itemKey, {
         qty: parsed.qty,
         unitFamily: parsed.unitFamily,
+        canonicalName: parsed.canonicalName,
         displayName: parsed.displayName,
         itemKey: parsed.itemKey,
       });
+    }
+  }
+
+  // Second pass: if a canonical ingredient appears under both 'ml' and 'tsp'/'tbsp', merge into 'ml'
+  const mlCanonicalNames = new Set<string>();
+  for (const entry of grouped.values()) {
+    if (entry.unitFamily === "ml") {
+      mlCanonicalNames.add(entry.canonicalName);
+    }
+  }
+  for (const [key, entry] of Array.from(grouped.entries())) {
+    if ((entry.unitFamily === "tsp" || entry.unitFamily === "tbsp") && mlCanonicalNames.has(entry.canonicalName)) {
+      const mlKey = `${entry.canonicalName}|ml`;
+      const mlTarget = grouped.get(mlKey);
+      if (mlTarget) {
+        const convertedMl = entry.qty * (entry.unitFamily === "tbsp" ? 15 : 5);
+        mlTarget.qty = Math.round(mlTarget.qty + convertedMl);
+        grouped.delete(key);
+      }
     }
   }
 
@@ -359,7 +387,8 @@ export function consolidateShoppingList(
   for (const aisle of UK_SUPERMARKET_AISLES) aisleBuckets.set(aisle, []);
 
   for (const entry of grouped.values()) {
-    const text = formatConsolidatedItemText(entry.qty, entry.unitFamily, entry.displayName);
+    const finalQty = entry.unitFamily === "ml" ? Math.round(entry.qty) : entry.qty;
+    const text = formatConsolidatedItemText(finalQty, entry.unitFamily, entry.displayName);
     const aisle = classifyUkSupermarketAisle(text);
     aisleBuckets.get(aisle)!.push({
       id: entry.itemKey,

@@ -89,7 +89,7 @@ Deno.serve(async (req: Request) => {
 
     const parsedDate = new Date(profile.deleted_at);
     const formattedDate = Number.isNaN(parsedDate.getTime())
-      ? "3 days from now"
+      ? "30 days from now"
       : parsedDate.toLocaleDateString("en-GB", {
           day: "numeric",
           month: "short",
@@ -100,12 +100,12 @@ Deno.serve(async (req: Request) => {
     const greeting = firstName ? `Hi ${escapeHtml(firstName)},` : "Hello,";
 
     const { html, text } = renderBrandedEmail({
-      preheader: "Your MacroStack account deletion has been scheduled (3-day grace window).",
+      preheader: "Your MacroStack account deletion has been scheduled (30-day grace window).",
       heading: "Account deletion scheduled",
       bodyHtml: `
         <p style="margin:0 0 12px 0;">${greeting}</p>
         <p style="margin:0 0 12px 0;">
-          Your MacroStack account has been scheduled for permanent deletion on <strong>${escapeHtml(formattedDate)}</strong> (following our 3-day grace window).
+          Your MacroStack account has been scheduled for permanent deletion on <strong>${escapeHtml(formattedDate)}</strong> (following our 30-day grace window).
         </p>
         <p style="margin:0 0 12px 0;">
           If you change your mind before then, simply sign back into MacroStack in the app or web portal and your scheduled deletion will be cancelled automatically.

@@ -29,7 +29,7 @@ Verified MacroStack Knowledge Base:
 11. Progress Photos & Privacy Controls (Health Sync & Privacy): Photos strip EXIF location metadata on-device before upload and default to Private — Just Me. Coach sharing and testimonial export are separate, revocable opt-in toggles.
 12. Health Sync & On-Device Storage (Health Sync & Privacy): Raw Health Connect and Apple Health records stay strictly on your device in local storage. Optional Coach Activity Summary sharing is off by default and revocable anytime.
 13. Biometric Privacy Lock (Health Sync & Privacy): Enable Biometric Unlock in Account & Security to require Face ID, Fingerprint, or your Device PIN when reopening MacroStack after inactivity.
-14. Managing subscriptions & account deletion (Billing & Account): Manage billing, invoices, or account enquiries at macrostack.co.uk. You can schedule account deletion (with a 3-day grace period) in Account & Security.`;
+14. Managing subscriptions & account deletion (Billing & Account): Manage billing, invoices, or account enquiries at macrostack.co.uk. You can schedule account deletion (with a 30-day grace period) in Account & Security.`;
 
 Deno.serve(async (req: Request) => {
   const corsHeaders = getCorsHeaders(req);

@@ -14,6 +14,8 @@ export interface WorkoutShareCardProps {
   workingSetsCount: number;
   totalVolumeKg: number;
   pbCount: number;
+  completedExercisesCount?: number;
+  totalExercisesCount?: number;
   estimatedKcal?: number | null;
   rpe?: number | null;
   cardTheme?: ShareCardTheme;
@@ -52,6 +54,8 @@ export function WorkoutShareCard({
   workingSetsCount,
   totalVolumeKg,
   pbCount,
+  completedExercisesCount,
+  totalExercisesCount,
   estimatedKcal,
   rpe,
   cardTheme = "dark",
@@ -105,10 +109,21 @@ export function WorkoutShareCard({
               <AppText style={[styles.label, { color: p.muted }]}>TOTAL VOLUME</AppText>
               <AppText style={[styles.val, { color: p.ink }]}>{Math.round(totalVolumeKg).toLocaleString("en-GB")} kg</AppText>
             </View>
-            <View style={[styles.box, { backgroundColor: p.surface, borderColor: p.border }]}>
-              <AppText style={[styles.label, { color: p.muted }]}>PERSONAL BESTS</AppText>
-              <AppText style={[styles.val, { color: pbCount > 0 ? p.emerald : p.ink }]}>{pbCount}</AppText>
-            </View>
+            {pbCount >= 1 ? (
+              <View style={[styles.box, { backgroundColor: p.surface, borderColor: p.border }]}>
+                <AppText style={[styles.label, { color: p.muted }]}>PERSONAL BESTS</AppText>
+                <AppText style={[styles.val, { color: p.emerald }]}>{pbCount}</AppText>
+              </View>
+            ) : (
+              <View style={[styles.box, { backgroundColor: p.surface, borderColor: p.border }]}>
+                <AppText style={[styles.label, { color: p.muted }]}>EXERCISES</AppText>
+                <AppText style={[styles.val, { color: p.ink }]}>
+                  {totalExercisesCount && totalExercisesCount > 0
+                    ? `${completedExercisesCount ?? 0} / ${totalExercisesCount}`
+                    : String(completedExercisesCount ?? 0)}
+                </AppText>
+              </View>
+            )}
           </>
         )}
       </View>

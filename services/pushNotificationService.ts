@@ -488,3 +488,59 @@ export async function syncWeeklyTasteCheckInReminder(params: {
     console.warn("[pushNotificationService] Weekly taste check-in sync skipped:", err);
   }
 }
+
+export const WORKOUT_REST_COMPLETE_NOTIF_ID = "workout_rest_complete";
+
+export async function cancelWorkoutRestNotification(): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    const Notifications = getNotificationsModule();
+    if (!Notifications || typeof Notifications.cancelScheduledNotificationAsync !== "function") {
+      return;
+    }
+    await Notifications.cancelScheduledNotificationAsync(WORKOUT_REST_COMPLETE_NOTIF_ID).catch(() => {});
+  } catch {
+    // Non-blocking
+  }
+}
+
+export async function scheduleWorkoutRestNotification(
+  seconds: number,
+  exerciseName: string
+): Promise<void> {
+  if (Platform.OS === "web") return;
+  try {
+    const Notifications = getNotificationsModule();
+    if (!Notifications || typeof Notifications.scheduleNotificationAsync !== "function") {
+      return;
+    }
+
+    await cancelWorkoutRestNotification();
+
+    // Strict opt-in: only schedule when OS permission is already granted; never cold-prompt
+    const { status } = await Notifications.getPermissionsAsync();
+    if (status !== "granted") return;
+
+    const clampedSeconds = Math.max(1, Math.round(seconds));
+    const safeExerciseName = (exerciseName || "your exercise").trim().slice(0, 60);
+    const timeIntervalTriggerType =
+      (Notifications as any).SchedulableTriggerInputTypes?.TIME_INTERVAL ?? "timeInterval";
+
+    await Notifications.scheduleNotificationAsync({
+      identifier: WORKOUT_REST_COMPLETE_NOTIF_ID,
+      content: {
+        title: "Rest Complete",
+        body: `Time for your next set of ${safeExerciseName}.`,
+        sound: true,
+        data: { route: "/workout/live?resume=1" },
+      },
+      trigger: {
+        type: timeIntervalTriggerType,
+        seconds: clampedSeconds,
+        repeats: false,
+      } as any,
+    });
+  } catch (err) {
+    console.warn("[pushNotificationService] Workout rest notification skipped:", err);
+  }
+}

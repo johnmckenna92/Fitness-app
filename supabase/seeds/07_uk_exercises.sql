@@ -1,5 +1,5 @@
 -- ==============================================================================
--- SEED 07: CURATED UK EXERCISE LIBRARY (155 EXERCISES)
+-- SEED 07: CURATED UK EXERCISE LIBRARY (150 EXERCISES)
 -- Idempotent upsert using partial unique index: ON CONFLICT (slug) WHERE slug IS NOT NULL
 -- ==============================================================================
 

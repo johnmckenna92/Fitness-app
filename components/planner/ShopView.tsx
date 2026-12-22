@@ -19,6 +19,8 @@ interface ShopViewProps {
   staples: string[];
   isLoading: boolean;
   hasPlannedMeals: boolean;
+  isStalePreviousWeek?: boolean;
+  onClearStaleWeek?: () => void;
   onToggleItem: (sectionIndex: number, itemId: string) => void;
   onAddStaple: (text: string) => void;
   onRemoveStaple: (text: string) => void;
@@ -31,6 +33,8 @@ export function ShopView({
   staples,
   isLoading,
   hasPlannedMeals,
+  isStalePreviousWeek = false,
+  onClearStaleWeek,
   onToggleItem,
   onAddStaple,
   onRemoveStaple,
@@ -127,6 +131,21 @@ export function ShopView({
             <Plus size={18} color={colors.primaryText} />
           </TouchableOpacity>
         </View>
+
+        {isStalePreviousWeek && sections.length > 0 && onClearStaleWeek ? (
+          <View style={[styles.staleBanner, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+            <AppText style={[styles.staleText, { color: colors.textSecondary }]}>
+              Items from a previous week · Your Weekly Plan for this week is empty.
+            </AppText>
+            <TouchableOpacity
+              onPress={onClearStaleWeek}
+              activeOpacity={0.8}
+              style={[styles.staleBtn, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}
+            >
+              <AppText style={[styles.staleBtnText, { color: colors.destructive }]}>Clear Old Items</AppText>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {staples.length > 0 && (
           <View style={styles.staplesWrap}>
@@ -294,6 +313,10 @@ const styles = StyleSheet.create({
   staplesWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   stapleChip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: 1, maxWidth: "100%" },
   stapleChipText: { fontFamily: FONT_FAMILY.medium, fontSize: 12, flexShrink: 1 },
+  staleBanner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, borderRadius: 11, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 8 },
+  staleText: { fontFamily: FONT_FAMILY.medium, fontSize: 12, flex: 1, lineHeight: 16 },
+  staleBtn: { borderRadius: 8, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6 },
+  staleBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 11.5 },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
   emptyBox: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 10 },
   emptyTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 16, marginTop: 4, textAlign: "center" },

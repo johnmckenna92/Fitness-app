@@ -13,6 +13,11 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { showAppAlert } from "../../components/CustomAlert";
+import { ExerciseThumbnail } from "../../components/training/ExerciseThumbnail";
+import {
+  ExerciseVisualModal,
+  type ExerciseVisualPreviewTarget,
+} from "../../components/training/ExerciseVisualModal";
 import { TrainingSkeleton } from "../../components/training/TrainingSkeleton";
 import { WorkoutShareModal } from "../../components/training/WorkoutShareModal";
 import { AppText } from "../../components/ui/AppText";
@@ -35,6 +40,7 @@ import { generateClientMutationId, getUkTodayIsoDate } from "../../services/offl
 import { getUnreadCount } from "../../services/notificationService";
 import {
   deleteStandaloneRoutine,
+  deleteWorkoutSession,
   fetchAccessibleExercisesForMobile,
   fetchUserTrainingOverview,
   isValidExternalFormUrl,
@@ -45,6 +51,21 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import type { Exercise, HydratedWorkoutProgramme } from "../../types/training";
 import { setIsIntentionalBackground } from "../_layout";
+
+function formatUkSessionDate(isoDate: string): string {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || "—";
+  const todayStr = getUkTodayIsoDate();
+  if (isoDate === todayStr) return "Today";
+
+  const [y, m, d] = todayStr.split("-").map(Number);
+  const yesterdayUtc = new Date(Date.UTC(y, m - 1, d - 1));
+  const yesterdayStr = yesterdayUtc.toISOString().slice(0, 10);
+  if (isoDate === yesterdayStr) return "Yesterday";
+
+  const [sy, sm, sd] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(sy, sm - 1, sd, 12, 0, 0));
+  return dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Europe/London" });
+}
 
 export default function TrainingHubScreen() {
   const insets = useSafeAreaInsets();
@@ -60,8 +81,29 @@ export default function TrainingHubScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedDayIdx, setSelectedDayIdx] = useState(0);
+  const [expandedExerciseIds, setExpandedExerciseIds] = useState<Record<string, boolean>>({});
+  const [visualPreview, setVisualPreview] = useState<ExerciseVisualPreviewTarget | null>(null);
   const [showCoachHistory, setShowCoachHistory] = useState(false);
   const [activeDraft, setActiveDraft] = useState<ActiveWorkoutDraft | null>(null);
+  const [selectedSession, setSelectedSession] = useState<{
+    id: string;
+    clientOfflineId: string | null;
+    isPendingSync: boolean;
+    isWearable: boolean;
+    title: string;
+    date: string;
+    dateLabel: string;
+    sessionType: string;
+    durationMinutes: number;
+    estimatedKcal: number | null;
+    rpe: number | null;
+    setsCount: number;
+    workingSetsCount: number;
+    totalVolumeKg: number;
+    pbCount: number;
+    exercisesCount: number;
+  } | null>(null);
+  const [deletingSession, setDeletingSession] = useState(false);
   const [wearableWorkouts, setWearableWorkouts] = useState<
     { id: string; title: string; date: string; durationMins: number; activeKcal: number | null }[]
   >([]);
@@ -87,6 +129,10 @@ export default function TrainingHubScreen() {
     estimatedKcal?: number | null;
     rpe?: number | null;
     setsCount?: number;
+    workingSetsCount?: number;
+    totalVolumeKg?: number;
+    pbCount?: number;
+    exercisesCount?: number;
   } | null>(null);
 
   // Standalone routine builder state
@@ -290,6 +336,7 @@ export default function TrainingHubScreen() {
   const unifiedRecentSessions = useMemo(() => {
     const cloudAndLocal = (overview?.recentSessions ?? []).map((s) => ({
       id: s.id,
+      clientOfflineId: s.client_offline_id ?? null,
       title: s.title,
       date: s.session_date,
       sessionType: s.session_type || "resistance",
@@ -299,6 +346,10 @@ export default function TrainingHubScreen() {
       isPendingSync: Boolean(s.is_pending_sync),
       isWearable: false,
       setsCount: s.sets_count ?? 0,
+      workingSetsCount: s.working_sets_count ?? s.sets_count ?? 0,
+      totalVolumeKg: s.total_volume_kg ?? 0,
+      pbCount: s.pb_count ?? 0,
+      exercisesCount: s.exercises_count ?? 0,
     }));
 
     const existingKeys = new Set(
@@ -308,6 +359,7 @@ export default function TrainingHubScreen() {
       .filter((w) => !existingKeys.has(`${w.date}:${w.title.toLowerCase().slice(0, 12)}`))
       .map((w) => ({
         id: w.id,
+        clientOfflineId: null,
         title: w.title,
         date: w.date,
         sessionType: "wearable",
@@ -317,6 +369,10 @@ export default function TrainingHubScreen() {
         isPendingSync: false,
         isWearable: true,
         setsCount: 0,
+        workingSetsCount: 0,
+        totalVolumeKg: 0,
+        pbCount: 0,
+        exercisesCount: 0,
       }));
 
     return [...cloudAndLocal, ...hcFiltered]
@@ -464,7 +520,7 @@ export default function TrainingHubScreen() {
             )}
 
             {selectedDay && (
-              <View style={{ gap: 10 }}>
+              <View style={{ gap: 8 }}>
                 {selectedDay.exercises.length === 0 ? (
                   <AppText style={{ color: colors.textMuted, fontSize: 13, paddingVertical: 12 }}>
                     No exercises prescribed for this day.
@@ -473,27 +529,58 @@ export default function TrainingHubScreen() {
                   selectedDay.exercises.map((item) => {
                     const cue = item.coach_cue_override || item.exercise?.coach_cue;
                     const formUrl = item.exercise?.external_form_url;
+                    const hasExtra = Boolean(cue || isValidExternalFormUrl(formUrl));
+                    const isExpanded = Boolean(expandedExerciseIds[item.id]);
                     return (
-                      <View
+                      <TouchableOpacity
                         key={item.id}
-                        style={[styles.exerciseRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                        activeOpacity={hasExtra ? 0.75 : 1}
+                        disabled={!hasExtra}
+                        onPress={() =>
+                          setExpandedExerciseIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                        }
+                        style={[styles.exerciseRowCompact, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
                       >
-                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                          <AppText style={[styles.exerciseName, { color: colors.text, flex: 1 }]}>
-                            {item.superset_group ? `${item.superset_group} · ` : ""}
-                            {item.exercise?.name || "Exercise"}
-                          </AppText>
-                          <AppText style={[styles.exerciseMeta, { color: colors.primaryText, fontVariant: ["tabular-nums"] }]}>
-                            {item.target_sets}×{item.rep_range_min}–{item.rep_range_max} · {item.rest_seconds}s
-                          </AppText>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+                          <ExerciseThumbnail
+                            uri={item.exercise?.image_url}
+                            size="sm"
+                            alt={item.exercise?.name || "Exercise"}
+                            onPress={() =>
+                              setVisualPreview({
+                                name: item.exercise?.name || "Exercise",
+                                primaryMuscle: item.exercise?.primary_muscle,
+                                equipment: item.exercise?.equipment,
+                                imageUrl: item.exercise?.image_url,
+                                coachCue: cue,
+                                externalFormUrl: formUrl,
+                              })
+                            }
+                          />
+                          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                            <AppText numberOfLines={1} style={[styles.exerciseName, { color: colors.text }]}>
+                              {item.superset_group ? `${item.superset_group} · ` : ""}
+                              {item.exercise?.name || "Exercise"}
+                            </AppText>
+                            <AppText style={[styles.exerciseMeta, { color: colors.primaryText, fontVariant: ["tabular-nums"] }]}>
+                              {item.target_sets}×{item.rep_range_min}–{item.rep_range_max} · {item.rest_seconds}s
+                            </AppText>
+                          </View>
+                          {hasExtra ? (
+                            <Ionicons
+                              name={isExpanded ? "chevron-up" : "chevron-down"}
+                              size={16}
+                              color={colors.textMuted}
+                            />
+                          ) : null}
                         </View>
-                        {cue ? (
-                          <AppText style={[styles.exerciseCue, { color: colors.textSecondary }]}>{cue}</AppText>
+                        {isExpanded && cue ? (
+                          <AppText style={[styles.exerciseCue, { color: colors.textSecondary, marginTop: 8 }]}>{cue}</AppText>
                         ) : null}
-                        {isValidExternalFormUrl(formUrl) && (
+                        {isExpanded && isValidExternalFormUrl(formUrl) && (
                           <TouchableOpacity
                             onPress={() => void handleOpenFormVideo(formUrl)}
-                            style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 }}
+                            style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 6 }}
                           >
                             <Ionicons name="play-circle-outline" size={14} color={colors.primary} />
                             <AppText style={{ fontSize: 12, fontFamily: FONT_FAMILY.semibold, color: colors.primaryText }}>
@@ -501,7 +588,7 @@ export default function TrainingHubScreen() {
                             </AppText>
                           </TouchableOpacity>
                         )}
-                      </View>
+                      </TouchableOpacity>
                     );
                   })
                 )}
@@ -624,20 +711,29 @@ export default function TrainingHubScreen() {
                     key={sess.id}
                     activeOpacity={0.8}
                     onPress={() =>
-                      setShareSession({
+                      setSelectedSession({
+                        id: sess.id,
+                        clientOfflineId: sess.clientOfflineId,
+                        isPendingSync: sess.isPendingSync,
+                        isWearable: sess.isWearable,
                         title: sess.title,
-                        dateLabel: sess.date,
+                        date: sess.date,
+                        dateLabel: formatUkSessionDate(sess.date),
                         sessionType: sess.sessionType,
                         durationMinutes: sess.durationMinutes || 45,
                         estimatedKcal: sess.estimatedKcal,
                         rpe: sess.rpe,
                         setsCount: sess.setsCount,
+                        workingSetsCount: sess.workingSetsCount,
+                        totalVolumeKg: sess.totalVolumeKg,
+                        pbCount: sess.pbCount,
+                        exercisesCount: sess.exercisesCount,
                       })
                     }
                     style={[styles.exerciseRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
                   >
                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                      <AppText style={{ fontFamily: FONT_FAMILY.bold, fontSize: 13.5, color: colors.text, flex: 1 }}>
+                      <AppText numberOfLines={1} style={{ fontFamily: FONT_FAMILY.bold, fontSize: 13.5, color: colors.text, flex: 1 }}>
                         {sess.title}
                       </AppText>
                       <View style={[styles.badge, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder, marginBottom: 0 }]}>
@@ -647,12 +743,16 @@ export default function TrainingHubScreen() {
                     <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                       <AppText style={{ fontSize: 12, color: colors.textSecondary, fontVariant: ["tabular-nums"] }}>
                         {sess.durationMinutes > 0 ? `${sess.durationMinutes} min` : "Logged"}
+                        {sess.sessionType === "resistance" && sess.workingSetsCount > 0 ? ` · ${sess.workingSetsCount} sets` : ""}
+                        {sess.sessionType === "resistance" && sess.workingSetsCount > 0 && sess.totalVolumeKg > 0
+                          ? ` · ${Math.round(sess.totalVolumeKg).toLocaleString("en-GB")} kg`
+                          : ""}
                         {sess.estimatedKcal ? ` · ${sess.estimatedKcal} kcal` : ""}
                         {sess.rpe ? ` · RPE ${sess.rpe.toFixed(1)}` : ""}
                         {sess.isPendingSync ? " · Saved on device" : ""}
                       </AppText>
                       <AppText style={{ fontSize: 12, color: colors.textMuted, fontVariant: ["tabular-nums"] }}>
-                        {sess.date}
+                        {formatUkSessionDate(sess.date)}
                       </AppText>
                     </View>
                   </TouchableOpacity>
@@ -725,7 +825,7 @@ export default function TrainingHubScreen() {
                 placeholderTextColor={colors.textMuted}
                 style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text, marginBottom: 8 }]}
               />
-              <ScrollView nestedScrollEnabled style={{ maxHeight: 180 }}>
+              <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }}>
                 {filteredExercises.slice(0, 40).map((ex) => (
                   <TouchableOpacity
                     key={ex.id}
@@ -746,10 +846,13 @@ export default function TrainingHubScreen() {
                       setShowPicker(false);
                       setExerciseSearch("");
                     }}
-                    style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle }}
                   >
-                    <AppText style={{ fontSize: 13, fontFamily: FONT_FAMILY.semibold, color: colors.text }}>{ex.name}</AppText>
-                    <AppText style={{ fontSize: 11, color: colors.textMuted }}>{ex.primary_muscle} · {ex.equipment}</AppText>
+                    <ExerciseThumbnail uri={ex.image_url} size="sm" alt={ex.name} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <AppText numberOfLines={1} style={{ fontSize: 13.5, fontFamily: FONT_FAMILY.semibold, color: colors.text }}>{ex.name}</AppText>
+                      <AppText numberOfLines={1} style={{ fontSize: 11.5, color: colors.textMuted, textTransform: "capitalize" }}>{ex.primary_muscle} · {ex.equipment}</AppText>
+                    </View>
                   </TouchableOpacity>
                 ))}
               </ScrollView>
@@ -765,10 +868,16 @@ export default function TrainingHubScreen() {
               {(routineDays[activeBuilderDayIdx]?.exercises || []).map((ex, eIdx) => {
                 const match = exerciseLibrary.find((item) => item.id === ex.exercise_id);
                 return (
-                  <View key={`${ex.exercise_id}-${eIdx}`} style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6 }}>
-                    <AppText style={{ fontSize: 13, color: colors.text, flex: 1 }}>
-                      {match?.name || "Exercise"} ({ex.target_sets}×{ex.rep_range_min}–{ex.rep_range_max})
-                    </AppText>
+                  <View key={`${ex.exercise_id}-${eIdx}`} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 6 }}>
+                    <ExerciseThumbnail uri={match?.image_url} size="sm" alt={match?.name || "Exercise"} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <AppText numberOfLines={1} style={{ fontSize: 13.5, fontFamily: FONT_FAMILY.semibold, color: colors.text }}>
+                        {match?.name || "Exercise"}
+                      </AppText>
+                      <AppText style={{ fontSize: 11.5, color: colors.textMuted, fontVariant: ["tabular-nums"] }}>
+                        {ex.target_sets}×{ex.rep_range_min}–{ex.rep_range_max}
+                      </AppText>
+                    </View>
                     <TouchableOpacity
                       onPress={() =>
                         setRoutineDays((prev) =>
@@ -798,14 +907,14 @@ export default function TrainingHubScreen() {
       </BottomSheetModal>
 
       <BottomSheetModal visible={classModalOpen} onClose={() => setClassModalOpen(false)}>
-        <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
+        <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder, paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
           <View style={styles.sheetHeader}>
             <AppText style={[styles.sectionTitle, { color: colors.text }]}>Log Class / Conditioning</AppText>
             <TouchableOpacity onPress={() => setClassModalOpen(false)}>
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginBottom: 10 }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 12 }}>
             {CONDITIONING_PRESETS.map((preset: ConditioningPreset) => {
               const active = classTitle === preset.title;
               return (
@@ -831,43 +940,54 @@ export default function TrainingHubScreen() {
               );
             })}
           </ScrollView>
+          <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>CLASS / ACTIVITY</AppText>
           <TextInput
             value={classTitle}
             onChangeText={setClassTitle}
             maxLength={60}
             placeholder="Session title"
             placeholderTextColor={colors.textMuted}
-            style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text, marginBottom: 10 }]}
+            style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text, marginBottom: 12 }]}
           />
-          <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
-            <TextInput
-              value={classDurationMins}
-              onChangeText={setClassDurationMins}
-              keyboardType="number-pad"
-              maxLength={3}
-              placeholder="Mins (45)"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
-            />
-            <TextInput
-              value={classKcal}
-              onChangeText={setClassKcal}
-              keyboardType="number-pad"
-              maxLength={4}
-              placeholder="Est. kcal (opt)"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
-            />
-            <TextInput
-              value={classRpe}
-              onChangeText={setClassRpe}
-              keyboardType="decimal-pad"
-              maxLength={4}
-              placeholder="RPE 1-10"
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
-            />
+          <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>DURATION (MIN)</AppText>
+              <TextInput
+                value={classDurationMins}
+                onChangeText={setClassDurationMins}
+                keyboardType="number-pad"
+                maxLength={3}
+                placeholder="45"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>EST. KCAL (OPT)</AppText>
+              <TextInput
+                value={classKcal}
+                onChangeText={setClassKcal}
+                keyboardType="number-pad"
+                maxLength={4}
+                placeholder="—"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>RPE (1–10)</AppText>
+              <TextInput
+                value={classRpe}
+                onChangeText={setClassRpe}
+                keyboardType="decimal-pad"
+                maxLength={4}
+                placeholder="—"
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
+              />
+            </View>
           </View>
+          <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>NOTES (OPT)</AppText>
           <TextInput
             value={classNotes}
             onChangeText={setClassNotes}
@@ -896,13 +1016,115 @@ export default function TrainingHubScreen() {
           sessionDateLabel={shareSession.dateLabel}
           sessionType={shareSession.sessionType}
           durationMinutes={shareSession.durationMinutes}
-          workingSetsCount={shareSession.setsCount ?? 0}
-          totalVolumeKg={0}
-          pbCount={0}
+          workingSetsCount={shareSession.workingSetsCount ?? shareSession.setsCount ?? 0}
+          totalVolumeKg={shareSession.totalVolumeKg ?? 0}
+          pbCount={shareSession.pbCount ?? 0}
+          completedExercisesCount={shareSession.exercisesCount ?? 0}
           estimatedKcal={shareSession.estimatedKcal}
           rpe={shareSession.rpe}
         />
       ) : null}
+
+      <BottomSheetModal visible={Boolean(selectedSession)} onClose={() => setSelectedSession(null)}>
+        {selectedSession ? (
+          <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder, paddingBottom: Math.max(insets.bottom, 16) + 8, gap: 12 }]}>
+            <View style={[styles.sheetHeader, { marginBottom: 0 }]}>
+              <View style={{ flex: 1 }}>
+                <AppText style={[styles.headerSubtitle, { color: colors.primaryText }]}>
+                  {selectedSession.dateLabel.toUpperCase()}
+                </AppText>
+                <AppText numberOfLines={1} style={[styles.sectionTitle, { color: colors.text, fontSize: 17 }]}>
+                  {selectedSession.title}
+                </AppText>
+              </View>
+              <TouchableOpacity onPress={() => setSelectedSession(null)}>
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+            <AppText style={{ fontSize: 13, color: colors.textSecondary, fontVariant: ["tabular-nums"] }}>
+              {selectedSession.durationMinutes > 0 ? `${selectedSession.durationMinutes} min` : "Logged"}
+              {selectedSession.sessionType === "resistance" && selectedSession.workingSetsCount > 0 ? ` · ${selectedSession.workingSetsCount} sets` : ""}
+              {selectedSession.sessionType === "resistance" && selectedSession.workingSetsCount > 0 && selectedSession.totalVolumeKg > 0
+                ? ` · ${Math.round(selectedSession.totalVolumeKg).toLocaleString("en-GB")} kg`
+                : ""}
+              {selectedSession.estimatedKcal ? ` · ${selectedSession.estimatedKcal} kcal` : ""}
+              {selectedSession.rpe ? ` · RPE ${selectedSession.rpe.toFixed(1)}` : ""}
+            </AppText>
+            <TouchableOpacity
+              onPress={() => {
+                const target = selectedSession;
+                setSelectedSession(null);
+                setShareSession({
+                  title: target.title,
+                  dateLabel: target.dateLabel,
+                  sessionType: target.sessionType,
+                  durationMinutes: target.durationMinutes,
+                  estimatedKcal: target.estimatedKcal,
+                  rpe: target.rpe,
+                  setsCount: target.setsCount,
+                  workingSetsCount: target.workingSetsCount,
+                  totalVolumeKg: target.totalVolumeKg,
+                  pbCount: target.pbCount,
+                  exercisesCount: target.exercisesCount,
+                });
+              }}
+              style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+            >
+              <Ionicons name="share-social-outline" size={16} color={colors.onPrimary} />
+              <AppText style={[styles.primaryBtnText, { color: colors.onPrimary }]}>Share Workout</AppText>
+            </TouchableOpacity>
+            {!selectedSession.isWearable ? (
+              <TouchableOpacity
+                disabled={deletingSession}
+                onPress={() => {
+                  const target = selectedSession;
+                  showAppAlert("Delete Session", `Remove "${target.title}" from your session history?`, [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Delete",
+                      style: "destructive",
+                      onPress: () => {
+                        void (async () => {
+                          if (!userId) return;
+                          setDeletingSession(true);
+                          try {
+                            await deleteWorkoutSession({
+                              userId,
+                              sessionId: target.id,
+                              clientOfflineId: target.clientOfflineId,
+                              isPendingSync: target.isPendingSync,
+                            });
+                            setSelectedSession(null);
+                            triggerSaveTick();
+                            await loadData();
+                          } catch (err: any) {
+                            setErrorMsg(err?.message || "Could not delete workout session.");
+                          } finally {
+                            setDeletingSession(false);
+                          }
+                        })();
+                      },
+                    },
+                  ]);
+                }}
+                style={[styles.secondaryBtn, { borderColor: colors.borderSubtle, backgroundColor: colors.destructiveBg, alignItems: "center" }]}
+              >
+                <AppText style={{ fontSize: 13.5, fontFamily: FONT_FAMILY.bold, color: colors.destructive }}>
+                  {deletingSession ? "Deleting..." : "Delete Session"}
+                </AppText>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : (
+          <View />
+        )}
+      </BottomSheetModal>
+
+      <ExerciseVisualModal
+        visible={Boolean(visualPreview)}
+        exercise={visualPreview}
+        onClose={() => setVisualPreview(null)}
+      />
     </View>
   );
 }
@@ -921,9 +1143,11 @@ const styles = StyleSheet.create({
   dayChip: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 7 },
   dayChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12.5 },
   exerciseRow: { borderRadius: 12, borderWidth: 1, padding: 12, gap: 4 },
-  exerciseName: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
-  exerciseMeta: { fontFamily: FONT_FAMILY.bold, fontSize: 12.5 },
+  exerciseRowCompact: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, minHeight: 68, justifyContent: "center" },
+  exerciseName: { fontFamily: FONT_FAMILY.bold, fontSize: 13.5 },
+  exerciseMeta: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   exerciseCue: { fontSize: 12, lineHeight: 17 },
+  fieldLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6, marginBottom: 4 },
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, height: 46, borderRadius: 12, paddingHorizontal: 16 },
   primaryBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
   secondaryBtn: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 8 },
@@ -934,5 +1158,5 @@ const styles = StyleSheet.create({
   banner: { borderRadius: 12, borderWidth: 1, padding: 12 },
   sheet: { borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, padding: 20 },
   sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
-  input: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
+  input: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, textAlignVertical: "center", includeFontPadding: false },
 });

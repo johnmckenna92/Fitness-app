@@ -18,7 +18,7 @@
  *    (which frees the trainer's license seat).
  * 
  * 4. ACCOUNT DELETION:
- *    Immediate hard-deletes or soft-deletes are forbidden. Account deletion MUST trigger a 3-day
+ *    Immediate hard-deletes or soft-deletes are forbidden. Account deletion MUST trigger a 30-day
  *    scheduled soft-delete (`account_status: "pending_deletion"` with a `deleted_at` timestamp).
  * ==============================================================================
  */

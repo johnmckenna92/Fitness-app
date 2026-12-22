@@ -54,7 +54,12 @@ Deno.serve(async (req: Request) => {
     }
 
     const action = typeof payload.action === "string" ? payload.action.trim() : "";
-    if (action !== "create_portal_session" && action !== "list_invoices") {
+    if (
+      action !== "create_portal_session" &&
+      action !== "list_invoices" &&
+      action !== "pause_subscriptions_for_deletion" &&
+      action !== "resume_subscriptions_on_reactivation"
+    ) {
       return jsonResponse({ error: "Invalid action" }, 400);
     }
 
@@ -64,7 +69,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: profile, error: profileError } = await adminDb
       .from("profiles")
-      .select("stripe_customer_id, is_banned")
+      .select("stripe_customer_id, is_banned, account_status")
       .eq("id", user.id)
       .maybeSingle();
 
@@ -111,6 +116,69 @@ Deno.serve(async (req: Request) => {
       }
 
       return jsonResponse({ portal_url: session.url }, 200);
+    }
+
+    if (action === "pause_subscriptions_for_deletion") {
+      if (profile?.account_status !== "pending_deletion") {
+        return jsonResponse({ error: "Account deletion is not currently scheduled." }, 409);
+      }
+      if (!customerId) {
+        return jsonResponse({ paused: 0 }, 200);
+      }
+      const subs = await stripe.subscriptions.list({
+        customer: customerId,
+        status: "all",
+        limit: 100,
+      });
+      let paused = 0;
+      for (const sub of subs.data) {
+        if (
+          (sub.status === "active" || sub.status === "trialing") &&
+          !sub.cancel_at_period_end
+        ) {
+          await stripe.subscriptions.update(sub.id, {
+            cancel_at_period_end: true,
+            metadata: {
+              ...(sub.metadata ?? {}),
+              paused_for_account_deletion: "true",
+            },
+          });
+          paused += 1;
+        }
+      }
+      return jsonResponse({ paused }, 200);
+    }
+
+    if (action === "resume_subscriptions_on_reactivation") {
+      if (profile?.account_status !== "active") {
+        return jsonResponse({ error: "Account is not currently active." }, 409);
+      }
+      if (!customerId) {
+        return jsonResponse({ resumed: 0 }, 200);
+      }
+      const subs = await stripe.subscriptions.list({
+        customer: customerId,
+        status: "all",
+        limit: 100,
+      });
+      let resumed = 0;
+      for (const sub of subs.data) {
+        if (
+          (sub.status === "active" || sub.status === "trialing") &&
+          sub.cancel_at_period_end === true &&
+          sub.metadata?.paused_for_account_deletion === "true"
+        ) {
+          await stripe.subscriptions.update(sub.id, {
+            cancel_at_period_end: false,
+            metadata: {
+              ...(sub.metadata ?? {}),
+              paused_for_account_deletion: "",
+            },
+          });
+          resumed += 1;
+        }
+      }
+      return jsonResponse({ resumed }, 200);
     }
 
     // action === "list_invoices"

@@ -21,8 +21,27 @@ export const SHOPPING_OPT_HASH_STORAGE_PREFIX = "@shopping_list_opt_hash_v1_";
 export const ACTIVE_SHOP_STAPLES_PREFIX = "@active_shop_staples_";
 export const SHOPPING_HISTORY_STORAGE_PREFIX = "@shopping_list_history_v1_";
 export const SHOPPING_CLEARED_SIG_PREFIX = "@shopping_list_cleared_sig_";
+export const SHOPPING_WEEK_START_PREFIX = "@shopping_list_week_start_";
 
 let pendingCloudSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+export async function getShopWeekStartDate(userId?: string): Promise<string | null> {
+  if (!userId) return null;
+  try {
+    return await AsyncStorage.getItem(`${SHOPPING_WEEK_START_PREFIX}${userId}`);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveShopWeekStartDate(weekStartDate: string, userId?: string): Promise<void> {
+  if (!userId || !weekStartDate) return;
+  try {
+    await AsyncStorage.setItem(`${SHOPPING_WEEK_START_PREFIX}${userId}`, weekStartDate);
+  } catch {
+    // Non-blocking
+  }
+}
 
 export function cancelPendingShoppingListSync(): void {
   if (pendingCloudSyncTimer) {

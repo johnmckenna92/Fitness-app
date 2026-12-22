@@ -5,6 +5,7 @@ import { Image } from "expo-image";
 import { router, useFocusEffect, useLocalSearchParams, useNavigation } from "expo-router";
 import { Check, RefreshCw, Trash2 } from "lucide-react-native";
 import { triggerHaptic } from "../../utils/haptics";
+import { sanitiseUkServingLabel } from "../../utils/servingSanitiser";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -692,11 +693,23 @@ export default function LogFoodScreen({
         }
 
         const rawServings = food.servings?.serving;
-        const servingsArray: FatSecretServing[] = Array.isArray(rawServings)
+        const servingsList: FatSecretServing[] = Array.isArray(rawServings)
           ? rawServings
           : rawServings
             ? [rawServings]
             : [];
+        const servingsArray: FatSecretServing[] = servingsList.map((srv) => {
+          const srvUnit = srv.metric_serving_unit === "ml" ? "ml" : "g";
+          return {
+            ...srv,
+            serving_description: srv.serving_description
+              ? sanitiseUkServingLabel(srv.serving_description, srv.metric_serving_amount, srvUnit)
+              : srv.serving_description,
+            measurement_description: srv.measurement_description
+              ? sanitiseUkServingLabel(srv.measurement_description, srv.metric_serving_amount, srvUnit)
+              : srv.measurement_description,
+          };
+        });
         const primaryServing =
           servingsArray.length > 0 ? servingsArray[0] : null;
         const unitFromServing =
@@ -1924,7 +1937,12 @@ export default function LogFoodScreen({
                           srv.serving_description ||
                           srv.measurement_description ||
                           `${formatMetricAmount(srv.metric_serving_amount || 100)}${unitLabel}`;
-                        const label = formatMetricAmount(rawLabel);
+                        const sanitisedLabel = sanitiseUkServingLabel(
+                          rawLabel,
+                          srv.metric_serving_amount || selectedFood.baseGrams || 100,
+                          unitLabel
+                        );
+                        const label = formatMetricAmount(sanitisedLabel);
                         const srvCals = Math.round(Number(srv.calories) || 0);
                         const srvProt = Number(srv.protein) || 0;
 

@@ -4,6 +4,7 @@ import React from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
+import { ActiveWorkoutBar } from "../../components/training/ActiveWorkoutBar";
 import { AppText } from "../../components/ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
@@ -92,7 +93,9 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab }: ExpoTabBar
     : undefined;
 
   return (
-    <View style={styles.tabBarOuter} pointerEvents="box-none">
+    <View style={{ backgroundColor: "transparent" }} pointerEvents="box-none">
+      <ActiveWorkoutBar />
+      <View style={styles.tabBarOuter} pointerEvents="box-none">
       <View
         style={[
           styles.tabBar,
@@ -181,6 +184,7 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab }: ExpoTabBar
           </View>
         </TouchableOpacity>
       ) : null}
+      </View>
     </View>
   );
 }

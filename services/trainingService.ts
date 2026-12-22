@@ -9,7 +9,11 @@ import {
   WorkoutProgrammeExercise,
   WorkoutSessionSummary,
 } from '../types/training';
-import { getLocalCompletedWorkouts, saveLocalCompletedWorkouts } from './localWorkoutStore';
+import {
+  getLocalCompletedWorkouts,
+  removeLocalCompletedWorkout,
+  saveLocalCompletedWorkouts,
+} from './localWorkoutStore';
 import { getOfflineReadCache, setOfflineReadCache } from './offlineStore';
 import { isNetworkOrTimeoutError } from './offlineSyncEngine';
 
@@ -142,8 +146,88 @@ export async function fetchUserTrainingOverview(
       ? coachAssigned.filter((p) => p.id !== activeCoachProgramme?.id)
       : coachAssigned;
 
-    const cloudSessions = (sessionRows || []) as WorkoutSessionSummary[];
+    const rawCloudSessions = (sessionRows || []) as WorkoutSessionSummary[];
     const localSessions = await getLocalCompletedWorkouts(userId);
+    const localById = new Map<string, WorkoutSessionSummary>();
+    for (const ls of localSessions) {
+      if (ls.id) localById.set(ls.id, ls);
+      if (ls.client_offline_id) localById.set(ls.client_offline_id, ls);
+    }
+
+    const statsBySessionId = new Map<
+      string,
+      { workingSets: number; totalVolumeKg: number; pbCount: number; exerciseIds: Set<string>; totalCompleted: number }
+    >();
+
+    if (rawCloudSessions.length > 0) {
+      try {
+        const sessionIds = rawCloudSessions.map((s) => s.id);
+        const { data: setRows, error: setsErr } = await (supabase as any)
+          .from('workout_session_sets')
+          .select('session_id, exercise_id, set_type, weight_kg, reps, is_pb')
+          .eq('user_id', userId)
+          .in('session_id', sessionIds)
+          .eq('is_completed', true);
+
+        if (!setsErr && Array.isArray(setRows)) {
+          for (const row of setRows) {
+            const sid = row.session_id as string;
+            if (!sid) continue;
+            let agg = statsBySessionId.get(sid);
+            if (!agg) {
+              agg = {
+                workingSets: 0,
+                totalVolumeKg: 0,
+                pbCount: 0,
+                exerciseIds: new Set<string>(),
+                totalCompleted: 0,
+              };
+              statsBySessionId.set(sid, agg);
+            }
+            agg.totalCompleted += 1;
+            if (row.exercise_id) agg.exerciseIds.add(String(row.exercise_id));
+            if (row.is_pb) agg.pbCount += 1;
+            if (row.set_type === 'warmup') continue;
+            agg.workingSets += 1;
+            const rawW = row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : 0;
+            const rawR = row.reps !== null && row.reps !== undefined ? Number(row.reps) : 0;
+            const w = Number.isFinite(rawW) ? Math.max(0, Math.min(1000, Math.round(rawW * 100) / 100)) : 0;
+            const r = Number.isFinite(rawR) ? Math.max(0, Math.min(500, Math.round(rawR))) : 0;
+            if (w > 0 && r > 0) {
+              agg.totalVolumeKg += w * r;
+            }
+          }
+        }
+      } catch {
+        // Secondary set-stats query failure falls back gracefully to cached local counts
+      }
+    }
+
+    const cloudSessions = rawCloudSessions.map((s) => {
+      const agg = statsBySessionId.get(s.id);
+      if (agg) {
+        return {
+          ...s,
+          sets_count: agg.totalCompleted,
+          working_sets_count: agg.workingSets,
+          total_volume_kg: Math.round(agg.totalVolumeKg),
+          pb_count: agg.pbCount,
+          exercises_count: agg.exerciseIds.size,
+        };
+      }
+      const fallback = localById.get(s.id) || (s.client_offline_id ? localById.get(s.client_offline_id) : undefined);
+      if (fallback) {
+        return {
+          ...s,
+          sets_count: fallback.sets_count,
+          working_sets_count: fallback.working_sets_count,
+          total_volume_kg: fallback.total_volume_kg,
+          pb_count: fallback.pb_count,
+          exercises_count: fallback.exercises_count,
+        };
+      }
+      return s;
+    });
     const cloudOfflineIds = new Set(
       cloudSessions.map((s) => s.client_offline_id).filter(Boolean)
     );
@@ -318,4 +402,28 @@ export async function deleteStandaloneRoutine(userId: string, programmeId: strin
     .is('trainer_id', null);
 
   if (error) throw new Error('Could not delete routine.');
+}
+
+export async function deleteWorkoutSession(params: {
+  userId: string;
+  sessionId: string;
+  clientOfflineId?: string | null;
+  isPendingSync?: boolean;
+}): Promise<void> {
+  const { userId, sessionId, clientOfflineId, isPendingSync } = params;
+  if (!userId || !sessionId) return;
+
+  const isLocalOnly = Boolean(isPendingSync && (!sessionId || sessionId === clientOfflineId));
+  if (!isLocalOnly) {
+    const { error } = await (supabase as any)
+      .from('workout_sessions')
+      .delete()
+      .eq('id', sessionId)
+      .eq('user_id', userId);
+    if (error) {
+      throw new Error('Could not delete workout session. Check your connection and try again.');
+    }
+  }
+
+  await removeLocalCompletedWorkout(userId, { sessionId, clientOfflineId });
 }

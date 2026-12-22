@@ -23,7 +23,7 @@ const BIOMETRICS_STORAGE_KEY = "@app_prefs_biometrics_enabled";
 export default function AccountSecurityScreen() {
   const router = useRouter();
   const { session, profile, refreshProfile, signOut } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [isDeleting, setIsDeleting] = useState(false);
   const [isCancellingDeletion, setIsCancellingDeletion] = useState(false);
   const [isSendingReset, setIsSendingReset] = useState(false);
@@ -75,7 +75,7 @@ export default function AccountSecurityScreen() {
     setSecurityError(null);
     showAppAlert(
       "Schedule Account Deletion",
-      "Your account will be scheduled for permanent deletion in 3 days. You can cancel by signing back in before then.",
+      "Your account will be scheduled for permanent deletion in 30 days. You can cancel by signing back in before then.",
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -90,12 +90,15 @@ export default function AccountSecurityScreen() {
 
               if (error) throw error;
 
-              // Non-blocking security confirmation email while session is still active
-              void supabase.functions
-                .invoke("send-security-email", {
+              // Non-blocking security confirmation email & Day-0 Stripe pause while session is still active
+              await Promise.allSettled([
+                supabase.functions.invoke("send-security-email", {
                   body: { event: "account_deletion_scheduled" },
-                })
-                .catch(() => {});
+                }),
+                supabase.functions.invoke("stripe-portal", {
+                  body: { action: "pause_subscriptions_for_deletion" },
+                }),
+              ]);
 
               await signOut();
               router.replace("/(auth)/login");
@@ -118,6 +121,11 @@ export default function AccountSecurityScreen() {
       setIsCancellingDeletion(true);
       const { error } = await (supabase as any).rpc("cancel_account_deletion");
       if (error) throw error;
+      void supabase.functions
+        .invoke("stripe-portal", {
+          body: { action: "resume_subscriptions_on_reactivation" },
+        })
+        .catch(() => {});
       await refreshProfile();
       triggerSaveTick();
     } catch (err: any) {
@@ -182,8 +190,8 @@ export default function AccountSecurityScreen() {
             <Switch
               value={biometricsEnabled}
               onValueChange={handleToggleBiometrics}
-              trackColor={{ false: isDark ? "#262626" : "#cbd5e1", true: colors.primary }}
-              thumbColor={biometricsEnabled ? "#ffffff" : "#64748b"}
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={biometricsEnabled ? colors.onPrimary : colors.textMuted}
             />
           </View>
         </View>
@@ -268,7 +276,7 @@ export default function AccountSecurityScreen() {
               <AppText style={[styles.dangerSub, { color: colors.textSecondary }]}>
                 {formattedDeletionDate
                   ? `Your account is scheduled for permanent deletion on ${formattedDeletionDate}. Cancel below to keep your account active.`
-                  : "Your account is scheduled for permanent deletion within 3 days. Cancel below to keep your account active."}
+                  : "Your account is scheduled for permanent deletion within 30 days. Cancel below to keep your account active."}
               </AppText>
               {securityError ? (
                 <AppText style={{ color: colors.destructive, fontSize: 12.5, lineHeight: 17 }}>
@@ -293,7 +301,7 @@ export default function AccountSecurityScreen() {
           ) : (
             <>
               <AppText style={[styles.dangerSub, { color: colors.textSecondary }]}>
-                Deleting your account starts a 3-day grace period before permanent removal. You can cancel at any time by signing back in before the grace period ends. If you subscribe via Google Play, please cancel your subscription separately in the Google Play Store.
+                Deleting your account starts a 30-day grace period before permanent removal. You can cancel at any time by signing back in before the grace period ends. If you subscribe via Google Play, please cancel your subscription separately in the Google Play Store.
               </AppText>
               {securityError ? (
                 <AppText style={{ color: colors.destructive, fontSize: 12.5, lineHeight: 17 }}>

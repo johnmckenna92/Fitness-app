@@ -342,6 +342,73 @@ function mapCofidRowToFood(row: any) {
   };
 }
 
+const ALLOWED_UK_SERVING_WORDS = new Set([
+  "bar", "bars",
+  "slice", "slices",
+  "pot", "pots",
+  "pack", "packs",
+  "packet", "packets",
+  "pouch", "pouches",
+  "sachet", "sachets",
+  "bag", "bags",
+  "bottle", "bottles",
+  "can", "cans",
+  "tin", "tins",
+  "scoop", "scoops",
+  "biscuit", "biscuits",
+  "piece", "pieces",
+  "egg", "eggs",
+  "wrap", "wraps",
+  "roll", "rolls",
+  "bun", "buns",
+  "burger", "burgers",
+  "fillet", "fillets",
+  "rasher", "rashers",
+  "sausage", "sausages",
+  "tablet", "tablets",
+  "capsule", "capsules",
+  "cup", "cups",
+  "glass", "glasses",
+  "bowl", "bowls",
+  "handful", "handfuls",
+  "tbsp",
+  "tsp",
+  "serving", "servings",
+  "portion", "portions",
+  "small",
+  "medium",
+  "large",
+  "half",
+  "whole",
+  "g",
+  "kg",
+  "ml",
+  "l",
+  "litre", "litres",
+  "oz",
+  "fl",
+  "per",
+  "of",
+  "approx",
+  "about",
+  "each",
+]);
+
+function sanitiseUkServingLabel(
+  raw: string | null | undefined,
+  amount: number,
+  unit: "g" | "ml"
+): string {
+  const trimmed = typeof raw === "string" ? raw.replace(/\s+/g, " ").trim() : "";
+  const cleanAmount = Number.isFinite(amount) && amount > 0 ? Math.round(amount * 10) / 10 : 0;
+  const fallback = cleanAmount > 0 ? `1 serving (${cleanAmount}${unit})` : "1 serving";
+  if (!trimmed) return fallback;
+  if (/[^\x00-\x7F]/.test(trimmed)) return fallback;
+  const words = trimmed.match(/[a-zA-Z]+/g) ?? [];
+  if (words.length === 0) return trimmed;
+  return words.every((w) => ALLOWED_UK_SERVING_WORDS.has(w.toLowerCase())) ? trimmed : fallback;
+}
+
 function mapOffProductToFood(p: any, fallbackCode: string) {
   const n = p?.nutriments || {};
   const isLiquid = isBeverageProduct(p);
@@ -410,14 +477,15 @@ function mapOffProductToFood(p: any, fallbackCode: string) {
     servings.unshift({
       serving_id: `pack_${parsedPack.amount}${unitForPack}`,
       serving_description:
-        p?.serving_size?.trim() ||
-        (unitForPack === "ml"
-          ? parsedPack.amount === 330
-            ? "330ml can"
-            : parsedPack.amount === 500
-              ? "500ml bottle"
-              : `${parsedPack.amount}ml`
-          : `1 serving (${parsedPack.amount}g)`),
+        p?.serving_size?.trim()
+          ? sanitiseUkServingLabel(p.serving_size, parsedPack.amount, unitForPack)
+          : (unitForPack === "ml"
+              ? parsedPack.amount === 330
+                ? "330ml can"
+                : parsedPack.amount === 500
+                  ? "500ml bottle"
+                  : `${parsedPack.amount}ml`
+              : `1 serving (${parsedPack.amount}g)`),
       metric_serving_amount: String(parsedPack.amount),
       metric_serving_unit: unitForPack,
       calories: String(Math.round(hasServingNutriments ? num(n["energy-kcal_serving"]) : kcal100 * scale)),

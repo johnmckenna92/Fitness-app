@@ -2,7 +2,6 @@ import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { CustomAlert, showAppAlert } from "../../components/CustomAlert";
 import { PlannerView } from "../../components/planner/PlannerView";
 import { ShopView } from "../../components/planner/ShopView";
@@ -34,11 +33,13 @@ import {
   clearShoppingList,
   computeIngredientsHash,
   getClearedShopSignature,
+  getShopWeekStartDate,
   loadManualStaples,
   loadShoppingList,
   saveClearedShopSignature,
   saveManualStaples,
   saveShoppingList,
+  saveShopWeekStartDate,
 } from "../../services/shoppingListService";
 import { ChecklistSection, PlannedMealItem, WeeklyMealPlan } from "../../types/database";
 import { consolidateShoppingList, deriveShoppingItemKey } from "../../utils/ukShoppingConsolidator";
@@ -97,31 +98,55 @@ export default function PlannerAndShopScreen() {
   const [alert, setAlert] = useState({ visible: false, title: "", message: "" });
 
   const [clearedSignature, setClearedSignature] = useState<string | null>(null);
+  const [isStalePreviousWeek, setIsStalePreviousWeek] = useState(false);
 
   const loadAllData = useCallback(async () => {
     if (!userId) return;
     setIsLoadingPlanner(true);
     setIsLoadingShop(true);
     try {
-      const [loadedPlan, loadedSaved, shopRes, loadedStaples, savedClearedSig] = await Promise.all([
+      const [loadedPlan, loadedSaved, shopRes, loadedStaples, savedClearedSig, shopWeekStart] = await Promise.all([
         loadWeeklyMealPlan(userId, weekStartDate),
         fetchSavedWeeklyPlans(userId, weekStartDate),
         loadShoppingList(userId),
         loadManualStaples(userId),
         getClearedShopSignature(userId),
+        getShopWeekStartDate(userId),
       ]);
       setPlan(loadedPlan);
       setSavedPlans(loadedSaved);
       setClearedSignature(savedClearedSig);
-      setRaw(shopRes.rawIngredients);
-      if (shopRes.sections.length === 0 && shopRes.rawIngredients.length > 0) {
-        const consolidated = consolidateShoppingList(shopRes.rawIngredients);
-        setSections(consolidated);
-        void saveShoppingList(shopRes.rawIngredients, consolidated, userId);
-      } else {
-        setSections(shopRes.sections);
-      }
       setStaples(loadedStaples);
+
+      const hasExistingItems = shopRes.sections.length > 0 || shopRes.rawIngredients.length > 0;
+      const isEmptyNewWeek = loadedPlan.meals.length === 0;
+
+      if (isEmptyNewWeek && hasExistingItems && shopWeekStart && shopWeekStart < weekStartDate) {
+        // Week rolled over with 0 meals planned: archive prior week & reset to manual staples only
+        await clearShoppingList(userId);
+        await saveShopWeekStartDate(weekStartDate, userId);
+        const nextRaw = [...loadedStaples];
+        const nextSections = nextRaw.length > 0 ? consolidateShoppingList(nextRaw) : [];
+        setRaw(nextRaw);
+        setSections(nextSections);
+        setIsStalePreviousWeek(false);
+        await saveShoppingList(nextRaw, nextSections, userId);
+      } else {
+        setRaw(shopRes.rawIngredients);
+        if (shopRes.sections.length === 0 && shopRes.rawIngredients.length > 0) {
+          const consolidated = consolidateShoppingList(shopRes.rawIngredients);
+          setSections(consolidated);
+          void saveShoppingList(shopRes.rawIngredients, consolidated, userId);
+        } else {
+          setSections(shopRes.sections);
+        }
+        const looksStaleLegacy =
+          isEmptyNewWeek &&
+          !shopWeekStart &&
+          hasExistingItems &&
+          shopRes.rawIngredients.length > loadedStaples.length;
+        setIsStalePreviousWeek(looksStaleLegacy);
+      }
     } catch (err) {
       console.warn("[planner-shop] Failed loading data:", err);
     } finally {
@@ -164,8 +189,10 @@ export default function PlannerAndShopScreen() {
     const consolidatedSections = consolidateShoppingList(combinedRaw, prevCheckedKeys);
     setRaw(combinedRaw);
     setSections(consolidatedSections);
+    setIsStalePreviousWeek(false);
+    void saveShopWeekStartDate(weekStartDate, userId);
     void saveShoppingList(combinedRaw, consolidatedSections, userId);
-  }, [activeSegment, userId, plan.meals, staples, isLoadingPlanner, isLoadingShop, clearedSignature]);
+  }, [activeSegment, userId, weekStartDate, plan.meals, staples, isLoadingPlanner, isLoadingShop, clearedSignature]);
   const handleUpdateServings = async (mealId: string, nextServings: number) => {
     if (!userId) return;
     const updated = await updatePlannedMealServings(userId, weekStartDate, mealId, nextServings);
@@ -256,7 +283,11 @@ export default function PlannerAndShopScreen() {
         avoidRecipeIds,
       });
       if (!inst || !Array.isArray(inst.slots) || inst.slots.length === 0) {
-        Toast.show({ type: "info", text1: "No Suggestions Available", text2: "Check your dietary filters and try again." });
+        setAlert({
+          visible: true,
+          title: "No Suggestions Available",
+          message: "Check your dietary filters and try again.",
+        });
         return;
       }
       const nowIso = new Date().toISOString();
@@ -308,8 +339,12 @@ export default function PlannerAndShopScreen() {
       );
       setPlan(updated);
       triggerSaveTick();
-    } catch (err: any) {
-      Toast.show({ type: "error", text1: "Auto-Fill Failed", text2: err?.message || "Could not generate day plan." });
+    } catch {
+      setAlert({
+        visible: true,
+        title: "Auto-Fill Unavailable",
+        message: "Could not generate a day plan right now. Please try again.",
+      });
     } finally {
       setIsAutoFilling(false);
     }
@@ -381,7 +416,23 @@ export default function PlannerAndShopScreen() {
     setActiveSegment("shop");
     setRaw(combinedRaw);
     setSections(consolidatedSections);
+    setIsStalePreviousWeek(false);
+    await saveShopWeekStartDate(weekStartDate, userId);
     await saveShoppingList(combinedRaw, consolidatedSections, userId);
+    triggerSaveTick();
+  };
+
+  const handleClearStaleWeek = async () => {
+    if (!userId) return;
+    await clearShoppingList(userId);
+    await saveShopWeekStartDate(weekStartDate, userId);
+    const nextRaw = [...staples];
+    const nextSections = nextRaw.length > 0 ? consolidateShoppingList(nextRaw) : [];
+    lastSyncedSigRef.current = computeIngredientsHash(nextRaw);
+    setRaw(nextRaw);
+    setSections(nextSections);
+    setIsStalePreviousWeek(false);
+    await saveShoppingList(nextRaw, nextSections, userId);
     triggerSaveTick();
   };
   const handleToggleItem = (sectionIndex: number, itemId: string) => {
@@ -545,6 +596,8 @@ export default function PlannerAndShopScreen() {
           staples={staples}
           isLoading={isLoadingShop}
           hasPlannedMeals={plan.meals.length > 0}
+          isStalePreviousWeek={isStalePreviousWeek}
+          onClearStaleWeek={() => void handleClearStaleWeek()}
           onToggleItem={handleToggleItem}
           onAddStaple={handleAddStaple}
           onRemoveStaple={handleRemoveStaple}

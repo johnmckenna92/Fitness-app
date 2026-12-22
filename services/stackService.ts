@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ResolvedStackLayer,
   STACK_ARCHETYPES,
@@ -5,8 +6,9 @@ import {
   sumStackMacros,
 } from "../constants/stackCatalogue";
 import { supabase } from "../lib/supabase";
+import { getWeekStartDate } from "./mealPlannerService";
 import { createCustomRecipe, normalizeRecipe, updateRecipe } from "./recipeService";
-import { appendRawIngredients } from "./shoppingListService";
+import { appendRawIngredients, saveShopWeekStartDate } from "./shoppingListService";
 import { Recipe } from "../types/database";
 
 export async function fetchUserSavedStacks(): Promise<{
@@ -167,8 +169,40 @@ export async function sendStackToShoppingList(
 ): Promise<boolean> {
   if (!userId || layers.length === 0) return false;
   const formatted = formatStackIngredientsForRecipe(layers);
+  await saveShopWeekStartDate(getWeekStartDate(), userId);
   await appendRawIngredients(formatted, userId);
   return true;
+}
+
+export async function deleteSavedStack(
+  recipeId: string | number,
+  userId?: string | null
+): Promise<{ ok: boolean; error: string | null }> {
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData?.session?.access_token;
+    const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+
+    const { data, error } = await supabase.functions.invoke("get-recipes", {
+      headers,
+      body: { action: "delete_recipe", id: Number(recipeId) },
+    });
+
+    if (error || data?.error || !data?.deleted) {
+      return {
+        ok: false,
+        error: data?.error || "Could not delete your Stack right now.",
+      };
+    }
+
+    if (userId) {
+      await AsyncStorage.removeItem(`@recipe_cache_${userId}`).catch(() => {});
+    }
+    return { ok: true, error: null };
+  } catch (err) {
+    console.warn("[stackService] deleteSavedStack error:", err);
+    return { ok: false, error: "Could not delete your Stack right now." };
+  }
 }
 
 export { createCustomRecipe };

@@ -13,6 +13,15 @@ import { useEntitlements } from "../hooks/useEntitlements";
 import { fetchWeeklyReportsHistory, formatUkWeekRange, WeeklyReportRow } from "../services/weeklyReportService";
 import { getRollingActivityCache } from "../utils/dynamicActivity";
 
+function formatUkWeekdayShort(isoDate: string): string {
+  const dt = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return isoDate.slice(8);
+  return new Intl.DateTimeFormat("en-GB", {
+    weekday: "short",
+    timeZone: "Europe/London",
+  }).format(dt);
+}
+
 export default function WeeklyReportScreen() {
   const insets = useSafeAreaInsets();
   const { weekStart } = useLocalSearchParams<{ weekStart?: string }>();
@@ -165,7 +174,7 @@ export default function WeeklyReportScreen() {
           <View style={styles.kpiGrid}>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG CALORIES</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{report.avg_calories.toLocaleString()} kcal</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{report.avg_calories.toLocaleString("en-GB")} kcal</Text>
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG PROTEIN</Text>
@@ -173,7 +182,7 @@ export default function WeeklyReportScreen() {
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG STEPS</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{effectiveAvgSteps > 0 ? effectiveAvgSteps.toLocaleString() : "—"}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{effectiveAvgSteps > 0 ? effectiveAvgSteps.toLocaleString("en-GB") : "—"}</Text>
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>WEIGHT DELTA</Text>
@@ -298,7 +307,7 @@ function WeeklyTrendCharts({
                   <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
                     <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.calories > 0 ? colors.primary : colors.borderSubtle }]} />
                   </View>
-                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
+                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{formatUkWeekdayShort(d.date)}</Text>
                 </View>
               );
             })}
@@ -327,7 +336,7 @@ function WeeklyTrendCharts({
                   <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
                     <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: d.protein >= targetProtein * 0.9 ? colors.primary : colors.primaryLight }]} />
                   </View>
-                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
+                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{formatUkWeekdayShort(d.date)}</Text>
                 </View>
               );
             })}
@@ -363,7 +372,7 @@ function WeeklyTrendCharts({
                   <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
                     <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: s >= stepGoal ? colors.primary : colors.warning }]} />
                   </View>
-                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.date.slice(8)}</Text>
+                  <Text style={[styles.barLabel, { color: colors.textMuted }]}>{formatUkWeekdayShort(d.date)}</Text>
                 </View>
               );
             })}

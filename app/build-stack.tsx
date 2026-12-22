@@ -1,12 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router, useLocalSearchParams } from "expo-router";
-import { ChevronDown, ChevronUp } from "lucide-react-native";
+import { ChevronDown, ChevronUp, Trash2 } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
-  FlatList,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -16,6 +15,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BottomSheetModal } from "../components/BottomSheetModal";
+import { showAppAlert } from "../components/CustomAlert";
 import { AddToPlannerSheet } from "../components/planner/AddToPlannerSheet";
 import { StackLayerEditorSheet } from "../components/stack/StackLayerEditorSheet";
 import { StackLayerVisual, type LayerChangeBadge } from "../components/stack/StackLayerVisual";
@@ -47,6 +47,7 @@ import {
 } from "../services/dailyLogsService";
 import { addMealsToPlanner, getWeekStartDate } from "../services/mealPlannerService";
 import {
+  deleteSavedStack,
   fetchUserSavedStacks,
   saveStackAsRecipe,
   sendStackToShoppingList,
@@ -255,12 +256,48 @@ export default function BuildStackScreen() {
 
   const budgetRatio =
     currentBudget.calories > 0 ? totals.calories / currentBudget.calories : 1;
-  const budgetToneColor =
-    budgetRatio > 1
-      ? colors.destructive
-      : budgetRatio >= 0.9
-      ? colors.warning
-      : colors.primary;
+  const isOverBudget = totals.calories > currentBudget.calories;
+  const budgetToneColor = isOverBudget ? colors.destructive : colors.primary;
+  const budgetTextColor = isOverBudget ? colors.destructive : colors.primaryText;
+  const canConfigureFlexReserve = Boolean(
+    !isActiveTrainerLinked || profile?.self_managed_macros || profile?.allow_flex_reserve
+  );
+  const targetProtein = currentBudget.protein ?? 0;
+  const isLowProtein = targetProtein > 0 && totals.protein < Math.round(targetProtein * 0.75);
+
+  const activeArchetypeMeta = useMemo(
+    () => STACK_ARCHETYPES.find((a) => a.id === archetype) || STACK_ARCHETYPES[0],
+    [archetype]
+  );
+
+  const classicStarter = useMemo(
+    () => buildStarterSelectionForArchetype(archetype, eligibleCatalogue),
+    [archetype, eligibleCatalogue]
+  );
+  const classicTotals = useMemo(
+    () => sumStackMacros(resolveSelectionLayers(classicStarter, eligibleById)),
+    [classicStarter, eligibleById]
+  );
+  const liveStackSubtitle = useMemo(() => {
+    const starterBySlot = new Map(classicStarter.map((s) => [s.slot, s.ingredientId]));
+    let swappedCount = 0;
+    for (const item of selection) {
+      if (starterBySlot.get(item.slot) !== item.ingredientId) {
+        swappedCount += 1;
+      }
+    }
+    const kcalDelta = Math.round(totals.calories - classicTotals.calories);
+    const layerLabel = `${layers.length} ${layers.length === 1 ? "layer" : "layers"}`;
+    if (swappedCount === 0 && kcalDelta === 0) {
+      return `${layerLabel} · Classic build · Tap any layer to customise`;
+    }
+    const parts = [layerLabel];
+    if (swappedCount > 0) parts.push(`${swappedCount} swapped`);
+    if (kcalDelta !== 0) {
+      parts.push(`${kcalDelta > 0 ? `+${kcalDelta}` : kcalDelta} kcal from classic`);
+    }
+    return parts.join(" · ");
+  }, [classicStarter, selection, totals.calories, classicTotals.calories, layers.length]);
 
   const showEntitlementNotice = (featureLabel: string) => {
     setInlineError(null);
@@ -354,9 +391,14 @@ export default function BuildStackScreen() {
     setFitResult(null);
   };
 
-  const handleSaveStack = async (): Promise<Recipe | null> => {
+  const handleSaveStack = async (options?: {
+    silent?: boolean;
+    asNew?: boolean;
+  }): Promise<Recipe | null> => {
+    const silent = Boolean(options?.silent);
+    const targetExistingId = options?.asNew ? null : loadedRecipeId;
     if (isSaving || layers.length === 0) return null;
-    if (!loadedRecipeId && !hasFullStackAccess && savedStackCount >= 1) {
+    if (!targetExistingId && !hasFullStackAccess && savedStackCount >= 1) {
       showEntitlementNotice("Saving more than 1 Stack");
       return null;
     }
@@ -367,7 +409,7 @@ export default function BuildStackScreen() {
     setGateNotice(null);
     try {
       const res = await saveStackAsRecipe({
-        existingRecipeId: loadedRecipeId,
+        existingRecipeId: targetExistingId,
         title: stackTitle,
         archetype,
         layers,
@@ -381,9 +423,11 @@ export default function BuildStackScreen() {
         return null;
       }
       setLoadedRecipeId(res.recipe.id);
-      setSaveSheetVisible(false);
-      triggerSaveTick();
-      setInlineInfo("Stack saved to your custom recipes.");
+      if (!silent) {
+        setSaveSheetVisible(false);
+        triggerSaveTick();
+        setInlineInfo(targetExistingId ? "Updated your saved Stack." : "Stack saved to your custom recipes.");
+      }
       void refreshSavedStacks();
       return res.recipe;
     } finally {
@@ -393,14 +437,23 @@ export default function BuildStackScreen() {
 
   const [plannerRecipe, setPlannerRecipe] = useState<Recipe | null>(null);
 
-  const handleOpenPlanner = async () => {
+  const handleOpenPlanner = () => {
     if (!hasFullStackAccess) {
       showEntitlementNotice("Add to Planner");
       return;
     }
-    const saved = await handleSaveStack();
-    if (!saved) return;
-    setPlannerRecipe(saved);
+    const previewRecipe: Recipe = {
+      id: loadedRecipeId ?? "pending-stack",
+      title: stackTitle.trim() || activeArchetypeMeta.defaultTitle,
+      calories: totals.calories,
+      protein: totals.protein,
+      carbs: totals.carbs,
+      fats: totals.fats,
+      servings: 1,
+      ingredients: layers.map((l) => `${l.grams}g ${l.ingredient.name}`),
+      tags: ["macrostack_stack", `stack_${archetype}`],
+    } as Recipe;
+    setPlannerRecipe(previewRecipe);
     setPlannerSheetVisible(true);
   };
 
@@ -411,7 +464,12 @@ export default function BuildStackScreen() {
     slotLabel?: string | null;
     servings: number;
   }) => {
-    if (!profile?.id || !plannerRecipe) return;
+    if (!profile?.id) return;
+    const saved = await handleSaveStack({ silent: true });
+    if (!saved) {
+      setPlannerSheetVisible(false);
+      return;
+    }
     await addMealsToPlanner(
       profile.id,
       getWeekStartDate(),
@@ -420,14 +478,14 @@ export default function BuildStackScreen() {
         mealType: sel.mealType,
         slotId: sel.slotId ?? null,
         slotLabel: sel.slotLabel ?? null,
-        recipeId: String(plannerRecipe.id),
-        title: plannerRecipe.title || stackTitle,
+        recipeId: String(saved.id),
+        title: saved.title || stackTitle,
         calories: totals.calories,
         protein: totals.protein,
         carbs: totals.carbs,
         fats: totals.fats,
         servings: sel.servings,
-        ingredients: plannerRecipe.ingredients || [],
+        ingredients: saved.ingredients || [],
       }))
     );
     setPlannerSheetVisible(false);
@@ -558,25 +616,26 @@ export default function BuildStackScreen() {
   }, [fitResult]);
 
   const { width: windowWidth } = useWindowDimensions();
-  const carouselRef = useRef<FlatList<(typeof STACK_ARCHETYPES)[number]>>(null);
+  const carouselRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const skipNextCarouselScrollRef = useRef(false);
   const carouselSidePadding = Math.max(
     16,
     Math.round((windowWidth - CAROUSEL_ITEM_WIDTH) / 2)
   );
 
   useEffect(() => {
+    if (skipNextCarouselScrollRef.current) {
+      skipNextCarouselScrollRef.current = false;
+      return;
+    }
     const idx = STACK_ARCHETYPES.findIndex((a) => a.id === archetype);
     if (idx >= 0) {
-      carouselRef.current?.scrollToIndex({ index: idx, animated: true });
+      carouselRef.current?.scrollTo({
+        x: idx * CAROUSEL_SNAP_INTERVAL,
+        animated: true,
+      });
     }
   }, [archetype]);
-
-  const activeArchetypeMeta = useMemo(
-    () => STACK_ARCHETYPES.find((a) => a.id === archetype) || STACK_ARCHETYPES[0],
-    [archetype]
-  );
-
-  const isOverBudget = totals.calories > currentBudget.calories;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -613,26 +672,54 @@ export default function BuildStackScreen() {
       >
         <View style={styles.budgetStatsRow}>
           <View style={{ flex: 1, gap: 4 }}>
-            <TouchableOpacity
-              onPress={() => setBudgetSheetVisible(true)}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={`Target mode: ${BUDGET_MODE_LABELS[budgetMode]}`}
-              style={[
-                styles.compactTargetPill,
-                { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
-              ]}
-            >
-              <AppText style={[styles.compactTargetText, { color: colors.textSecondary }]} numberOfLines={1}>
-                {BUDGET_MODE_LABELS[budgetMode]} · {currentBudget.calories.toLocaleString("en-GB")} kcal
-              </AppText>
-              <ChevronDown size={13} color={colors.textSecondary} />
-            </TouchableOpacity>
-            <AppText style={[styles.budgetKcal, { color: budgetToneColor }]}>
+            <View style={styles.targetChipsRow}>
+              <TouchableOpacity
+                onPress={() => setBudgetSheetVisible(true)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={`Target mode: ${BUDGET_MODE_LABELS[budgetMode]}`}
+                style={[
+                  styles.compactTargetPill,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+                ]}
+              >
+                <AppText style={[styles.compactTargetText, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {BUDGET_MODE_LABELS[budgetMode]} · {currentBudget.calories.toLocaleString("en-GB")} kcal
+                </AppText>
+                <ChevronDown size={13} color={colors.textSecondary} />
+              </TouchableOpacity>
+              {canConfigureFlexReserve ? (
+                <TouchableOpacity
+                  onPress={() => setFlexSheetVisible(true)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Configure Weekly Flex Reserve"
+                  style={[
+                    styles.compactTargetPill,
+                    {
+                      backgroundColor: isFlexReserveActive ? colors.primarySoft : colors.surfaceSubtle,
+                      borderColor: isFlexReserveActive ? colors.primaryBorder : colors.borderSubtle,
+                    },
+                  ]}
+                >
+                  <AppText
+                    style={[
+                      styles.compactTargetText,
+                      { color: isFlexReserveActive ? colors.primaryText : colors.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {isFlexReserveActive ? `Flex +${weekendFlexBudgetKcal}` : "Flex Reserve"}
+                  </AppText>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            <AppText style={[styles.budgetKcal, { color: budgetTextColor }]}>
               {totals.calories} / {currentBudget.calories} kcal
             </AppText>
             <AppText style={[styles.budgetMacros, { color: colors.textSecondary }]}>
               {totals.protein}g P · {totals.carbs}g C · {totals.fats}g F
+              {isLowProtein ? " · Low protein" : ""}
             </AppText>
           </View>
 
@@ -744,10 +831,8 @@ export default function BuildStackScreen() {
       >
         {/* Single Snap-Centred 10-Meal Carousel */}
         <View style={styles.carouselSection}>
-          <Animated.FlatList
+          <Animated.ScrollView
             ref={carouselRef as any}
-            data={STACK_ARCHETYPES}
-            keyExtractor={(item) => item.id}
             horizontal
             showsHorizontalScrollIndicator={false}
             snapToInterval={CAROUSEL_SNAP_INTERVAL}
@@ -756,13 +841,8 @@ export default function BuildStackScreen() {
             disableIntervalMomentum
             contentContainerStyle={{
               paddingHorizontal: carouselSidePadding,
+              gap: CAROUSEL_ITEM_GAP,
             }}
-            ItemSeparatorComponent={() => <View style={{ width: CAROUSEL_ITEM_GAP }} />}
-            getItemLayout={(_, index) => ({
-              length: CAROUSEL_ITEM_WIDTH,
-              offset: CAROUSEL_SNAP_INTERVAL * index,
-              index,
-            })}
             onScroll={Animated.event(
               [{ nativeEvent: { contentOffset: { x: carouselScrollX } } }],
               { useNativeDriver: true }
@@ -775,10 +855,12 @@ export default function BuildStackScreen() {
               const clamped = Math.max(0, Math.min(STACK_ARCHETYPES.length - 1, idx));
               const target = STACK_ARCHETYPES[clamped];
               if (target && target.id !== archetype) {
+                skipNextCarouselScrollRef.current = true;
                 handleSelectArchetype(target.id);
               }
             }}
-            renderItem={({ item, index }) => {
+          >
+            {STACK_ARCHETYPES.map((item, index) => {
               const inputRange = [
                 (index - 1) * CAROUSEL_SNAP_INTERVAL,
                 index * CAROUSEL_SNAP_INTERVAL,
@@ -797,6 +879,7 @@ export default function BuildStackScreen() {
               const isSelected = item.id === archetype;
               return (
                 <Animated.View
+                  key={item.id}
                   style={[
                     styles.carouselSlide,
                     {
@@ -825,9 +908,11 @@ export default function BuildStackScreen() {
                   >
                     <Image
                       source={STACK_STUDIO_ASSETS[item.id]}
+                      recyclingKey={item.id}
                       style={styles.carouselImage}
                       contentFit="contain"
-                      transition={120}
+                      transition={0}
+                      cachePolicy="memory"
                     />
                     <AppText
                       style={[
@@ -841,15 +926,15 @@ export default function BuildStackScreen() {
                   </TouchableOpacity>
                 </Animated.View>
               );
-            }}
-          />
+            })}
+          </Animated.ScrollView>
 
           <View style={styles.heroMeta}>
             <AppText style={[styles.heroTitle, { color: colors.text }]} numberOfLines={1}>
               {activeArchetypeMeta.label}
             </AppText>
             <AppText style={[styles.heroSub, { color: colors.textSecondary }]} numberOfLines={2}>
-              {activeArchetypeMeta.subtitle}
+              {liveStackSubtitle}
             </AppText>
           </View>
         </View>
@@ -1039,9 +1124,18 @@ export default function BuildStackScreen() {
           ]}
         >
           <View style={styles.drawerHeader}>
-            <AppText style={[styles.drawerTitle, { color: colors.text }]}>
-              {loadedRecipeId ? "Update Stack" : "Save Stack"}
-            </AppText>
+            <View style={{ flex: 1, gap: 2 }}>
+              <AppText style={[styles.drawerTitle, { color: colors.text }]}>
+                {loadedRecipeId ? "Update Stack" : "Save Stack"}
+              </AppText>
+              {loadedRecipeId ? (
+                <View style={[styles.editingBadge, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                  <AppText style={[styles.editingBadgeText, { color: colors.primaryText }]}>
+                    Editing saved Stack
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
             <TouchableOpacity
               onPress={() => setSaveSheetVisible(false)}
               activeOpacity={0.75}
@@ -1084,10 +1178,25 @@ export default function BuildStackScreen() {
               <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
               <AppText style={[styles.primaryFooterText, { color: colors.onPrimary }]}>
-                {loadedRecipeId ? "Confirm Update" : "Confirm Save"}
+                {loadedRecipeId ? "Update Stack" : "Confirm Save"}
               </AppText>
             )}
           </TouchableOpacity>
+          {loadedRecipeId ? (
+            <TouchableOpacity
+              onPress={() => void handleSaveStack({ asNew: true })}
+              disabled={isSaving || layers.length === 0}
+              activeOpacity={0.8}
+              style={[
+                styles.secondarySaveBtn,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+              ]}
+            >
+              <AppText style={[styles.secondarySaveBtnText, { color: colors.text }]}>
+                Save as New Stack
+              </AppText>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </BottomSheetModal>
 
@@ -1123,6 +1232,9 @@ export default function BuildStackScreen() {
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {savedStacks.map((s) => {
               const isLoaded = loadedRecipeId === s.id;
+              const archTag = (s.tags || []).find((t) => typeof t === "string" && t.startsWith("stack_"));
+              const rawArch = archTag ? archTag.replace("stack_", "") : "";
+              const archLabel = STACK_ARCHETYPES.find((a) => a.id === rawArch)?.shortLabel || "Stack";
               return (
                 <TouchableOpacity
                   key={String(s.id)}
@@ -1136,19 +1248,55 @@ export default function BuildStackScreen() {
                     },
                   ]}
                 >
-                  <View style={{ flex: 1 }}>
-                    <AppText style={[styles.candidateName, { color: colors.text }]} numberOfLines={1}>
-                      {s.title}
-                    </AppText>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <AppText style={[styles.candidateName, { color: colors.text, flexShrink: 1 }]} numberOfLines={1}>
+                        {s.title}
+                      </AppText>
+                      <View style={[styles.savedArchPill, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                        <AppText style={[styles.savedArchText, { color: colors.textSecondary }]}>
+                          {archLabel}
+                        </AppText>
+                      </View>
+                    </View>
                     <AppText style={[styles.candidateMeta, { color: colors.textSecondary }]}>
                       {s.calories} kcal · {s.protein}g P · {s.carbs}g C · {s.fats}g F
                     </AppText>
                   </View>
                   {isLoaded ? (
                     <Ionicons name="checkmark-circle" size={18} color={colors.primaryText} />
-                  ) : (
-                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                  )}
+                  ) : null}
+                  <TouchableOpacity
+                    onPress={() => {
+                      showAppAlert("Delete Stack", `Remove "${s.title}" from your saved Stacks?`, [
+                        { text: "Cancel", style: "cancel" },
+                        {
+                          text: "Delete",
+                          style: "destructive",
+                          onPress: () => {
+                            void (async () => {
+                              const res = await deleteSavedStack(s.id, profile?.id);
+                              if (!res.ok) {
+                                setInlineError(res.error || "Could not delete your Stack right now.");
+                                return;
+                              }
+                              if (loadedRecipeId === s.id) {
+                                setLoadedRecipeId(null);
+                              }
+                              triggerSaveTick();
+                              setInlineInfo("Deleted saved Stack.");
+                              void refreshSavedStacks();
+                            })();
+                          },
+                        },
+                      ]);
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel={`Delete ${s.title}`}
+                    style={[styles.savedDeleteBtn, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}
+                  >
+                    <Trash2 size={14} color={colors.destructive} />
+                  </TouchableOpacity>
                 </TouchableOpacity>
               );
             })}
@@ -1296,6 +1444,52 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
+  targetChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
+  },
+  editingBadge: {
+    alignSelf: "flex-start",
+    borderRadius: 6,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  editingBadgeText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 10.5,
+  },
+  secondarySaveBtn: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondarySaveBtnText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 13.5,
+  },
+  savedArchPill: {
+    borderRadius: 6,
+    borderWidth: 1,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  savedArchText: {
+    fontFamily: FONT_FAMILY.bold,
+    fontSize: 10,
+  },
+  savedDeleteBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   compactTargetText: {
     fontFamily: FONT_FAMILY.bold,
     fontSize: 11.5,
@@ -1338,22 +1532,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: "center",
     lineHeight: 16,
-  },
-  budgetModeRow: {
-    flexDirection: "row",
-    gap: 6,
-  },
-  budgetModePill: {
-    flex: 1,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 6,
-    alignItems: "center",
-  },
-  budgetModeText: {
-    fontFamily: FONT_FAMILY.bold,
-    fontSize: 11,
   },
   budgetStatsRow: {
     flexDirection: "row",
@@ -1407,10 +1585,6 @@ const styles = StyleSheet.create({
     height: "100%",
     borderRadius: 999,
   },
-  fitSummaryText: {
-    fontFamily: FONT_FAMILY.semibold,
-    fontSize: 12,
-  },
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 14,
@@ -1423,44 +1597,6 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILY.bold,
     fontSize: 11,
     letterSpacing: 0.6,
-  },
-  savedChipRow: {
-    gap: 8,
-  },
-  savedChip: {
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    maxWidth: 190,
-    gap: 2,
-  },
-  savedChipTitle: {
-    fontFamily: FONT_FAMILY.bold,
-    fontSize: 13,
-  },
-  savedChipMeta: {
-    fontFamily: FONT_FAMILY.medium,
-    fontSize: 11,
-    fontVariant: ["tabular-nums"],
-  },
-  archGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  archPill: {
-    width: "48.5%",
-    borderRadius: 12,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  archPillText: {
-    fontFamily: FONT_FAMILY.bold,
-    fontSize: 12.5,
   },
   titleInput: {
     borderRadius: 12,
@@ -1539,12 +1675,6 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     gap: 12,
   },
-  deltaText: {
-    fontFamily: FONT_FAMILY.bold,
-    fontSize: 11,
-    marginTop: 2,
-    fontVariant: ["tabular-nums"],
-  },
   drawerHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1553,54 +1683,6 @@ const styles = StyleSheet.create({
   drawerTitle: {
     fontFamily: FONT_FAMILY.extrabold,
     fontSize: 15,
-  },
-  removeText: {
-    fontFamily: FONT_FAMILY.bold,
-    fontSize: 12,
-  },
-  portionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  portionLabel: {
-    fontFamily: FONT_FAMILY.medium,
-    fontSize: 11,
-  },
-  portionValue: {
-    fontFamily: FONT_FAMILY.bold,
-    fontSize: 14,
-    fontVariant: ["tabular-nums"],
-  },
-  stepperGroup: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  stepBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  swapChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  swapChipText: {
-    fontFamily: FONT_FAMILY.bold,
-    fontSize: 12,
-    flex: 1,
-  },
-  candidateList: {
-    gap: 8,
   },
   candidateRow: {
     flexDirection: "row",

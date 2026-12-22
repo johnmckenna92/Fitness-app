@@ -8,6 +8,7 @@ import type {
   WorkoutSetType,
 } from "../types/training";
 import {
+  deleteOfflineWorkoutMutation,
   enqueueOfflineMutation,
   generateClientMutationId,
   getOfflineReadCache,
@@ -25,6 +26,25 @@ const COMPLETED_WORKOUTS_CACHE_KEY = "local_completed_workouts";
 const GHOST_HISTORY_CACHE_KEY = "exercise_ghost_history";
 const EXERCISE_CATALOGUE_CACHE_KEY = "exercise_catalogue_cache";
 
+const draftListeners = new Set<() => void>();
+
+export function subscribeActiveWorkoutDraftChanges(cb: () => void): () => void {
+  draftListeners.add(cb);
+  return () => {
+    draftListeners.delete(cb);
+  };
+}
+
+function notifyActiveWorkoutDraftChanged(): void {
+  for (const cb of draftListeners) {
+    try {
+      cb();
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
 export interface ActiveWorkoutSetDraft {
   id: string;
   set_number: number;
@@ -41,6 +61,9 @@ export interface ActiveWorkoutExerciseDraft {
   planned_exercise_id: string | null;
   exercise_name: string;
   primary_muscle: string;
+  equipment?: string;
+  external_form_url?: string | null;
+  thumbnail_url?: string | null;
   rest_seconds: number;
   target_sets: number;
   rep_range_min: number;
@@ -59,6 +82,7 @@ export interface ActiveWorkoutDraft {
   title: string;
   started_at: string;
   rest_end_timestamp_ms: number | null;
+  rest_paused_remaining_seconds?: number | null;
   rest_total_seconds: number;
   exercises: ActiveWorkoutExerciseDraft[];
   updated_at: string;
@@ -113,6 +137,7 @@ export async function saveActiveWorkoutDraft(
     ...draft,
     updated_at: new Date().toISOString(),
   });
+  notifyActiveWorkoutDraftChanged();
 }
 
 export async function clearActiveWorkoutDraft(userId: string): Promise<void> {
@@ -122,6 +147,7 @@ export async function clearActiveWorkoutDraft(userId: string): Promise<void> {
     ACTIVE_DRAFT_CACHE_KEY,
     null
   );
+  notifyActiveWorkoutDraftChanged();
 }
 
 export async function getLocalCompletedWorkouts(
@@ -298,6 +324,31 @@ export async function queueCompletedWorkoutSession(params: {
     payload: payload as unknown as Record<string, unknown>,
   });
 
+  let workingSetsCount = 0;
+  let totalVolumeKg = 0;
+  let pbCount = 0;
+  const completedExerciseIds = new Set<string>();
+  for (const s of sets) {
+    if (!s.is_completed) continue;
+    completedExerciseIds.add(s.exercise_id);
+    if (s.is_pb) pbCount += 1;
+    if (s.set_type === "warmup") continue;
+    workingSetsCount += 1;
+    const rawW = s.weight_kg;
+    const rawR = s.reps;
+    const clampedW =
+      rawW !== null && Number.isFinite(rawW)
+        ? Math.max(0, Math.min(1000, Math.round(rawW * 100) / 100))
+        : 0;
+    const clampedR =
+      rawR !== null && Number.isFinite(rawR)
+        ? Math.max(0, Math.min(500, Math.round(rawR)))
+        : 0;
+    if (clampedW > 0 && clampedR > 0) {
+      totalVolumeKg += clampedW * clampedR;
+    }
+  }
+
   const localSummary: WorkoutSessionSummary = {
     id: offlineId,
     user_id: userId,
@@ -316,6 +367,10 @@ export async function queueCompletedWorkoutSession(params: {
     notes: safeSession.notes,
     client_offline_id: offlineId,
     sets_count: sets.length,
+    working_sets_count: workingSetsCount,
+    total_volume_kg: Math.round(totalVolumeKg),
+    pb_count: pbCount,
+    exercises_count: completedExerciseIds.size,
     is_pending_sync: true,
   };
 
@@ -344,4 +399,49 @@ export async function markWorkoutSyncedInLocalCache(
       : item
   );
   await saveLocalCompletedWorkouts(userId, updated);
+}
+
+export async function removeLocalCompletedWorkout(
+  userId: string,
+  params: { sessionId?: string; clientOfflineId?: string | null }
+): Promise<void> {
+  if (!userId) return;
+  const { sessionId, clientOfflineId } = params;
+  if (clientOfflineId) {
+    await deleteOfflineWorkoutMutation(userId, clientOfflineId);
+  } else if (sessionId) {
+    await deleteOfflineWorkoutMutation(userId, sessionId);
+  }
+
+  const existing = await getLocalCompletedWorkouts(userId);
+  const filtered = existing.filter((item) => {
+    if (sessionId && item.id === sessionId) return false;
+    if (clientOfflineId && (item.client_offline_id === clientOfflineId || item.id === clientOfflineId)) {
+      return false;
+    }
+    return true;
+  });
+  await saveLocalCompletedWorkouts(userId, filtered);
+
+  const overview = await getOfflineReadCache<{
+    activeCoachProgramme: unknown;
+    standaloneProgrammes: unknown[];
+    historicalCoachProgrammes: unknown[];
+    recentSessions: WorkoutSessionSummary[];
+  }>(userId, "training_overview");
+  if (overview && Array.isArray(overview.recentSessions)) {
+    const nextRecent = overview.recentSessions.filter((item) => {
+      if (sessionId && item.id === sessionId) return false;
+      if (clientOfflineId && (item.client_offline_id === clientOfflineId || item.id === clientOfflineId)) {
+        return false;
+      }
+      return true;
+    });
+    await setOfflineReadCache(userId, "training_overview", {
+      ...overview,
+      recentSessions: nextRecent,
+    });
+  }
+
+  notifyOfflineQueueChanged();
 }

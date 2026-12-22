@@ -43,7 +43,7 @@ export interface UnifiedRecipe {
 }
 
 export interface RequestPayload {
-  action?: "search" | "get_recipe" | "fetch_deck" | "fetch_catalog" | "fetch_exclusion_vocab" | "list_user_stacks" | "create_recipe" | "update_recipe";
+  action?: "search" | "get_recipe" | "fetch_deck" | "fetch_catalog" | "fetch_exclusion_vocab" | "list_user_stacks" | "create_recipe" | "update_recipe" | "delete_recipe";
   id?: string | number;
   recipe_id?: string | number;
   recipe?: Record<string, any>;
@@ -956,6 +956,56 @@ Deno.serve(async (req: Request) => {
 
       return new Response(
         JSON.stringify({ data: updated, recipe: updated }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (body.action === "delete_recipe") {
+      if (!userId) {
+        return new Response(
+          JSON.stringify({ error: "Unauthorized" }),
+          { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      const numericId = Number(body.id ?? body.recipe_id);
+      if (!Number.isFinite(numericId) || !Number.isInteger(numericId) || numericId <= 0) {
+        return new Response(
+          JSON.stringify({ error: "Invalid recipe ID" }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const { data: deletedRows, error: deleteErr } = await supabase
+        .from("recipes")
+        .delete()
+        .eq("id", numericId)
+        .eq("user_id", userId)
+        .eq("source", "user_custom")
+        .select("id");
+
+      if (deleteErr) {
+        console.error("[get-recipes] delete_recipe error:", deleteErr.message);
+        return new Response(
+          JSON.stringify({ error: "Could not delete recipe right now." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (!deletedRows || deletedRows.length === 0) {
+        return new Response(
+          JSON.stringify({ error: "Recipe not found." }),
+          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      await supabase
+        .from("recipe_bookmarks")
+        .delete()
+        .eq("user_id", userId)
+        .eq("recipe_id", String(numericId));
+
+      return new Response(
+        JSON.stringify({ deleted: true, id: numericId }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }

@@ -2,11 +2,6 @@ import { Ionicons } from "@expo/vector-icons";
 import { ChevronRight } from "lucide-react-native";
 import React from "react";
 import { StyleSheet, TouchableOpacity, View } from "react-native";
-import Animated, {
-  FadeInDown,
-  FadeOutUp,
-  LinearTransition,
-} from "react-native-reanimated";
 import {
   getSlotLabelForArchetype,
   ResolvedStackLayer,
@@ -67,12 +62,7 @@ export function StackLayerVisual({
           const isChanged = Boolean(changeInfo || swappedSlots?.has(slot));
 
           return (
-            <Animated.View
-              key={`${slot}-${layer.ingredient.id}`}
-              entering={FadeInDown.duration(160)}
-              exiting={FadeOutUp.duration(120)}
-              layout={LinearTransition.springify().damping(18).stiffness(180)}
-            >
+            <View key={slot}>
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={() => onSelectLayer(slot)}
@@ -147,7 +137,7 @@ export function StackLayerVisual({
                   color={isActive ? colors.primaryText : colors.textMuted}
                 />
               </TouchableOpacity>
-            </Animated.View>
+            </View>
           );
         })}
       </View>

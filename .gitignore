@@ -49,4 +49,8 @@ scripts/recipes/.generated-images/
 # TD-009 local generated recipe embeddings
 scripts/recipes/.generated-embeddings/
 
+# Phase 2 local exercise visual sources
+scripts/exercises/.source-visuals/
+
+
 *firebase-adminsdk*.json

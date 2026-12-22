@@ -84,7 +84,10 @@ DECLARE
   v_notes text := NULL;
 
   v_session_id uuid;
-  v_sets_arr jsonb := COALESCE(p_sets, '[]'::jsonb);
+  v_sets_arr jsonb := CASE
+    WHEN p_sets IS NULL OR jsonb_typeof(p_sets) = 'null' THEN '[]'::jsonb
+    ELSE p_sets
+  END;
   v_sets_len integer := 0;
   v_set_item jsonb;
   v_ex_id uuid;
@@ -207,21 +210,20 @@ BEGIN
     RAISE EXCEPTION 'Workout session date is out of bounds.' USING ERRCODE = '22023';
   END IF;
 
-  IF p_session ? 'duration_seconds' AND p_session->>'duration_seconds' IS NOT NULL THEN
-    v_duration_seconds := GREATEST(0, LEAST(86400, ROUND((p_session->>'duration_seconds')::numeric)::integer));
+  IF NULLIF(trim(COALESCE(p_session->>'duration_seconds', '')), '') IS NOT NULL THEN
+    v_duration_seconds := GREATEST(0, LEAST(86400, ROUND(trim(p_session->>'duration_seconds')::numeric)::integer));
   END IF;
 
-  IF p_session ? 'estimated_kcal' AND p_session->>'estimated_kcal' IS NOT NULL THEN
-    v_estimated_kcal := GREATEST(0, LEAST(5000, ROUND((p_session->>'estimated_kcal')::numeric)::integer));
+  IF NULLIF(trim(COALESCE(p_session->>'estimated_kcal', '')), '') IS NOT NULL THEN
+    v_estimated_kcal := GREATEST(0, LEAST(5000, ROUND(trim(p_session->>'estimated_kcal')::numeric)::integer));
   END IF;
 
-  IF p_session ? 'rpe' AND p_session->>'rpe' IS NOT NULL THEN
-    v_rpe := GREATEST(1.0, LEAST(10.0, ROUND((p_session->>'rpe')::numeric, 1)));
+  IF NULLIF(trim(COALESCE(p_session->>'rpe', '')), '') IS NOT NULL THEN
+    v_rpe := GREATEST(1.0, LEAST(10.0, ROUND(trim(p_session->>'rpe')::numeric, 1)));
   END IF;
 
   v_notes := NULLIF(left(trim(COALESCE(p_session->>'notes', '')), 500), '');
 
-CREATE INDEX IF NOT EXISTS idx_workout_sessions_user_status_date
   INSERT INTO public.workout_sessions (
     user_id, programme_id, programme_day_id, trainer_id, title, session_type,
     status, started_at, completed_at, session_date, duration_seconds,
@@ -236,7 +238,7 @@ CREATE INDEX IF NOT EXISTS idx_workout_sessions_user_status_date
   DO UPDATE SET
     programme_id = EXCLUDED.programme_id,
     programme_day_id = EXCLUDED.programme_day_id,
-    trainer_id = EXCLUDED.trainer_id,
+    trainer_id = COALESCE(EXCLUDED.trainer_id, public.workout_sessions.trainer_id),
     title = EXCLUDED.title,
     session_type = EXCLUDED.session_type,
     status = EXCLUDED.status,
@@ -276,6 +278,21 @@ CREATE INDEX IF NOT EXISTS idx_workout_sessions_user_status_date
             e.is_system = true
             OR e.owner_id = v_user_id
             OR (v_active_trainer_id IS NOT NULL AND e.owner_id = v_active_trainer_id)
+            OR EXISTS (
+              SELECT 1
+              FROM public.workout_programme_exercises wpe
+              JOIN public.workout_programme_days wpd ON wpd.id = wpe.programme_day_id
+              JOIN public.workout_programmes wp ON wp.id = wpd.programme_id
+              WHERE wpe.exercise_id = e.id
+                AND wp.client_id = v_user_id
+                AND wp.is_template = false
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM public.workout_session_sets wss
+              WHERE (wss.exercise_id = e.id OR wss.planned_exercise_id = e.id)
+                AND wss.user_id = v_user_id
+            )
           )
       ) THEN
         RAISE EXCEPTION 'Referenced exercise is not accessible.' USING ERRCODE = '42501';
@@ -292,6 +309,21 @@ CREATE INDEX IF NOT EXISTS idx_workout_sessions_user_status_date
               e.is_system = true
               OR e.owner_id = v_user_id
               OR (v_active_trainer_id IS NOT NULL AND e.owner_id = v_active_trainer_id)
+              OR EXISTS (
+                SELECT 1
+                FROM public.workout_programme_exercises wpe
+                JOIN public.workout_programme_days wpd ON wpd.id = wpe.programme_day_id
+                JOIN public.workout_programmes wp ON wp.id = wpd.programme_id
+                WHERE wpe.exercise_id = e.id
+                  AND wp.client_id = v_user_id
+                  AND wp.is_template = false
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM public.workout_session_sets wss
+                WHERE (wss.exercise_id = e.id OR wss.planned_exercise_id = e.id)
+                  AND wss.user_id = v_user_id
+              )
             )
         ) THEN
           v_planned_ex_id := NULL;
@@ -305,23 +337,23 @@ CREATE INDEX IF NOT EXISTS idx_workout_sessions_user_status_date
       END IF;
 
       v_weight_kg := NULL;
-      IF v_set_item ? 'weight_kg' AND v_set_item->>'weight_kg' IS NOT NULL THEN
-        v_weight_kg := GREATEST(0, LEAST(1000, ROUND((v_set_item->>'weight_kg')::numeric, 2)));
+      IF NULLIF(trim(COALESCE(v_set_item->>'weight_kg', '')), '') IS NOT NULL THEN
+        v_weight_kg := GREATEST(0, LEAST(1000, ROUND(trim(v_set_item->>'weight_kg')::numeric, 2)));
       END IF;
 
       v_reps := NULL;
-      IF v_set_item ? 'reps' AND v_set_item->>'reps' IS NOT NULL THEN
-        v_reps := GREATEST(0, LEAST(500, ROUND((v_set_item->>'reps')::numeric)::integer));
+      IF NULLIF(trim(COALESCE(v_set_item->>'reps', '')), '') IS NOT NULL THEN
+        v_reps := GREATEST(0, LEAST(500, ROUND(trim(v_set_item->>'reps')::numeric)::integer));
       END IF;
 
       v_rir := NULL;
-      IF v_set_item ? 'rir' AND v_set_item->>'rir' IS NOT NULL THEN
-        v_rir := GREATEST(0, LEAST(5, ROUND((v_set_item->>'rir')::numeric, 1)));
+      IF NULLIF(trim(COALESCE(v_set_item->>'rir', '')), '') IS NOT NULL THEN
+        v_rir := GREATEST(0, LEAST(5, ROUND(trim(v_set_item->>'rir')::numeric, 1)));
       END IF;
 
       v_set_rpe := NULL;
-      IF v_set_item ? 'rpe' AND v_set_item->>'rpe' IS NOT NULL THEN
-        v_set_rpe := GREATEST(5, LEAST(10, ROUND((v_set_item->>'rpe')::numeric, 1)));
+      IF NULLIF(trim(COALESCE(v_set_item->>'rpe', '')), '') IS NOT NULL THEN
+        v_set_rpe := GREATEST(5, LEAST(10, ROUND(trim(v_set_item->>'rpe')::numeric, 1)));
       END IF;
 
       v_is_completed := COALESCE((v_set_item->>'is_completed')::boolean, true);

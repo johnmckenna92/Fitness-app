@@ -206,6 +206,23 @@ export async function enqueueOfflineMutation(params: {
   }
 }
 
+export async function deleteOfflineWorkoutMutation(
+  userId: string,
+  clientMutationId: string
+): Promise<void> {
+  const db = getOfflineDb();
+  if (!db || !userId || !clientMutationId) return;
+  try {
+    await db.runAsync(
+      `DELETE FROM offline_mutation_queue
+       WHERE user_id = ? AND entity_type = 'workout_session' AND client_mutation_id = ?`,
+      [userId, clientMutationId]
+    );
+  } catch (err) {
+    console.warn("[offlineStore] deleteOfflineWorkoutMutation warning:", err);
+  }
+}
+
 export async function listDueOfflineMutations(
   userId: string,
   limit: number = 10

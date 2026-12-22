@@ -634,7 +634,7 @@ Deno.serve(async (req: Request) => {
       const { data: rateAllowed, error: rateErr } = await admin.rpc("increment_rate_limit", {
         p_user_id: callerId,
         p_endpoint: "admin_test_push",
-        p_max_requests: 20,
+        p_limit: 20,
         p_window_seconds: 60,
       });
       if (rateErr) {

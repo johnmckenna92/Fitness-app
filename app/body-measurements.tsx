@@ -3,8 +3,10 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Play,
   Ruler,
   Trash2,
@@ -114,6 +116,7 @@ export default function BodyMeasurementsScreen() {
   const [noteExpanded, setNoteExpanded] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
+  const [otherSitesExpanded, setOtherSitesExpanded] = useState(false);
 
   useEffect(() => {
     const showSub = Keyboard.addListener("keyboardDidShow", (e) => {
@@ -187,12 +190,14 @@ export default function BodyMeasurementsScreen() {
   }, [primaryRequest, measurements, todayUk]);
 
   const requestedSites = useMemo(() => {
-    const all = new Set<MeasurementSite>();
-    for (const req of requests) {
-      for (const s of req.sites) all.add(s);
+    if (!primaryRequest) return [] as MeasurementSite[];
+    const reqSet = new Set<MeasurementSite>(primaryRequest.sites);
+    const ordered = GUIDED_WALKTHROUGH_ORDER.filter((s) => reqSet.has(s));
+    for (const s of primaryRequest.sites) {
+      if (!ordered.includes(s)) ordered.push(s);
     }
-    return Array.from(all);
-  }, [requests]);
+    return ordered;
+  }, [primaryRequest]);
 
   const loggedInCycleSites = useMemo(() => {
     if (!requestProgress) return [] as MeasurementSite[];
@@ -316,12 +321,15 @@ export default function BodyMeasurementsScreen() {
 
   const handleStartWalkthrough = () => {
     const queue =
-      dueRequestedSites.length > 0 ? dueRequestedSites : GUIDED_WALKTHROUGH_ORDER;
+      primaryRequest && requestedSites.length > 0
+        ? dueRequestedSites.length > 0
+          ? dueRequestedSites
+          : requestedSites
+        : GUIDED_WALKTHROUGH_ORDER;
     setGuidedMode("walkthrough");
     setGuidedQueue(queue);
     setGuidedIndex(0);
     populateSiteInputs(queue[0]);
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
   const handleOpenSingleZone = (site: MeasurementSite) => {
@@ -329,7 +337,6 @@ export default function BodyMeasurementsScreen() {
     setGuidedQueue([site]);
     setGuidedIndex(0);
     populateSiteInputs(site);
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
   const handleStepToIndex = (nextIdx: number) => {
@@ -441,21 +448,40 @@ export default function BodyMeasurementsScreen() {
   const activeMeta = activeSite ? MEASUREMENT_SITE_MAP[activeSite] : null;
   const activeLatest = activeSite ? latestBySite[activeSite] : undefined;
   const isGuidedOpen = Boolean(guidedQueue && activeSite && activeMeta);
+
+  useEffect(() => {
+    if (isGuidedOpen) {
+      guidedScrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [isGuidedOpen]);
   const isLastGuidedStep = Boolean(guidedQueue && guidedIndex >= guidedQueue.length - 1);
   const nextSingleSite = useMemo(() => {
     if (guidedMode !== "single" || !activeSite) return null;
-    const due = dueRequestedSites.find((s) => s !== activeSite);
-    if (due) return due;
+    if (primaryRequest && requestedSites.length > 0) {
+      const due = dueRequestedSites.find((s) => s !== activeSite);
+      if (due) return due;
+      const reqIdx = requestedSites.indexOf(activeSite);
+      return reqIdx >= 0 && reqIdx < requestedSites.length - 1
+        ? requestedSites[reqIdx + 1]
+        : null;
+    }
     const idx = GUIDED_WALKTHROUGH_ORDER.indexOf(activeSite);
     return idx >= 0 && idx < GUIDED_WALKTHROUGH_ORDER.length - 1
       ? GUIDED_WALKTHROUGH_ORDER[idx + 1]
       : null;
-  }, [guidedMode, activeSite, dueRequestedSites]);
+  }, [guidedMode, activeSite, primaryRequest, requestedSites, dueRequestedSites]);
 
   const guidedCtaLabel =
-    dueRequestedSites.length > 0 && primaryRequest
-      ? `Start ${CADENCE_LABELS[primaryRequest.cadence]} Check-In (${dueRequestedSites.length} due)`
+    primaryRequest && requestedSites.length > 0
+      ? dueRequestedSites.length > 0
+        ? `Start ${CADENCE_LABELS[primaryRequest.cadence]} Check-In (${dueRequestedSites.length} due)`
+        : `Review ${CADENCE_LABELS[primaryRequest.cadence]} Check-In (${requestedSites.length} sites)`
       : "Start Guided Check-In";
+
+  const unrequestedSiteCount = useMemo(
+    () => MEASUREMENT_SITES.filter((s) => !requestedSet.has(s.site)).length,
+    [requestedSet]
+  );
 
   return (
     <KeyboardAvoidingView
@@ -909,7 +935,32 @@ export default function BodyMeasurementsScreen() {
               </View>
             )}
 
-            {(
+            {requestedSites.length > 0 && unrequestedSiteCount > 0 && (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={() => setOtherSitesExpanded((prev) => !prev)}
+                style={[
+                  styles.otherSitesToggle,
+                  { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                ]}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <AppText style={[styles.zoneTitle, { color: colors.text }]}>
+                    Other Sites (Optional)
+                  </AppText>
+                  <AppText style={[styles.zoneMeta, { color: colors.textSecondary }]}>
+                    {unrequestedSiteCount} additional {unrequestedSiteCount === 1 ? "site" : "sites"}
+                  </AppText>
+                </View>
+                {otherSitesExpanded ? (
+                  <ChevronUp size={18} color={colors.textSecondary} />
+                ) : (
+                  <ChevronDown size={18} color={colors.textSecondary} />
+                )}
+              </TouchableOpacity>
+            )}
+
+            {(requestedSites.length === 0 || otherSitesExpanded) && (
               [
                 { key: "upper", title: "UPPER BODY" },
                 { key: "core", title: "CORE" },
@@ -1375,6 +1426,16 @@ const styles = StyleSheet.create({
   inlineMapEntry: {
     borderTopWidth: 1,
     paddingTop: 12,
+    gap: 10,
+  },
+  otherSitesToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
     gap: 10,
   },
 });
