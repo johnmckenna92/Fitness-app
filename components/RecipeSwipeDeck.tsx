@@ -501,7 +501,7 @@ function CardContent({
         <View style={[styles.macrosGrid, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
           <View style={styles.macroCol}>
             <AppText style={[styles.macroNum, { color: colors.text }]}>{calories}</AppText>
-            <AppText style={[styles.macroName, { color: colors.textMuted }]}>KCAL/SERV</AppText>
+            <AppText style={[styles.macroName, { color: colors.textMuted }]}>KCAL / SERV</AppText>
           </View>
           <View style={[styles.macroDivider, { backgroundColor: colors.borderSubtle }]} />
           <View style={styles.macroCol}>

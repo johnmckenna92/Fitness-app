@@ -52,7 +52,7 @@ export function QuickWeightLogSheet({
   onSaved,
 }: QuickWeightLogSheetProps) {
   const { profile, session, refreshProfile } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const [unit, setUnit] = useState<WeightUnit>("kg");
   const [valueInput, setValueInput] = useState("");
@@ -125,7 +125,7 @@ export function QuickWeightLogSheet({
     }
   };
 
-  const ctaTextColor = isDark ? colors.background : "#ffffff";
+  const ctaTextColor = colors.onPrimary;
   const todayStr = getLocalDateString();
   const targetDate = selectedDate || todayStr;
   const isToday = targetDate === todayStr;
@@ -160,15 +160,19 @@ export function QuickWeightLogSheet({
 
     try {
       setIsSaving(true);
-      await recordWeightLog(userId, weightKg, loggedAtIso, {
+      const res = await recordWeightLog(userId, weightKg, loggedAtIso, {
         updateProfileBaseline: isToday,
       });
       if (isToday) {
         await suppressTodayWeighInReminder();
       }
-      await useAppStore.getState().loadWeightLogsForDate(userId, targetDate, true);
-      if (isToday) {
-        await refreshProfile();
+      if (res.queued) {
+        useAppStore.getState().applyOptimisticWeightLog(userId, targetDate, weightKg, loggedAtIso);
+      } else {
+        await useAppStore.getState().loadWeightLogsForDate(userId, targetDate, true);
+        if (isToday) {
+          await refreshProfile();
+        }
       }
       if (onSaved) {
         await onSaved();

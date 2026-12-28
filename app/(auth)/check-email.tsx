@@ -47,6 +47,26 @@ export default function CheckEmailScreen() {
           await Linking.openURL('message://');
           return;
         }
+      } else if (Platform.OS === 'android') {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const IntentLauncher = require('expo-intent-launcher');
+          const startActivity = IntentLauncher?.startActivityAsync ?? IntentLauncher?.default?.startActivityAsync;
+          if (typeof startActivity === 'function') {
+            await startActivity('android.intent.action.MAIN', {
+              category: 'android.intent.category.APP_EMAIL',
+              flags: 0x10000000,
+            });
+            return;
+          }
+        } catch {
+          // Fall through to mailto:
+        }
+        const canMailto = await Linking.canOpenURL('mailto:').catch(() => false);
+        if (canMailto) {
+          await Linking.openURL('mailto:');
+          return;
+        }
       }
       setIsIntentionalBackground(false);
       setStatusMessage(
@@ -192,7 +212,7 @@ export default function CheckEmailScreen() {
           activeOpacity={0.75}
         >
           <AppText style={[styles.tertiaryButtonText, { color: colors.primary }]}>
-            I&apos;ve Verified — Sign In
+            I&apos;ve Verified · Sign In
           </AppText>
         </TouchableOpacity>
       </ScrollView>
@@ -220,7 +240,15 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 26, fontWeight: '800', textAlign: 'center', marginBottom: 10 },
   subtitle: { fontSize: 15, textAlign: 'center', marginBottom: 6 },
-  emailText: { fontSize: 16, fontWeight: '700', textAlign: 'center', marginBottom: 16 },
+  emailText: {
+    width: '100%',
+    flexShrink: 1,
+    paddingHorizontal: 8,
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 16,
+  },
   bodyText: { fontSize: 14, lineHeight: 21, textAlign: 'center', marginBottom: 24 },
   feedbackBox: {
     width: '100%',

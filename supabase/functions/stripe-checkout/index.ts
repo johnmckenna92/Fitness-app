@@ -87,7 +87,7 @@ Deno.serve(async (req: Request) => {
     const adminDb = createClient(supabaseUrl, serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } });
     const { data: profile, error: profErr } = await adminDb
       .from("profiles")
-      .select("stripe_customer_id, is_banned, role")
+      .select("stripe_customer_id, is_banned, role, trainer_id, client_state, account_status, billing_provider, is_pro, subscription_expires_at")
       .eq("id", user.id)
       .maybeSingle();
 
@@ -98,6 +98,24 @@ Deno.serve(async (req: Request) => {
 
     if (profile?.is_banned === true) {
       return jsonResponse({ error: "Account access is restricted." }, 403);
+    }
+
+    if (profile?.account_status && profile.account_status !== "active") {
+      return jsonResponse({ error: "Subscriptions cannot be activated while account deletion is scheduled." }, 403);
+    }
+
+    if (config.purchase_type === "tier") {
+      if (profile?.trainer_id && profile?.client_state !== "deactivated") {
+        return jsonResponse({ error: "Coach-linked accounts inherit capabilities from their coach." }, 403);
+      }
+      const hasActiveGooglePlay =
+        profile?.billing_provider === "google_play" &&
+        profile?.is_pro === true &&
+        (!profile.subscription_expires_at ||
+          Date.parse(String(profile.subscription_expires_at)) + 24 * 60 * 60 * 1000 > Date.now());
+      if (hasActiveGooglePlay) {
+        return jsonResponse({ error: "Your Pro plan is already active via Google Play." }, 409);
+      }
     }
 
     if (config.purchase_type !== "tier" && profile?.role !== "trainer") {

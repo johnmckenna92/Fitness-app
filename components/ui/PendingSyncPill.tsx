@@ -43,7 +43,7 @@ export function PendingSyncPill({ userId }: { userId?: string | null }) {
       onPress={() => {
         if (!userId || syncing) return;
         setSyncing(true);
-        void flushOfflineQueue(userId).finally(() => setSyncing(false));
+        void flushOfflineQueue(userId, { ignoreBackoff: true }).finally(() => setSyncing(false));
       }}
       accessibilityRole="button"
       accessibilityLabel="Saved on device, waiting to sync. Tap to retry."

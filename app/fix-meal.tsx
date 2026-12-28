@@ -10,32 +10,33 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { useAuth } from "../ctx/AuthContext";
 import { useSystemStatus } from "../ctx/SystemStatusContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
-import { fixMyMeal } from "../lib/gemini";
+import { useNetworkStatus } from "../hooks/useNetworkStatus";
+import { FixMealStructuredResult, fixMyMeal } from "../lib/gemini";
 import { buildLocalHealthRagSnapshot } from "../services/localHealthRagService";
-import { FormattedMarkdown } from "../components/FormattedMarkdown";
 import { AutomationPausedBanner } from "../components/maintenance/AutomationPausedBanner";
-import { AppText as AppTextComp } from "../components/ui/AppText";
+import { OfflineNoticeBanner } from "../components/ui/OfflineNoticeBanner";
+import { AppText as Text } from "../components/ui/AppText";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
+import { ToolUnavailableView } from "../components/ui/ToolUnavailableView";
+import { FONT_FAMILY } from "../constants/Typography";
 import { EdgeFunctionError } from "../utils/edgeFunctionError";
 import { prepareImageForUpload } from "../utils/mediaUpload";
 import { setIsIntentionalBackground } from "./_layout";
 
 const SAMPLE_MEALS = [
-  "2 slices pepperoni pizza & cola",
-  "Double cheeseburger and large fries",
-  "Creamy chicken & bacon pasta",
-  "Cheese & ham toastie with crisps",
+  "Pepperoni pizza & cola",
+  "Double cheeseburger & fries",
+  "Creamy chicken bacon pasta",
+  "Cheese & ham toastie",
 ];
 
 export default function FixMealScreen() {
@@ -43,7 +44,9 @@ export default function FixMealScreen() {
   const insets = useSafeAreaInsets();
   const { suppressLockForPicker, profile } = useAuth();
   const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
-  const { hasProAccess: isProUser, isActiveTrainerLinked } = useEntitlements();
+  const { hasFeature, isActiveTrainerLinked } = useEntitlements();
+  const hasFixMealAccess = hasFeature("smart_label_scanner");
+  const { isOffline } = useNetworkStatus();
   const { colors } = useTheme();
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
 
@@ -51,9 +54,11 @@ export default function FixMealScreen() {
   const [photoUri, setPhotoUri] = useState<string | null>(null);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [result, setResult] = useState<FixMealStructuredResult | null>(null);
 
   const handleSelectSample = (sample: string) => {
+    setInlineError(null);
     setInput(sample);
   };
 
@@ -61,15 +66,21 @@ export default function FixMealScreen() {
     setInput("");
     setPhotoUri(null);
     setPhotoBase64(null);
+    setInlineError(null);
     setResult(null);
   };
 
   const handlePickShopPhoto = async (source: "camera" | "library") => {
-    if (!isProUser) {
-      router.push("/subscription" as any);
+    if (!hasFixMealAccess) {
+      if (!isActiveTrainerLinked) {
+        router.push("/subscription" as any);
+      } else {
+        setInlineError("Fix My Meal is included with the Smart Kitchen coaching suite. Speak with your coach in Coach Hub.");
+      }
       return;
     }
 
+    setInlineError(null);
     try {
       suppressLockForPicker();
       setIsIntentionalBackground(true);
@@ -78,11 +89,7 @@ export default function FixMealScreen() {
       if (source === "camera") {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== "granted") {
-          Toast.show({
-            type: "error",
-            text1: "Permission Required",
-            text2: "Camera access is needed to photograph a supermarket meal or label.",
-          });
+          setInlineError("Camera access is needed to photograph a supermarket meal or label.");
           return;
         }
         pickerResult = await ImagePicker.launchCameraAsync({
@@ -93,11 +100,7 @@ export default function FixMealScreen() {
       } else {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== "granted") {
-          Toast.show({
-            type: "error",
-            text1: "Permission Required",
-            text2: "Photo library access is needed to select a meal photo.",
-          });
+          setInlineError("Photo library access is needed to select a meal photo.");
           return;
         }
         pickerResult = await ImagePicker.launchImageLibraryAsync({
@@ -117,39 +120,36 @@ export default function FixMealScreen() {
         setPhotoUri(prepared.uri);
         setPhotoBase64(prepared.base64);
       }
-    } catch (err: any) {
-      Toast.show({
-        type: "error",
-        text1: "Image Error",
-        text2: err?.message || "Could not process the selected photo.",
-      });
+    } catch {
+      setInlineError("Could not process the selected photo. Please try another image.");
     }
   };
 
   const handleSubmit = async () => {
     Keyboard.dismiss();
 
-    if (systemStatus.ai_paused) return;
+    if (systemStatus.ai_paused || isOffline) return;
 
-    if (!isProUser) {
-      router.push("/subscription" as any);
+    if (!hasFixMealAccess) {
+      if (!isActiveTrainerLinked) {
+        router.push("/subscription" as any);
+      } else {
+        setInlineError("Fix My Meal is included with the Smart Kitchen coaching suite. Speak with your coach in Coach Hub.");
+      }
       return;
     }
 
     const trimmed = input.trim();
     if (!trimmed && !photoBase64) {
-      Toast.show({
-        type: "error",
-        text1: "Input Required",
-        text2: "Enter a meal idea or attach a shop meal photo to fix.",
-      });
+      setInlineError("Enter a meal idea or attach a shop meal photo to fix.");
       return;
     }
 
+    setInlineError(null);
     setIsLoading(true);
     try {
       const enhancedContext =
-        profile?.id && (profile as any)?.enhanced_coach_context_enabled
+        profile?.id && !isActiveTrainerLinked && (profile as any)?.enhanced_coach_context_enabled
           ? await buildLocalHealthRagSnapshot(profile.id, profile.step_goal ?? 10000)
           : undefined;
       const response = await fixMyMeal(trimmed, photoBase64, "image/jpeg", enhancedContext);
@@ -162,22 +162,23 @@ export default function FixMealScreen() {
         markAiPausedLocally();
         return;
       }
-      if (err?.isExpectedGuard) {
-        console.warn("Fix meal guardrail:", err?.status, err?.message);
+      if (err instanceof EdgeFunctionError && err.isExpectedGuard) {
+        console.warn("Fix meal guardrail:", err.status, err.message);
+        setInlineError(err.message);
       } else {
         console.error("Fix meal error:", err);
+        setInlineError("Could not re-engineer this meal right now. Please try again.");
       }
-      Toast.show({
-        type: "error",
-        text1: "Failed to Fix Meal",
-        text2: err?.message || "Something went wrong. Please try again.",
-      });
     } finally {
       setIsLoading(false);
     }
   };
 
-  const canSubmit = !isLoading && !systemStatus.ai_paused && (input.trim().length > 0 || Boolean(photoBase64));
+  const canSubmit =
+    !isLoading &&
+    !systemStatus.ai_paused &&
+    !isOffline &&
+    (input.trim().length > 0 || Boolean(photoBase64));
   const ctaTextColor = colors.onPrimary;
   const submitBgColor = isLoading
     ? colors.surfaceSubtle
@@ -195,9 +196,13 @@ export default function FixMealScreen() {
     ? colors.onPrimary
     : colors.textMuted;
 
-  const headerPill = isActiveTrainerLinked ? undefined : isProUser ? (
+  if (isActiveTrainerLinked && !hasFixMealAccess) {
+    return <ToolUnavailableView title="Fix My Meal" />;
+  }
+
+  const headerPill = isActiveTrainerLinked ? undefined : hasFixMealAccess ? (
     <View style={[styles.proActivePill, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primary }]}>
-      <AppTextComp style={[styles.proActivePillText, { color: colors.primaryText }]}>PRO</AppTextComp>
+      <Text style={[styles.proActivePillText, { color: colors.primaryText }]}>PRO</Text>
     </View>
   ) : (
     <TouchableOpacity
@@ -209,7 +214,7 @@ export default function FixMealScreen() {
       activeOpacity={0.7}
     >
       <Ionicons name="lock-closed" size={11} color={colors.primaryText} />
-      <AppTextComp style={[styles.proLockedPillText, { color: colors.primaryText }]}>PRO</AppTextComp>
+      <Text style={[styles.proLockedPillText, { color: colors.primaryText }]}>PRO</Text>
     </TouchableOpacity>
   );
 
@@ -238,6 +243,9 @@ export default function FixMealScreen() {
         {/* Input Card */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           {systemStatus.ai_paused && <AutomationPausedBanner />}
+          {!systemStatus.ai_paused && isOffline && (
+            <OfflineNoticeBanner message="Connect to the internet to fix this meal. Your meal text and photo are kept safely below." />
+          )}
           <View style={styles.cardHeader}>
             <Ionicons name="fast-food-outline" size={18} color={colors.primary} />
             <Text style={[styles.cardTitle, { color: colors.text }]}>What do you want to eat?</Text>
@@ -296,7 +304,10 @@ export default function FixMealScreen() {
               placeholder="e.g. 2 slices of pepperoni pizza with garlic dip and a sugary fizzy drink..."
               placeholderTextColor={colors.textMuted}
               value={input}
-              onChangeText={setInput}
+              onChangeText={(t) => {
+                setInput(t);
+                if (inlineError) setInlineError(null);
+              }}
               editable={!isLoading}
               maxLength={500}
             />
@@ -310,6 +321,18 @@ export default function FixMealScreen() {
               </TouchableOpacity>
             )}
           </View>
+
+          {inlineError ? (
+            <View
+              style={[
+                styles.inlineErrorBanner,
+                { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+              ]}
+            >
+              <Ionicons name="alert-circle-outline" size={16} color={colors.destructive} />
+              <Text style={[styles.inlineErrorText, { color: colors.text }]}>{inlineError}</Text>
+            </View>
+          ) : null}
 
           {/* Shop Meal / Label Photo Row */}
           <View style={styles.photoActionsRow}>
@@ -350,8 +373,8 @@ export default function FixMealScreen() {
             </View>
           )}
 
-          {/* Submit / Pro-Gated Button */}
-          {isProUser ? (
+          {/* Submit / Entitlement-Gated Button */}
+          {hasFixMealAccess ? (
             <TouchableOpacity
               style={[
                 styles.submitButton,
@@ -379,6 +402,18 @@ export default function FixMealScreen() {
                 </>
               )}
             </TouchableOpacity>
+          ) : isActiveTrainerLinked ? (
+            <View
+              style={[
+                styles.coachNoticeBox,
+                { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+              ]}
+            >
+              <Ionicons name="shield-checkmark-outline" size={18} color={colors.primaryText} />
+              <Text style={[styles.coachNoticeText, { color: colors.textSecondary }]}>
+                Included with the Smart Kitchen coaching suite. Speak with your coach in Coach Hub to enable it.
+              </Text>
+            </View>
           ) : (
             <TouchableOpacity
               style={[
@@ -388,16 +423,14 @@ export default function FixMealScreen() {
               onPress={() => router.push("/subscription" as any)}
               activeOpacity={0.85}
             >
-              <View style={styles.proGateIconCircle}>
-                <Ionicons name="lock-closed" size={15} color={ctaTextColor} />
-              </View>
+              <Ionicons name="lock-closed" size={16} color={ctaTextColor} />
               <Text style={[styles.proGateButtonText, { color: ctaTextColor }]}>
                 Unlock with Pro to Fix Meal
               </Text>
             </TouchableOpacity>
           )}
 
-          {!isProUser && (
+          {!hasFixMealAccess && !isActiveTrainerLinked && (
             <View style={styles.proHintRow}>
               <Ionicons
                 name="information-circle-outline"
@@ -405,7 +438,7 @@ export default function FixMealScreen() {
                 color={colors.textMuted}
               />
               <Text style={[styles.proHintText, { color: colors.textMuted }]}>
-                Pro unlocks unlimited Smart Sports Nutritionist fixes.
+                Pro unlocks Fix My Meal with UK supermarket swaps.
               </Text>
             </View>
           )}
@@ -422,28 +455,83 @@ export default function FixMealScreen() {
           </View>
         )}
 
-        {/* Results Card */}
+        {/* Results Card (Structured Clinical Swiss Matte) */}
         {result && !isLoading && (
           <View style={[styles.resultCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <View style={[styles.resultHeader, { borderBottomColor: colors.borderSubtle }]}>
               <View style={styles.resultTitleGroup}>
                 <View style={[styles.resultIconCircle, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
-                  <Ionicons name="checkmark-done" size={16} color={colors.primary} />
+                  <Ionicons name="checkmark-done" size={16} color={colors.primaryText} />
                 </View>
-                <Text style={[styles.resultTitle, { color: colors.text }]}>Nutritionist Breakdown</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.resultTitle, { color: colors.text }]}>Macro Breakdown</Text>
+                  <Text style={[styles.resultMealTitle, { color: colors.textSecondary }]} numberOfLines={2}>
+                    {result.meal_title} · {result.prep_time_mins} mins
+                  </Text>
+                </View>
               </View>
               <TouchableOpacity
                 onPress={handleClear}
                 style={[styles.resetButton, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
                 activeOpacity={0.7}
               >
-                <Ionicons name="trash-outline" size={16} color={colors.destructive} />
+                <Ionicons name="trash-outline" size={15} color={colors.destructive} />
                 <Text style={[styles.resetButtonText, { color: colors.destructive }]}>Reset</Text>
               </TouchableOpacity>
             </View>
 
-            <View style={styles.markdownWrapper}>
-              <FormattedMarkdown>{result}</FormattedMarkdown>
+            {/* Upgraded Macros Strip */}
+            <View style={styles.macroGrid}>
+              {[
+                { label: "KCAL", value: `${result.upgraded_macros.calories}` },
+                { label: "PROTEIN", value: `${result.upgraded_macros.protein_g}g` },
+                { label: "CARBS", value: `${result.upgraded_macros.carbs_g}g` },
+                { label: "FATS", value: `${result.upgraded_macros.fats_g}g` },
+              ].map((m) => (
+                <View
+                  key={m.label}
+                  style={[styles.macroBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                >
+                  <Text style={[styles.macroBoxValue, { color: colors.text }]}>{m.value}</Text>
+                  <Text style={[styles.macroBoxLabel, { color: colors.textMuted }]}>{m.label}</Text>
+                </View>
+              ))}
+            </View>
+            <Text style={[styles.macroSummaryNote, { color: colors.textSecondary }]}>
+              {result.upgraded_macros.summary_note}
+            </Text>
+
+            {/* The Problem */}
+            <View style={[styles.sectionCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.sectionEyebrow, { color: colors.destructive }]}>THE PROBLEM</Text>
+              {result.the_problem.map((line, i) => (
+                <View key={`prob-${i}`} style={styles.bulletRow}>
+                  <Text style={[styles.bulletDot, { color: colors.destructive }]}>•</Text>
+                  <Text style={[styles.bulletBody, { color: colors.text }]}>{line}</Text>
+                </View>
+              ))}
+            </View>
+
+            {/* The Fix */}
+            <View style={[styles.sectionCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.sectionEyebrow, { color: colors.primaryText }]}>THE FIX (UK SWAPS)</Text>
+              {result.the_fix.map((line, i) => (
+                <View key={`fix-${i}`} style={styles.bulletRow}>
+                  <Text style={[styles.bulletDot, { color: colors.primaryText }]}>•</Text>
+                  <Text style={[styles.bulletBody, { color: colors.text }]}>{line}</Text>
+                </View>
+              ))}
+            </View>
+
+            {/* Quick Instructions */}
+            <View style={[styles.sectionCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <Text style={[styles.sectionEyebrow, { color: colors.textSecondary }]}>QUICK INSTRUCTIONS</Text>
+              {result.quick_instructions.map((step, i) => (
+                <View key={`step-${i}`} style={styles.bulletRow}>
+                  <Text style={[styles.stepNum, { color: colors.primaryText }]}>{i + 1}.</Text>
+                  <Text style={[styles.bulletBody, { color: colors.text }]}>{step}</Text>
+                </View>
+              ))}
             </View>
 
             <TouchableOpacity
@@ -456,6 +544,8 @@ export default function FixMealScreen() {
               ]}
               onPress={() => {
                 setInput("");
+                setPhotoUri(null);
+                setPhotoBase64(null);
                 setResult(null);
                 scrollViewRef.current?.scrollTo({ y: 0, animated: true });
               }}
@@ -651,14 +741,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 10,
   },
-  proGateIconCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
   proGateButtonText: {
     fontSize: 15,
     fontWeight: "bold",
@@ -710,6 +792,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    flex: 1,
+    paddingRight: 8,
   },
   resultIconCircle: {
     width: 26,
@@ -721,7 +805,13 @@ const styles = StyleSheet.create({
   },
   resultTitle: {
     fontSize: 16,
-    fontWeight: "bold",
+    fontFamily: FONT_FAMILY.extrabold,
+  },
+  resultMealTitle: {
+    fontSize: 12.5,
+    fontFamily: FONT_FAMILY.medium,
+    marginTop: 1,
+    fontVariant: ["tabular-nums"],
   },
   resetButton: {
     flexDirection: "row",
@@ -735,8 +825,101 @@ const styles = StyleSheet.create({
   resetButtonText: {
     fontSize: 12,
   },
-  markdownWrapper: {
-    marginTop: 4,
+  inlineErrorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 12,
+  },
+  inlineErrorText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: FONT_FAMILY.medium,
+    lineHeight: 17,
+  },
+  coachNoticeBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+  },
+  coachNoticeText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontFamily: FONT_FAMILY.medium,
+    lineHeight: 17,
+  },
+  macroGrid: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 8,
+  },
+  macroBox: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    alignItems: "center",
+  },
+  macroBoxValue: {
+    fontSize: 15,
+    fontFamily: FONT_FAMILY.extrabold,
+    fontVariant: ["tabular-nums"],
+  },
+  macroBoxLabel: {
+    fontSize: 9.5,
+    fontFamily: FONT_FAMILY.bold,
+    letterSpacing: 0.5,
+    marginTop: 2,
+  },
+  macroSummaryNote: {
+    fontSize: 12.5,
+    fontFamily: FONT_FAMILY.regular,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  sectionCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+    marginBottom: 10,
+  },
+  sectionEyebrow: {
+    fontSize: 10.5,
+    fontFamily: FONT_FAMILY.extrabold,
+    letterSpacing: 0.7,
+    marginBottom: 2,
+  },
+  bulletRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+  },
+  bulletDot: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontFamily: FONT_FAMILY.extrabold,
+  },
+  stepNum: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontFamily: FONT_FAMILY.extrabold,
+    fontVariant: ["tabular-nums"],
+    minWidth: 16,
+  },
+  bulletBody: {
+    flex: 1,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontFamily: FONT_FAMILY.regular,
   },
   actionAgainButton: {
     flexDirection: "row",

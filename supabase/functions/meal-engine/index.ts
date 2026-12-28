@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@^2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import { enforceFeatureEntitlement } from "../_shared/aiGuard.ts";
 import { passesServerDietaryFilter } from "../_shared/exclusions.ts";
 import {
   BaseCategory,
@@ -496,6 +497,24 @@ Deno.serve(async (req: Request) => {
       .eq("id", targetUserId)
       .maybeSingle();
     if (!targetProfile) return Response.json({ error: "Profile not found" }, { status: 404, headers: corsHeaders });
+
+    // For client-initiated calls where client is actively trainer-linked, require effective smart_kitchen access
+    if (
+      callerId === targetUserId &&
+      targetProfile.trainer_id &&
+      targetProfile.client_state !== "deactivated"
+    ) {
+      const ent = await enforceFeatureEntitlement({
+        req,
+        corsHeaders,
+        requiredSuite: "smart_kitchen",
+        legacyKeys: ["ai_meal_planner", "cooking_mode", "smart_label_scanner"],
+        allowStandalonePro: true,
+        featureLabel: "Meal Planner",
+        userId: callerId,
+      });
+      if (!ent.allowed && ent.response) return ent.response;
+    }
 
     if (action === "get_or_generate_daily_instance") {
       const targetDate = String(body?.target_date || new Date().toISOString().slice(0, 10));

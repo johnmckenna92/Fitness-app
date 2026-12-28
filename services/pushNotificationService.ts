@@ -410,7 +410,7 @@ export async function syncLocalMeasurementCheckInReminders(params: {
       identifier: `${MEASUREMENT_NOTIF_ID_PREFIX}${requestId}`,
       content: {
         title: "Body Measurement Check-In",
-        body: "Your coach requested a body measurement update. Tap to log your zones.",
+        body: "Your coach requested a body measurement update. Tap to log your sites.",
         sound: true,
         data: { route: `/body-measurements?requestId=${requestId}` },
       },

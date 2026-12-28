@@ -46,17 +46,19 @@ function buildDeterministicHeadline(row: MonthlyReviewRecord): string {
   const weightNote =
     typeof row.weight_delta_kg === "number" && Number.isFinite(row.weight_delta_kg)
       ? row.weight_delta_kg === 0
-        ? "Body weight held steady across the month."
-        : `Body weight shifted by ${row.weight_delta_kg > 0 ? "+" : ""}${row.weight_delta_kg.toFixed(1)} kg across the month.`
+        ? "Your weight stayed steady over the month."
+        : row.weight_delta_kg < 0
+          ? `Your weight dropped ${Math.abs(row.weight_delta_kg).toFixed(1)} kg over the month.`
+          : `Your weight gained ${Math.abs(row.weight_delta_kg).toFixed(1)} kg over the month.`
       : `Your longest logging run reached ${row.longest_streak_days} consecutive days.`;
 
-  return `In ${monthLabel}, you recorded ${row.on_track_days} On-Track Days across ${row.days_logged} logged days (${row.consistency_pct}% consistency). ${weightNote}`;
+  return `In ${monthLabel}, you hit ${row.on_track_days} On-Track Days across ${row.days_logged} logged days (${row.consistency_pct}% consistency). ${weightNote}`;
 }
 
 function isValidHeadline(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 340) return false;
-  if (/\badherence\b/i.test(trimmed)) return false;
+  if (/\b(adherence|yielded|shifted slightly)\b|reflecting steady consistency|\u2014/i.test(trimmed)) return false;
   if (/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(trimmed)) return false;
   const sentences = trimmed
     .split(/(?<=[.!?])\s+/)
@@ -102,7 +104,7 @@ Deno.serve(async (req: Request) => {
     const currentUkMonthStart = getCurrentUkMonthStart();
     if (monthStartDate >= currentUkMonthStart) {
       return Response.json(
-        { error: "Monthly statements unlock on the 1st of the following month." },
+        { error: "Monthly reviews unlock on the 1st of the following month." },
         { status: 400, headers: corsHeaders }
       );
     }
@@ -175,7 +177,7 @@ Deno.serve(async (req: Request) => {
 
     if (reviewErr) {
       return Response.json(
-        { error: "Unable to load monthly statement." },
+        { error: "Unable to load monthly review." },
         { status: 500, headers: corsHeaders }
       );
     }
@@ -183,7 +185,7 @@ Deno.serve(async (req: Request) => {
     const typedRow = reviewRow as MonthlyReviewRecord | null;
     if (!typedRow || typedRow.days_logged < 10) {
       return Response.json(
-        { error: "At least 10 logged days are required to unlock this monthly statement." },
+        { error: "At least 10 logged days are required to unlock this monthly review." },
         { status: 400, headers: corsHeaders }
       );
     }
@@ -247,13 +249,13 @@ Deno.serve(async (req: Request) => {
       months_active: typedRow.since_day_one?.months_active ?? null,
     };
 
-    const systemPrompt = `You write concise monthly nutrition statement headlines for MacroStack.
+    const systemPrompt = `You write concise monthly nutrition review headlines for MacroStack.
 Rules:
 - Use strict British English (e.g. "consistency", "On-Track Days", "kilograms" or "kg").
 - Capitalise "Consistency" ONLY at the start of a sentence or in a title; write lowercase "consistency" mid-sentence.
-- Match the exact UK units and rounding from numericSummary (e.g. "-1.1 kg", "2,142 kcal" with comma separator, "149 g" with a space before g).
-- Write AT MOST 2 short, calm, analytical sentences (pension-statement clarity).
-- NEVER use the word "adherence". Always say "consistency" / "On-Track Days".
+- Match the exact UK units and rounding from numericSummary (e.g. "dropped 1.1 kg", "2,142 kcal" with comma separator, "149 g" with a space before g).
+- Write AT MOST 2 short, calm, plain-spoken sentences.
+- NEVER use the words "adherence", "yielded", "shifted slightly", "reflecting steady consistency", or em-dashes. Always say "consistency" / "On-Track Days" and phrase weight changes naturally ("dropped X.X kg", "gained X.X kg", "stayed steady").
 - NEVER use emojis, exclamation marks, markdown, or bullet points.
 - Refer only to the provided aggregate numbers.`;
 

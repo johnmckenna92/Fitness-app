@@ -34,6 +34,7 @@ import {
   computeIngredientsHash,
   getClearedShopSignature,
   getShopWeekStartDate,
+  loadAddedRecipeIngredients,
   loadManualStaples,
   loadShoppingList,
   saveClearedShopSignature,
@@ -94,6 +95,7 @@ export default function PlannerAndShopScreen() {
   const [raw, setRaw] = useState<string[]>([]);
   const [sections, setSections] = useState<ChecklistSection[]>([]);
   const [staples, setStaples] = useState<string[]>([]);
+  const [addedRecipeIngs, setAddedRecipeIngs] = useState<string[]>([]);
   const [isLoadingShop, setIsLoadingShop] = useState(false);
   const [alert, setAlert] = useState({ visible: false, title: "", message: "" });
 
@@ -105,11 +107,12 @@ export default function PlannerAndShopScreen() {
     setIsLoadingPlanner(true);
     setIsLoadingShop(true);
     try {
-      const [loadedPlan, loadedSaved, shopRes, loadedStaples, savedClearedSig, shopWeekStart] = await Promise.all([
+      const [loadedPlan, loadedSaved, shopRes, loadedStaples, loadedAddedRecipes, savedClearedSig, shopWeekStart] = await Promise.all([
         loadWeeklyMealPlan(userId, weekStartDate),
         fetchSavedWeeklyPlans(userId, weekStartDate),
         loadShoppingList(userId),
         loadManualStaples(userId),
+        loadAddedRecipeIngredients(userId),
         getClearedShopSignature(userId),
         getShopWeekStartDate(userId),
       ]);
@@ -117,6 +120,7 @@ export default function PlannerAndShopScreen() {
       setSavedPlans(loadedSaved);
       setClearedSignature(savedClearedSig);
       setStaples(loadedStaples);
+      setAddedRecipeIngs(loadedAddedRecipes);
 
       const hasExistingItems = shopRes.sections.length > 0 || shopRes.rawIngredients.length > 0;
       const isEmptyNewWeek = loadedPlan.meals.length === 0;
@@ -170,12 +174,20 @@ export default function PlannerAndShopScreen() {
   useEffect(() => {
     if (activeSegment !== "shop" || !userId || isLoadingPlanner || isLoadingShop) return;
     const plannerIngs = aggregatePlannerIngredients(plan.meals);
-    const combinedRaw = [...plannerIngs, ...staples];
-    if (combinedRaw.length === 0) return;
-    const currentSig = computeIngredientsHash(combinedRaw);
-    if (clearedSignature && clearedSignature === currentSig && sectionsRef.current.length === 0) {
+    const planSig = computeIngredientsHash(plannerIngs);
+    const isPlanCleared = Boolean(clearedSignature && clearedSignature === planSig);
+    const activePlanIngs = isPlanCleared ? [] : plannerIngs;
+    const combinedRaw = [...activePlanIngs, ...addedRecipeIngs, ...staples];
+
+    if (combinedRaw.length === 0) {
+      if (sectionsRef.current.length > 0) {
+        setRaw([]);
+        setSections([]);
+      }
       return;
     }
+
+    const currentSig = computeIngredientsHash(combinedRaw);
     // Rebuild if signature changed OR if cached sections have unconsolidated legacy items without itemKey
     const hasUnconsolidatedCache =
       sectionsRef.current.length > 0 &&
@@ -192,7 +204,7 @@ export default function PlannerAndShopScreen() {
     setIsStalePreviousWeek(false);
     void saveShopWeekStartDate(weekStartDate, userId);
     void saveShoppingList(combinedRaw, consolidatedSections, userId);
-  }, [activeSegment, userId, weekStartDate, plan.meals, staples, isLoadingPlanner, isLoadingShop, clearedSignature]);
+  }, [activeSegment, userId, weekStartDate, plan.meals, staples, addedRecipeIngs, isLoadingPlanner, isLoadingShop, clearedSignature]);
   const handleUpdateServings = async (mealId: string, nextServings: number) => {
     if (!userId) return;
     const updated = await updatePlannedMealServings(userId, weekStartDate, mealId, nextServings);
@@ -395,7 +407,7 @@ export default function PlannerAndShopScreen() {
   const handleRegenerateFromPlan = async () => {
     if (!userId) return;
     const plannerIngs = aggregatePlannerIngredients(plan.meals);
-    const combinedRaw = [...plannerIngs, ...staples];
+    const combinedRaw = [...plannerIngs, ...addedRecipeIngs, ...staples];
 
     if (combinedRaw.length === 0) {
       setAlert({
@@ -420,6 +432,26 @@ export default function PlannerAndShopScreen() {
     await saveShopWeekStartDate(weekStartDate, userId);
     await saveShoppingList(combinedRaw, consolidatedSections, userId);
     triggerSaveTick();
+  };
+
+  const handleClearWeek = () => {
+    if (!userId || plan.meals.length === 0) return;
+    showAppAlert(
+      "Clear Weekly Plan",
+      `Remove all ${plan.meals.length} planned meal${plan.meals.length === 1 ? "" : "s"} from this week?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clear Week",
+          style: "destructive",
+          onPress: async () => {
+            const updated = await saveWeeklyMealPlan(userId, weekStartDate, [], plan.title);
+            setPlan(updated);
+            triggerSaveTick();
+          },
+        },
+      ]
+    );
   };
 
   const handleClearStaleWeek = async () => {
@@ -458,14 +490,11 @@ export default function PlannerAndShopScreen() {
     void saveManualStaples(nextStaples, userId);
 
     const plannerIngs = aggregatePlannerIngredients(plan.meals);
-    const nextRaw = [...plannerIngs, ...nextStaples];
+    const planSig = computeIngredientsHash(plannerIngs);
+    const activePlanIngs = clearedSignature && clearedSignature === planSig ? [] : plannerIngs;
+    const nextRaw = [...activePlanIngs, ...addedRecipeIngs, ...nextStaples];
     const nextSig = computeIngredientsHash(nextRaw);
     lastSyncedSigRef.current = nextSig;
-
-    if (clearedSignature) {
-      setClearedSignature(null);
-      void clearClearedShopSignature(userId);
-    }
 
     const prevCheckedKeys = collectCheckedKeys(sectionsRef.current);
     const nextSections = consolidateShoppingList(nextRaw, prevCheckedKeys);
@@ -481,7 +510,9 @@ export default function PlannerAndShopScreen() {
     void saveManualStaples(nextStaples, userId);
 
     const plannerIngs = aggregatePlannerIngredients(plan.meals);
-    const nextRaw = [...plannerIngs, ...nextStaples];
+    const planSig = computeIngredientsHash(plannerIngs);
+    const activePlanIngs = clearedSignature && clearedSignature === planSig ? [] : plannerIngs;
+    const nextRaw = [...activePlanIngs, ...addedRecipeIngs, ...nextStaples];
     const nextSig = computeIngredientsHash(nextRaw);
     lastSyncedSigRef.current = nextSig;
 
@@ -507,13 +538,14 @@ export default function PlannerAndShopScreen() {
         style: "destructive",
         onPress: async () => {
           const plannerIngs = aggregatePlannerIngredients(plan.meals);
-          const sig = computeIngredientsHash([...plannerIngs, ...staples]);
-          setClearedSignature(sig);
-          lastSyncedSigRef.current = sig;
+          const planSig = computeIngredientsHash(plannerIngs);
+          setClearedSignature(planSig);
+          lastSyncedSigRef.current = "";
+          setAddedRecipeIngs([]);
           setRaw([]);
           setSections([]);
           await Promise.all([
-            saveClearedShopSignature(sig, userId),
+            saveClearedShopSignature(planSig, userId),
             clearShoppingList(userId),
           ]);
           triggerSaveTick();
@@ -589,6 +621,7 @@ export default function PlannerAndShopScreen() {
           onSyncAndOptimiseToShop={handleRegenerateFromPlan}
           onAutoFillDay={handleAutoFillDay}
           onSwapMeal={handleSwapMeal}
+          onClearWeek={handleClearWeek}
         />
       ) : (
         <ShopView
@@ -596,6 +629,11 @@ export default function PlannerAndShopScreen() {
           staples={staples}
           isLoading={isLoadingShop}
           hasPlannedMeals={plan.meals.length > 0}
+          isPlanSuppressed={Boolean(
+            clearedSignature &&
+              plan.meals.length > 0 &&
+              clearedSignature === computeIngredientsHash(aggregatePlannerIngredients(plan.meals))
+          )}
           isStalePreviousWeek={isStalePreviousWeek}
           onClearStaleWeek={() => void handleClearStaleWeek()}
           onToggleItem={handleToggleItem}

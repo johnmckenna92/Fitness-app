@@ -5,7 +5,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import { Image } from "expo-image";
@@ -38,6 +38,7 @@ export default function ProfileMenuScreen() {
   const { profile, session, signOut, resolvedAvatarUrl } = useAuth();
   const { hasProAccess: isPaidTier, isTrial, isActiveTrainerLinked } = useEntitlements();
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [techExpanded, setTechExpanded] = useState(false);
 
   const sections: SettingsSection[] = useMemo(() => {
@@ -124,6 +125,17 @@ export default function ProfileMenuScreen() {
       {
         title: "ACCOUNT & SUPPORT",
         items: [
+          ...(!isActiveTrainerLinked
+            ? [
+                {
+                  id: "membership-plan",
+                  title: "Membership & Plan",
+                  subtitle: "View your plan and Pro features",
+                  icon: "card-outline" as const,
+                  route: "/subscription",
+                },
+              ]
+            : []),
           {
             id: "account-security",
             title: "Account & Security",
@@ -178,7 +190,7 @@ export default function ProfileMenuScreen() {
   return (
     <SafeAreaView
       style={[styles.safeArea, { backgroundColor: colors.background }]}
-      edges={["top"]}
+      edges={["top", "bottom"]}
     >
       <View
         style={{
@@ -216,7 +228,10 @@ export default function ProfileMenuScreen() {
       </View>
       <ScrollView
         ref={scrollRef}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 24) + 56 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <View
@@ -339,7 +354,12 @@ export default function ProfileMenuScreen() {
                 Account ID: {(profile as any)?.account_number || "Pending Assignment"}
               </AppText>
               <AppText style={[styles.techLine, { color: colors.textSecondary }]}>
-                Account State: {profile?.client_state || "active"} · Status: {profile?.account_status || "active"}
+                Account Status:{" "}
+                {profile?.account_status === "pending_deletion"
+                  ? "Pending Deletion"
+                  : profile?.client_state === "frozen"
+                  ? "Paused"
+                  : "Active"}
               </AppText>
             </View>
           )}

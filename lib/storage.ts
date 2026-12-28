@@ -164,57 +164,31 @@ export async function uploadAvatar(
 }
 
 /**
- * Uploads a document/image base64 buffer to the Supabase 'pt-notes' storage bucket
- * and returns the public URL.
+ * Extracts a private pt-notes recipe storage path from either a canonical
+ * `storage://pt-notes/...` URI or a legacy `/storage/v1/object/public/pt-notes/...` URL.
  */
-export async function uploadPTNote(
-  userId: string,
-  base64: string,
-  mimeType: string = "image/jpeg",
-): Promise<string | null> {
-  try {
-    const ext = (mimeType || "image/jpeg").includes("png")
-      ? "png"
-      : (mimeType || "image/jpeg").includes("pdf")
-        ? "pdf"
-        : "jpg";
-    const filePath = `${userId}/pt_note_${Date.now()}.${ext}`;
-    const arrayBuffer = base64ToArrayBuffer(base64);
-
-    const { error: uploadError } = await supabase.storage
-      .from("pt-notes")
-      .upload(filePath, arrayBuffer, {
-        contentType: mimeType || "image/jpeg",
-        upsert: true,
-      });
-
-    if (uploadError) {
-      console.error(
-        "Error uploading PT note to Supabase storage:",
-        uploadError,
-      );
-      return null;
-    }
-
-    const { data, error: signError } = await supabase.storage
-      .from("pt-notes")
-      .createSignedUrl(filePath, 60 * 60 * 24 * 7);
-
-    if (signError || !data?.signedUrl) {
-      console.warn("Could not generate signed URL for PT note:", signError);
-      return filePath;
-    }
-
-    return data.signedUrl;
-  } catch (err) {
-    console.error("Failed to upload PT note to Supabase:", err);
-    return null;
+export function parsePrivateRecipeStoragePath(
+  value: string | null | undefined,
+): string | null {
+  if (!value || typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("storage://pt-notes/")) {
+    const path = trimmed.slice("storage://pt-notes/".length).split("?")[0];
+    return path || null;
   }
+  const marker = "/storage/v1/object/public/pt-notes/";
+  const idx = trimmed.indexOf(marker);
+  if (idx !== -1) {
+    const path = trimmed.slice(idx + marker.length).split("?")[0];
+    return path || null;
+  }
+  return null;
 }
 
 /**
- * Uploads a custom recipe cover photo to the 'pt-notes' storage bucket
- * under the user's recipes subfolder and returns its HTTPS public URL.
+ * Uploads a custom recipe cover photo to the private 'pt-notes' storage bucket
+ * under the user's recipes subfolder and returns a canonical non-expiring storage URI.
  */
 export async function uploadRecipeImage(
   userId: string,
@@ -222,26 +196,40 @@ export async function uploadRecipeImage(
   mimeType: string = "image/jpeg",
 ): Promise<string | null> {
   try {
-    const ext = (mimeType || "image/jpeg").includes("png") ? "png" : "jpg";
+    const ext = (mimeType || "image/jpeg").includes("png")
+      ? "png"
+      : (mimeType || "image/jpeg").includes("webp")
+        ? "webp"
+        : "jpg";
     const filePath = `${userId}/recipes/recipe_${Date.now()}.${ext}`;
     const arrayBuffer = base64ToArrayBuffer(base64);
+
+    if (!arrayBuffer || arrayBuffer.byteLength <= 0) {
+      console.error("[uploadRecipeImage] Empty image buffer before upload.");
+      return null;
+    }
 
     const { error: uploadError } = await supabase.storage
       .from("pt-notes")
       .upload(filePath, arrayBuffer, {
         contentType: mimeType || "image/jpeg",
-        upsert: true,
+        upsert: false,
       });
 
     if (uploadError) {
-      console.error("Error uploading recipe photo to storage:", uploadError);
+      console.error("[uploadRecipeImage] Storage upload failed:", {
+        message: uploadError.message,
+        name: (uploadError as any)?.name,
+        statusCode: (uploadError as any)?.statusCode,
+        filePath,
+        bytes: arrayBuffer.byteLength,
+      });
       return null;
     }
 
-    const { data } = supabase.storage.from("pt-notes").getPublicUrl(filePath);
-    return data?.publicUrl || null;
+    return `storage://pt-notes/${filePath}`;
   } catch (err) {
-    console.error("Failed to upload recipe photo:", err);
+    console.error("[uploadRecipeImage] Unexpected error:", err);
     return null;
   }
 }

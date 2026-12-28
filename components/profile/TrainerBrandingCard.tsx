@@ -167,7 +167,7 @@ export function TrainerBrandingCard({
             <Ionicons name="chevron-forward" size={16} color={colors.primaryText} />
           </View>
           <Text style={{ color: colors.textSecondary, fontSize: 12, marginTop: 2 }}>
-            {isTrainerLoading ? "Loading coach profile..." : "Personal Trainer & Sports Nutritionist"}
+            {isTrainerLoading ? "Loading coach profile..." : "Personal Trainer & Performance Coach"}
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: 11, marginTop: 4 }}>
             Tap to view coach profile

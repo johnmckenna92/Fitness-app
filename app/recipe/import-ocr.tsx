@@ -2,10 +2,8 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
-  Platform,
   ScrollView,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -17,10 +15,15 @@ import { triggerHaptic } from "../../utils/haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { AutomationPausedBanner } from "../../components/maintenance/AutomationPausedBanner";
+import { AppText as Text } from "../../components/ui/AppText";
+import { OfflineNoticeBanner } from "../../components/ui/OfflineNoticeBanner";
+import { ScreenHeader } from "../../components/ui/ScreenHeader";
+import { ToolUnavailableView } from "../../components/ui/ToolUnavailableView";
 import { useAuth } from "../../ctx/AuthContext";
 import { useSystemStatus } from "../../ctx/SystemStatusContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
+import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { supabase } from "../../lib/supabase";
 import { createCustomRecipe, invalidateRecipeCache } from "../../services/recipeService";
 import { prepareImageForUpload } from "../../utils/mediaUpload";
@@ -43,24 +46,16 @@ interface SelectedImageItem {
 export default function ImportOcrModal() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { profile, suppressLockForPicker } = useAuth();
   const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
   const { hasFeature, shouldShowPaywall, isActiveTrainerLinked } = useEntitlements();
+  const { isOffline } = useNetworkStatus();
   const hasScannerFeature = hasFeature("smart_label_scanner");
 
   const [selectedImages, setSelectedImages] = useState<SelectedImageItem[]>([]);
-  const [agreeToShareCommunity, setAgreeToShareCommunity] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessageIndex, setLoadingMessageIndex] = useState(0);
-
-  // Daily quota calculations
-  const todayStr = new Date().toISOString().split("T")[0];
-  const isQuotaCurrentDay = profile?.last_extraction_date === todayStr;
-  const imageQuotaUsed = isQuotaCurrentDay ? (profile?.daily_image_extractions_used || 0) : 0;
-  const DAILY_IMAGE_LIMIT = 2;
-  const remainingQuota = hasScannerFeature ? Infinity : Math.max(0, DAILY_IMAGE_LIMIT - imageQuotaUsed);
-  const isQuotaExhausted = !hasScannerFeature && remainingQuota <= 0;
 
   const [pulseAnim] = useState(() => new Animated.Value(1));
 
@@ -94,6 +89,10 @@ export default function ImportOcrModal() {
     };
   }, [isLoading]);
 
+  if (isActiveTrainerLinked && !hasScannerFeature) {
+    return <ToolUnavailableView title="Smart Recipe Scanner" />;
+  }
+
   const handleDismiss = () => {
     if (router.canDismiss()) {
       router.dismiss();
@@ -102,15 +101,15 @@ export default function ImportOcrModal() {
     }
   };
 
-  const checkPaywall = async (): Promise<boolean> => {
-    if (isQuotaExhausted) {
+  const checkEntitlement = (): boolean => {
+    if (!hasScannerFeature) {
       triggerHaptic("warning");
       if (shouldShowPaywall()) {
         router.push("/subscription" as any);
       } else {
         showAppAlert(
-          "Daily Limit Reached",
-          "You have reached your daily scan limit. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
+          "Smart Kitchen Suite",
+          "Smart Recipe Scanner is included with the Smart Kitchen coaching suite. Speak with your coach in Coach Hub to enable it."
         );
       }
       return false;
@@ -118,9 +117,54 @@ export default function ImportOcrModal() {
     return true;
   };
 
+  const handleTakePhoto = async () => {
+    if (!checkEntitlement()) return;
+
+    if (selectedImages.length >= 5) {
+      showAppAlert("Maximum Reached", "You can upload up to 5 photos per recipe.");
+      return;
+    }
+
+    try {
+      suppressLockForPicker();
+      setIsIntentionalBackground(true);
+
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        showAppAlert(
+          "Camera Permission",
+          "Please grant camera access in your device settings to photograph a recipe or nutrition label."
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ["images"],
+        allowsEditing: false,
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets && result.assets.length > 0) {
+        const asset = result.assets[0];
+        try {
+          const prepared = await prepareImageForUpload(asset.uri, {
+            maxWidth: 1600,
+            compress: 0.75,
+            reportedSize: asset.fileSize,
+          });
+          setSelectedImages((prev) => [...prev, { uri: prepared.uri, base64: prepared.base64 }].slice(0, 5));
+          triggerHaptic("light");
+        } catch {
+          showAppAlert("Upload Limit", "Image exceeds the 5 MB upload limit.");
+        }
+      }
+    } catch {
+      showAppAlert("Camera Error", "Could not capture the photo. Please try again.");
+    }
+  };
+
   const handlePickImages = async () => {
-    const allowed = await checkPaywall();
-    if (!allowed) return;
+    if (!checkEntitlement()) return;
 
     if (selectedImages.length >= 5) {
       showAppAlert("Maximum Reached", "You can upload up to 5 screenshots per recipe.");
@@ -142,7 +186,7 @@ export default function ImportOcrModal() {
 
       const remainingSlots = 5 - selectedImages.length;
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ["images"],
         allowsMultipleSelection: true,
         selectionLimit: remainingSlots,
         quality: 0.8,
@@ -196,14 +240,24 @@ export default function ImportOcrModal() {
   };
 
   const handleAnalyze = async () => {
-    if (systemStatus.ai_paused) return;
-    const allowed = await checkPaywall();
-    if (!allowed) return;
+    if (systemStatus.ai_paused || isOffline) return;
+    if (!hasScannerFeature) {
+      triggerHaptic("warning");
+      if (shouldShowPaywall()) {
+        router.push("/subscription" as any);
+      } else {
+        showAppAlert(
+          "Smart Kitchen Suite",
+          "Smart Recipe Scanner is included with the Smart Kitchen coaching suite. Speak with your coach in Coach Hub to enable it."
+        );
+      }
+      return;
+    }
 
     if (selectedImages.length === 0) {
       showAppAlert(
         "No Screenshots Selected",
-        "Please select 1 to 5 screenshots of a recipe before analyzing."
+        "Please select 1 to 5 screenshots of a recipe before analysing."
       );
       return;
     }
@@ -325,7 +379,12 @@ export default function ImportOcrModal() {
           ? data.image_type
           : "screenshot";
 
-      // Always save custom recipe privately (is_community: false, moderation_status: 'pending') via Edge Function
+      // Always save custom recipe privately with zero persisted screenshot URI (screenshots are strictly transient)
+      const parsedServings = Number(data.servings);
+      const safeServings = Number.isFinite(parsedServings)
+        ? Math.min(20, Math.max(1, Math.round(parsedServings)))
+        : 1;
+
       const { data: inserted, error: insertError } = await createCustomRecipe({
         id: generatedId,
         image_type: detectedImageType,
@@ -344,42 +403,34 @@ export default function ImportOcrModal() {
             : "15 mins",
         ingredients,
         instructions,
-        calories: Math.round(Number(data.calories) || 0),
-        protein: Math.round(Number(data.protein) || 0),
-        carbs: Math.round(Number(data.carbs) || 0),
-        fats: Math.round(Number(data.fats) || 0),
+        calories: Math.max(0, Math.round(Number(data.calories) || 0)),
+        protein: Math.max(0, Math.round(Number(data.protein) || 0)),
+        carbs: Math.max(0, Math.round(Number(data.carbs) || 0)),
+        fats: Math.max(0, Math.round(Number(data.fats) || 0)),
         saturated_fats: 0,
         cholesterol: 0,
         sodium: 0,
         fiber: 0,
         sugar: 0,
-        servings: 1,
-        image_url: selectedImages[0]?.uri || null,
-        images: selectedImages.map((img) => img.uri).filter(Boolean),
-        has_valid_image: Boolean(selectedImages[0]?.uri),
+        servings: safeServings,
+        image_url: null,
+        images: [],
+        has_valid_image: false,
       });
 
       if (insertError) {
         showAppAlert(
           "Save Notice",
-          "Could not save extracted recipe to your library. Please try again."
+          "Could not save scanned recipe to your library. Please try again."
         );
         return;
       }
 
+      // Immediately discard transient screenshot buffers after saving
+      setSelectedImages([]);
+
       if (profile?.id) {
         await invalidateRecipeCache(profile.id);
-      }
-
-      // 3. Record daily quota increment
-      if (profile?.id) {
-        await supabase
-          .from("profiles")
-          .update({
-            daily_image_extractions_used: imageQuotaUsed + 1,
-            last_extraction_date: todayStr,
-          })
-          .eq("id", profile.id);
       }
 
       triggerHaptic("success");
@@ -398,7 +449,7 @@ export default function ImportOcrModal() {
         isTimeout ? "Request Timed Out" : "Analysis Failed",
         isTimeout
           ? "Processing took too long to complete. Please check your internet connection and try again."
-          : (err?.message || "An unexpected error occurred while analysing screenshots.")
+          : "An unexpected error occurred while analysing screenshots. Please try again."
       );
     } finally {
       setIsLoading(false);
@@ -407,33 +458,12 @@ export default function ImportOcrModal() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Header */}
-      <View
-        style={[
-          styles.header,
-          {
-            paddingTop: insets.top + (Platform.OS === "android" ? 14 : 8),
-            borderBottomColor: colors.cardBorder,
-            backgroundColor: colors.surface,
-          },
-        ]}
-      >
-        <TouchableOpacity
-          onPress={handleDismiss}
-          style={[styles.closeBtn, { backgroundColor: colors.surfaceSubtle }]}
-          disabled={isLoading}
-          accessibilityLabel="Close modal"
-        >
-          <Ionicons name="close" size={20} color={colors.text} />
-        </TouchableOpacity>
-
-        <View style={styles.headerTextContainer}>
-          <Text style={[styles.headerPreTitle, { color: colors.primary }]}>SMART RECIPE SCANNER</Text>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>Scan Screenshots</Text>
-        </View>
-
-        <View style={styles.headerRightPlaceholder} />
-      </View>
+      <ScreenHeader
+        title="Smart Recipe Scanner"
+        onBack={() => {
+          if (!isLoading) handleDismiss();
+        }}
+      />
 
       <ScrollView
         contentContainerStyle={[
@@ -459,7 +489,7 @@ export default function ImportOcrModal() {
               { backgroundColor: colors.primaryMuted },
             ]}
           >
-            <Ionicons name="camera-outline" size={28} color={colors.primary} />
+            <Ionicons name="camera-outline" size={28} color={colors.primaryText} />
           </View>
           <Text style={[styles.heroTitle, { color: colors.text }]}>
             Smart Recipe Scanner
@@ -468,64 +498,61 @@ export default function ImportOcrModal() {
           {/* Punchy Bullet Points */}
           <View style={styles.bulletList}>
             <View style={styles.bulletItem}>
-              <Ionicons name="images-outline" size={15} color={colors.primary} />
+              <Ionicons name="images-outline" size={15} color={colors.primaryText} />
               <Text style={[styles.bulletText, { color: colors.textSecondary }]}>
-                Upload 1 to 5 screenshots or meal photos
+                Scan nutrition labels, handwritten notes, or meal summary screenshots
               </Text>
             </View>
             <View style={styles.bulletItem}>
-              <Ionicons name="receipt-outline" size={15} color={colors.primary} />
+              <Ionicons name="receipt-outline" size={15} color={colors.primaryText} />
               <Text style={[styles.bulletText, { color: colors.textSecondary }]}>
-                Extracts ingredients & step-by-step instructions
+                Extracts factual ingredients &amp; per-serving macros privately
               </Text>
             </View>
             <View style={styles.bulletItem}>
-              <Ionicons name="calculator-outline" size={15} color={colors.primary} />
+              <Ionicons name="calculator-outline" size={15} color={colors.primaryText} />
               <Text style={[styles.bulletText, { color: colors.textSecondary }]}>
-                Standardises to UK metrics & auto-computes macros
+                Standardises to UK metrics &amp; auto-computes macros
               </Text>
             </View>
           </View>
 
-          {/* Quota Status Badge */}
+          {/* Entitlement Status Badge */}
           <View
             style={[
               styles.quotaBadge,
               {
-                backgroundColor: isQuotaExhausted
-                  ? (isDark ? "rgba(239, 68, 68, 0.15)" : "#fee2e2")
-                  : colors.primarySoft,
-                borderColor: isQuotaExhausted ? "#ef4444" : colors.primary,
+                backgroundColor: hasScannerFeature ? colors.primarySoft : colors.surfaceSubtle,
+                borderColor: hasScannerFeature ? colors.primaryBorder : colors.borderSubtle,
               },
             ]}
           >
             <Ionicons
-              name={isQuotaExhausted ? "alert-circle" : "flash"}
+              name={hasScannerFeature ? "flash" : "lock-closed"}
               size={14}
-              color={isQuotaExhausted ? "#ef4444" : colors.primary}
+              color={hasScannerFeature ? colors.primaryText : colors.textSecondary}
             />
             <Text
               style={[
                 styles.quotaText,
-                { color: isQuotaExhausted ? "#ef4444" : colors.primaryText },
+                { color: hasScannerFeature ? colors.primaryText : colors.textSecondary },
               ]}
             >
               {hasScannerFeature
                 ? isActiveTrainerLinked
                   ? "Coach-Enabled Scanner Active (10/day)"
                   : "Pro Scanner Active (10/day)"
-                : isQuotaExhausted
-                ? isActiveTrainerLinked
-                  ? "0 of 2 Daily Scans Remaining Today"
-                  : "0 of 2 Free Scans Remaining Today"
                 : isActiveTrainerLinked
-                ? `${remainingQuota} of ${DAILY_IMAGE_LIMIT} Daily Scans Left`
-                : `${remainingQuota} of ${DAILY_IMAGE_LIMIT} Free Daily Scans Left`}
+                ? "Included with Smart Kitchen Suite"
+                : "MacroStack Pro Feature"}
             </Text>
           </View>
         </View>
 
         {/* Selected Images / Picker Section */}
+        {!systemStatus.ai_paused && isOffline && (
+          <OfflineNoticeBanner message="Connect to the internet to scan screenshots. Your selected images are kept safely below." />
+        )}
         <View style={styles.sectionHeaderRow}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>
             Screenshots ({selectedImages.length}/5)
@@ -546,33 +573,63 @@ export default function ImportOcrModal() {
         </View>
 
         {selectedImages.length === 0 ? (
-          <TouchableOpacity
-            onPress={handlePickImages}
-            disabled={isLoading}
-            activeOpacity={0.7}
-            style={[
-              styles.emptyPickerCard,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.cardBorder,
-              },
-            ]}
-          >
-            <View
+          <View style={styles.pickerActionRow}>
+            <TouchableOpacity
+              onPress={handleTakePhoto}
+              disabled={isLoading}
+              activeOpacity={0.75}
               style={[
-                styles.emptyPickerIconCircle,
-                { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                styles.pickerActionCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.cardBorder,
+                },
               ]}
             >
-              <Ionicons name="images-outline" size={28} color={colors.primary} />
-            </View>
-            <Text style={[styles.emptyPickerTitle, { color: colors.text }]}>
-              Tap to Select Screenshots
-            </Text>
-            <Text style={[styles.emptyPickerSubtitle, { color: colors.textSecondary }]}>
-              Upload 1 to 5 images (ingredients, directions, nutrition facts)
-            </Text>
-          </TouchableOpacity>
+              <View
+                style={[
+                  styles.emptyPickerIconCircle,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                ]}
+              >
+                <Ionicons name="camera-outline" size={24} color={colors.primaryText} />
+              </View>
+              <Text style={[styles.emptyPickerTitle, { color: colors.text }]}>
+                Take Photo
+              </Text>
+              <Text style={[styles.emptyPickerSubtitle, { color: colors.textSecondary }]}>
+                Labels or handwritten notes
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={handlePickImages}
+              disabled={isLoading}
+              activeOpacity={0.75}
+              style={[
+                styles.pickerActionCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.cardBorder,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.emptyPickerIconCircle,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                ]}
+              >
+                <Ionicons name="images-outline" size={24} color={colors.primaryText} />
+              </View>
+              <Text style={[styles.emptyPickerTitle, { color: colors.text }]}>
+                Choose Gallery
+              </Text>
+              <Text style={[styles.emptyPickerSubtitle, { color: colors.textSecondary }]}>
+                1 to 5 screenshots
+              </Text>
+            </TouchableOpacity>
+          </View>
         ) : (
           <View style={styles.galleryContainer}>
             <ScrollView
@@ -607,11 +664,11 @@ export default function ImportOcrModal() {
                   {!isLoading && (
                     <TouchableOpacity
                       onPress={() => handleRemoveImage(index)}
-                      style={styles.removeImageBtn}
+                      style={[styles.removeImageBtn, { backgroundColor: colors.surface }]}
                       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                       accessibilityLabel={`Remove screenshot ${index + 1}`}
                     >
-                      <Ionicons name="close-circle" size={24} color="#ef4444" />
+                      <Ionicons name="close-circle" size={24} color={colors.destructive} />
                     </TouchableOpacity>
                   )}
                 </View>
@@ -630,9 +687,27 @@ export default function ImportOcrModal() {
                     },
                   ]}
                 >
-                  <Ionicons name="add-circle-outline" size={28} color={colors.primary} />
+                  <Ionicons name="add-circle-outline" size={28} color={colors.primaryText} />
                   <Text style={[styles.addSlotText, { color: colors.textSecondary }]}>
-                    Add Image
+                    Gallery
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {selectedImages.length < 5 && (
+                <TouchableOpacity
+                  onPress={handleTakePhoto}
+                  disabled={isLoading}
+                  style={[
+                    styles.addSlotCard,
+                    {
+                      backgroundColor: colors.surfaceSubtle,
+                      borderColor: colors.cardBorder,
+                    },
+                  ]}
+                >
+                  <Ionicons name="camera-outline" size={26} color={colors.primaryText} />
+                  <Text style={[styles.addSlotText, { color: colors.textSecondary }]}>
+                    Camera
                   </Text>
                 </TouchableOpacity>
               )}
@@ -660,52 +735,14 @@ export default function ImportOcrModal() {
             >
               Analysing Screenshots
             </Animated.Text>
-            <Text style={[styles.loadingSubtitle, { color: colors.primary }]}>
+            <Text style={[styles.loadingSubtitle, { color: colors.primaryText }]}>
               {LOADING_MESSAGES[loadingMessageIndex]}
             </Text>
           </View>
         )}
 
-        {/* Community Recipe Sharing Checkbox (Objective 3) */}
-        <TouchableOpacity
-          style={[
-            styles.shareCheckboxCard,
-            {
-              backgroundColor: colors.surface,
-              borderColor: agreeToShareCommunity ? colors.primary : colors.cardBorder,
-            },
-          ]}
-          onPress={() => {
-            setAgreeToShareCommunity((prev) => !prev);
-            triggerHaptic("light");
-          }}
-          activeOpacity={0.8}
-        >
-          <View
-            style={[
-              styles.checkboxSquare,
-              {
-                borderColor: agreeToShareCommunity ? colors.primary : colors.textMuted,
-                backgroundColor: agreeToShareCommunity ? colors.primary : "transparent",
-              },
-            ]}
-          >
-            {agreeToShareCommunity && (
-              <Ionicons name="checkmark" size={14} color="#0a0a0a" />
-            )}
-          </View>
-          <View style={styles.shareTextContainer}>
-            <Text style={[styles.shareCheckboxLabel, { color: colors.text }]}>
-              I own this photo and agree to share this recipe with the community.
-            </Text>
-            <Text style={[styles.shareCheckboxSubtext, { color: colors.textSecondary }]}>
-              Real food photos will be published to the community library. Screenshots or printed pages will be published as text-only with a placeholder image to protect copyrights.
-            </Text>
-          </View>
-        </TouchableOpacity>
-
-        {/* Quota Exhausted Card */}
-        {isQuotaExhausted && (
+        {/* Entitlement Locked Card */}
+        {!hasScannerFeature && (
           <View
             style={[
               styles.upgradePromptCard,
@@ -715,14 +752,14 @@ export default function ImportOcrModal() {
               },
             ]}
           >
-            <Ionicons name="star" size={24} color="#f59e0b" style={{ marginBottom: 6 }} />
+            <Ionicons name="lock-closed-outline" size={24} color={colors.primaryText} style={{ marginBottom: 6 }} />
             <Text style={[styles.upgradeTitle, { color: colors.text }]}>
-              Daily Limit Reached
+              {isActiveTrainerLinked ? "Smart Kitchen Suite" : "MacroStack Pro Feature"}
             </Text>
             <Text style={[styles.upgradeBody, { color: colors.textSecondary }]}>
               {isActiveTrainerLinked
-                ? "You have used both of your daily recipe image scans for today. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
-                : "You have used both of your free recipe image scans for today. Upgrade to Pro for expanded image & web extractions, nutrition tracking, and full coach assistance."}
+                ? "Smart Recipe Scanner is included with the Smart Kitchen coaching suite. Speak with your coach in Coach Hub to enable it."
+                : "Upgrade to MacroStack Pro to scan cookbook pages, screenshots, and nutrition labels into private recipes with UK metrics."}
             </Text>
             {shouldShowPaywall() && (
               <TouchableOpacity
@@ -730,8 +767,8 @@ export default function ImportOcrModal() {
                 onPress={() => router.push("/subscription" as any)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.upgradeInlineBtnText}>Upgrade to Pro</Text>
-                <Ionicons name="arrow-forward" size={16} color="#0a0a0a" />
+                <Text style={[styles.upgradeInlineBtnText, { color: colors.onPrimary }]}>Upgrade to Pro</Text>
+                <Ionicons name="arrow-forward" size={16} color={colors.onPrimary} />
               </TouchableOpacity>
             )}
           </View>
@@ -754,68 +791,50 @@ export default function ImportOcrModal() {
             styles.primaryBtn,
             {
               backgroundColor:
-                isQuotaExhausted || systemStatus.ai_paused
-                  ? colors.surfaceSubtle
-                  : selectedImages.length === 0
+                !hasScannerFeature || systemStatus.ai_paused || isOffline || selectedImages.length === 0
                   ? colors.surfaceSubtle
                   : colors.primary,
-              borderColor: isQuotaExhausted || systemStatus.ai_paused ? colors.cardBorder : "transparent",
-              borderWidth: isQuotaExhausted || systemStatus.ai_paused ? 1 : 0,
-              opacity: isLoading || systemStatus.ai_paused ? 0.7 : 1,
+              borderColor:
+                !hasScannerFeature || systemStatus.ai_paused || isOffline || selectedImages.length === 0
+                  ? colors.cardBorder
+                  : "transparent",
+              borderWidth: !hasScannerFeature || systemStatus.ai_paused || isOffline || selectedImages.length === 0 ? 1 : 0,
+              opacity: isLoading || systemStatus.ai_paused || isOffline ? 0.7 : 1,
             },
           ]}
           onPress={
-            isQuotaExhausted
-              ? () => {
-                  if (shouldShowPaywall()) {
-                    router.push("/subscription" as any);
-                  } else {
-                    showAppAlert(
-                      "Daily Limit Reached",
-                      "You have reached your daily scan limit. Check back tomorrow or ask your coach about the Smart Kitchen Suite."
-                    );
-                  }
-                }
+            !hasScannerFeature
+              ? checkEntitlement
               : selectedImages.length === 0
               ? handlePickImages
               : handleAnalyze
           }
-          disabled={isLoading || systemStatus.ai_paused}
+          disabled={isLoading || systemStatus.ai_paused || (selectedImages.length > 0 && isOffline)}
           activeOpacity={0.8}
         >
           {isLoading ? (
             <View style={styles.btnLoadingRow}>
-              <ActivityIndicator size="small" color="#0a0a0a" />
-              <Text style={styles.primaryBtnText}>ANALYZING RECIPE...</Text>
+              <ActivityIndicator size="small" color={colors.onPrimary} />
+              <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>ANALYSING RECIPE...</Text>
             </View>
-          ) : isQuotaExhausted ? (
+          ) : !hasScannerFeature ? (
             <View style={styles.btnContentRow}>
               <Ionicons name="lock-closed" size={18} color={colors.textSecondary} />
               <Text style={[styles.primaryBtnText, { color: colors.textSecondary }]}>
-                {shouldShowPaywall() ? "UPGRADE FOR MORE SCANS" : "DAILY LIMIT REACHED"}
+                {shouldShowPaywall() ? "UPGRADE TO PRO TO SCAN" : "COACH SUITE REQUIRED"}
               </Text>
             </View>
           ) : selectedImages.length === 0 ? (
             <View style={styles.btnContentRow}>
               <Ionicons name="images-outline" size={18} color={colors.text} />
               <Text style={[styles.primaryBtnText, { color: colors.text }]}>SELECT SCREENSHOTS</Text>
-              {!hasScannerFeature && (
-                <View style={styles.quotaPill}>
-                  <Text style={styles.quotaPillText}>{remainingQuota} left</Text>
-                </View>
-              )}
             </View>
           ) : (
             <View style={styles.btnContentRow}>
-              <Ionicons name="scan" size={18} color="#0a0a0a" />
-              <Text style={styles.primaryBtnText}>
-                ANALYSE {selectedImages.length} {selectedImages.length === 1 ? "SCREENSHOT" : "SCREENSHOTS"}
+              <Ionicons name="scan" size={18} color={colors.onPrimary} />
+              <Text style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
+                ANALYSE {selectedImages.length} {selectedImages.length === 1 ? "PHOTO" : "PHOTOS"}
               </Text>
-              {!hasScannerFeature && (
-                <View style={styles.quotaPill}>
-                  <Text style={styles.quotaPillText}>{remainingQuota} left</Text>
-                </View>
-              )}
             </View>
           )}
         </TouchableOpacity>
@@ -939,14 +958,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
   },
-  emptyPickerCard: {
+  pickerActionRow: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 20,
+  },
+  pickerActionCard: {
+    flex: 1,
     borderRadius: 16,
     borderWidth: 1.5,
     borderStyle: "dashed",
-    padding: 28,
+    paddingVertical: 22,
+    paddingHorizontal: 12,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 20,
   },
   emptyPickerIconCircle: {
     width: 52,
@@ -997,7 +1022,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   thumbnailIndexText: {
-    color: "#ffffff",
     fontSize: 11,
     fontWeight: "800",
   },
@@ -1005,13 +1029,8 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 4,
     right: 4,
-    backgroundColor: "#ffffff",
     borderRadius: 12,
     elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.2,
-    shadowRadius: 2,
   },
   addSlotCard: {
     width: 100,
@@ -1098,7 +1117,6 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     fontSize: 15,
     fontWeight: "800",
-    color: "#0a0a0a",
     letterSpacing: 0.3,
   },
   quotaPill: {
@@ -1111,38 +1129,6 @@ const styles = StyleSheet.create({
   quotaPillText: {
     fontSize: 11,
     fontWeight: "800",
-    color: "#0a0a0a",
-  },
-  shareCheckboxCard: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    borderRadius: 14,
-    borderWidth: 1.5,
-    padding: 14,
-    gap: 12,
-    marginBottom: 20,
-  },
-  checkboxSquare: {
-    width: 22,
-    height: 22,
-    borderRadius: 6,
-    borderWidth: 2,
-    justifyContent: "center",
-    alignItems: "center",
-    marginTop: 2,
-  },
-  shareTextContainer: {
-    flex: 1,
-  },
-  shareCheckboxLabel: {
-    fontSize: 13,
-    fontWeight: "700",
-    lineHeight: 18,
-    marginBottom: 4,
-  },
-  shareCheckboxSubtext: {
-    fontSize: 11,
-    lineHeight: 16,
   },
   upgradePromptCard: {
     borderRadius: 16,
@@ -1173,7 +1159,6 @@ const styles = StyleSheet.create({
   upgradeInlineBtnText: {
     fontSize: 13,
     fontWeight: "800",
-    color: "#0a0a0a",
   },
 });
 

@@ -75,8 +75,8 @@ export default function BasicsAndGoalsScreen() {
       nextErrors.firstName = "Enter your first name.";
     }
     const parsedAge = parseInt(age, 10);
-    if (!age || !Number.isFinite(parsedAge) || parsedAge < 13 || parsedAge > 120) {
-      nextErrors.age = "Enter an age between 13 and 120.";
+    if (!age || !Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120) {
+      nextErrors.age = "Enter an age between 18 and 120.";
     }
     if (!sex) {
       nextErrors.sex = "Please select your biological sex for your calorie baseline.";
@@ -89,12 +89,29 @@ export default function BasicsAndGoalsScreen() {
     }
 
     setFieldErrors({});
+    const metricDefaults = !data.hasEditedMetrics
+      ? sex === "female"
+        ? {
+            heightState: { unit: "ft" as const, cm: "163", feet: "5", inches: "4" },
+            weightState: { unit: "st" as const, value: "63.5", stone: "10", pounds: "0" },
+          }
+        : sex === "male"
+          ? {
+              heightState: { unit: "ft" as const, cm: "178", feet: "5", inches: "10" },
+              weightState: { unit: "st" as const, value: "71.7", stone: "11", pounds: "4" },
+            }
+          : {
+              heightState: { unit: "ft" as const, cm: "170", feet: "5", inches: "7" },
+              weightState: { unit: "st" as const, value: "67.6", stone: "10", pounds: "9" },
+            }
+      : {};
     updateData({
       firstName: firstName.trim(),
       age: String(parsedAge),
       sex,
       primaryGoal,
       focusAreas,
+      ...metricDefaults,
     });
     router.push("/(onboarding)/metrics" as any);
   };

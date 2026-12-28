@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { ChevronRight, Shield, ShieldCheck, Trash2 } from "lucide-react-native";
 import React, { useCallback, useEffect, useState } from "react";
@@ -36,7 +37,8 @@ export default function HealthSyncPrivacyScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { profile, refreshProfile } = useAuth();
-  const { colors, isDark } = useTheme();
+  const { colors, isDark, isHighContrast } = useTheme();
+  const offTrackColor = isHighContrast ? colors.borderSubtle : colors.border;
 
   const userId = profile?.id || "";
   const isActiveTrainerLinked = Boolean(
@@ -98,6 +100,14 @@ export default function HealthSyncPrivacyScreen() {
         }
         await checkHealthStatus();
         triggerSaveTick();
+        if (isActiveTrainerLinked && !shareWithCoach) {
+          const promptKey = `@coach_activity_share_prompted_${userId}`;
+          const alreadyPrompted = await AsyncStorage.getItem(promptKey).catch(() => null);
+          if (!alreadyPrompted) {
+            await AsyncStorage.setItem(promptKey, "true").catch(() => {});
+            setDisclosureMode("coach_share");
+          }
+        }
       } else {
         await checkHealthStatus();
         setInlineNotice({
@@ -321,30 +331,30 @@ export default function HealthSyncPrivacyScreen() {
             </Text>
           </View>
 
-          <View style={styles.toggleRow}>
-            <View style={styles.toggleCopy}>
-              <Text style={[styles.toggleTitle, { color: colors.text }]}>
-                Enhanced Context in MacroStack Coach
-              </Text>
-              <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
-                Shares a brief 7-day summary of your steps, workouts, and sleep with MacroStack Coach and Fix My Meal while you chat. Nothing is saved on our servers.
-              </Text>
+          {!isActiveTrainerLinked && (
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleCopy}>
+                <Text style={[styles.toggleTitle, { color: colors.text }]}>
+                  Enhanced Context in MacroStack Coach
+                </Text>
+                <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
+                  Shares a brief 7-day summary of your steps, workouts, and sleep with MacroStack Coach and Fix My Meal while you chat. Nothing is saved on our servers.
+                </Text>
+              </View>
+              <Switch
+                value={enhancedContext}
+                onValueChange={handleToggleEnhanced}
+                trackColor={{ false: offTrackColor, true: colors.primary }}
+                thumbColor={enhancedContext ? colors.onPrimary : isDark ? colors.text : colors.surface}
+                ios_backgroundColor={offTrackColor}
+              />
             </View>
-            <Switch
-              value={enhancedContext}
-              onValueChange={handleToggleEnhanced}
-              trackColor={{ false: colors.surfaceSubtle, true: colors.primary }}
-              thumbColor={isDark ? colors.text : colors.onPrimary}
-            />
-          </View>
+          )}
 
           {isActiveTrainerLinked && (
             <>
               <View
-                style={[
-                  styles.toggleRow,
-                  { borderTopWidth: 1, borderTopColor: colors.borderSubtle, paddingTop: 14 },
-                ]}
+                style={styles.toggleRow}
               >
                 <View style={styles.toggleCopy}>
                   <Text style={[styles.toggleTitle, { color: colors.text }]}>
@@ -357,8 +367,9 @@ export default function HealthSyncPrivacyScreen() {
                 <Switch
                   value={shareWithCoach}
                   onValueChange={handleToggleCoachShare}
-                  trackColor={{ false: colors.surfaceSubtle, true: colors.primary }}
-                  thumbColor={isDark ? colors.text : colors.onPrimary}
+                  trackColor={{ false: offTrackColor, true: colors.primary }}
+                  thumbColor={shareWithCoach ? colors.onPrimary : isDark ? colors.text : colors.surface}
+                  ios_backgroundColor={offTrackColor}
                 />
               </View>
 
@@ -383,6 +394,7 @@ export default function HealthSyncPrivacyScreen() {
       <ConsentDisclosureModal
         visible={Boolean(disclosureMode)}
         mode={disclosureMode || "enhanced_context"}
+        coachName={(Array.isArray(profile?.trainer) ? profile?.trainer[0]?.full_name : profile?.trainer?.full_name) ?? null}
         onCancel={() => setDisclosureMode(null)}
         onConfirm={() => {
           const mode = disclosureMode;

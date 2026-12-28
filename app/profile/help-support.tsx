@@ -16,6 +16,7 @@ import {
 import { FormattedMarkdown } from "../../components/FormattedMarkdown";
 import { resetQuickStartState } from "../../components/home/QuickStartCard";
 import { AutomationPausedBanner } from "../../components/maintenance/AutomationPausedBanner";
+import { OfflineNoticeBanner } from "../../components/ui/OfflineNoticeBanner";
 import { AppText } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
@@ -30,6 +31,7 @@ import { useAuth } from "../../ctx/AuthContext";
 import { useSystemStatus } from "../../ctx/SystemStatusContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
+import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { askHelpAssistant } from "../../lib/gemini";
 import { EdgeFunctionError } from "../../utils/edgeFunctionError";
 import { setIsIntentionalBackground } from "../../utils/intentionalBackground";
@@ -39,6 +41,7 @@ export default function HelpSupportScreen() {
   const { session } = useAuth();
   const { colors } = useTheme();
   const { isActiveTrainerLinked } = useEntitlements();
+  const { isOffline } = useNetworkStatus();
   const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -77,7 +80,7 @@ export default function HelpSupportScreen() {
   const handleAsk = async () => {
     Keyboard.dismiss();
     const trimmed = question.trim();
-    if (!trimmed || systemStatus.ai_paused || isAsking) return;
+    if (!trimmed || systemStatus.ai_paused || isOffline || isAsking) return;
 
     setInlineError(null);
 
@@ -104,7 +107,7 @@ export default function HelpSupportScreen() {
     }
   };
 
-  const canSubmit = !isAsking && !systemStatus.ai_paused && question.trim().length > 0;
+  const canSubmit = !isAsking && !systemStatus.ai_paused && !isOffline && question.trim().length > 0;
 
   return (
     <KeyboardAvoidingView
@@ -121,6 +124,24 @@ export default function HelpSupportScreen() {
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
+        {/* Features & Tools Guide */}
+        <TouchableOpacity
+          style={[styles.actionRowBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+          onPress={() => router.push("/profile/features-guide" as any)}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="compass-outline" size={20} color={colors.primaryText} />
+          <View style={{ flex: 1 }}>
+            <AppText style={[styles.actionRowTitle, { color: colors.text }]}>
+              Features &amp; Tools Guide
+            </AppText>
+            <AppText style={[styles.actionRowSub, { color: colors.textSecondary }]}>
+              See what each tool does, where to find it, and quick tips
+            </AppText>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+        </TouchableOpacity>
+
         {/* Top: Instant Keyword Search + Grouped FAQ Accordions */}
         <View
           style={[
@@ -288,7 +309,7 @@ export default function HelpSupportScreen() {
                 Contact Support
               </AppText>
               <AppText style={[styles.actionRowSub, { color: colors.textSecondary }]}>
-                Billing, subscription, or account enquiries at macrostack.co.uk
+                General support &amp; web-managed account enquiries at macrostack.co.uk
               </AppText>
             </View>
             <Ionicons name="open-outline" size={15} color={colors.textMuted} />
@@ -311,6 +332,9 @@ export default function HelpSupportScreen() {
           {assistantOpen && (
             <View style={styles.assistantWrap}>
               {systemStatus.ai_paused && <AutomationPausedBanner />}
+              {!systemStatus.ai_paused && isOffline && (
+                <OfflineNoticeBanner message="Connect to the internet to ask a question. Your draft is kept safely below." />
+              )}
               <AppText style={[styles.cardSub, { color: colors.textSecondary }]}>
                 App-usage guidance &amp; quick troubleshooting (non-medical)
               </AppText>

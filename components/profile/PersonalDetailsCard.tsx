@@ -305,6 +305,7 @@ export function PersonalDetailsCard({
             keyboardType="numeric"
             placeholder="28"
             placeholderTextColor={colors.textMuted}
+            maxLength={3}
           />
         </View>
         <View style={styles.inputCol}>

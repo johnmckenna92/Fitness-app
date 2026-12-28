@@ -244,6 +244,13 @@ async function computeWeeklyReportForUser(
     return { ok: false, error: "Failed to save weekly report." };
   }
 
+  const formatShortUk = (iso: string) => {
+    const dt = new Date(`${iso}T12:00:00Z`);
+    if (Number.isNaN(dt.getTime())) return iso;
+    return dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  };
+  const weekRangeLabel = `${formatShortUk(weekStart)} to ${formatShortUk(weekEnd)}`;
+
   let pushResult: unknown = null;
   if (sendPush) {
     const { data: tokenRows } = await admin
@@ -253,16 +260,21 @@ async function computeWeeklyReportForUser(
       .eq("is_active", true);
     const tokens = (tokenRows || []).map((r: any) => String(r.token ?? ""));
     if (tokens.length > 0) {
-      pushResult = await sendExpoPushMessages(tokens, "MacroStack", "Your weekly review is ready", {
-        route: "/weekly-report",
-        week_start_date: weekStart,
-      });
+      pushResult = await sendExpoPushMessages(
+        tokens,
+        "MacroStack",
+        `Your weekly review for ${weekRangeLabel} is ready to view.`,
+        {
+          route: "/weekly-report",
+          week_start_date: weekStart,
+        }
+      );
     }
     await admin.from("notifications").insert({
       user_id: targetUserId,
       type: "weekly_report",
-      title: "Weekly Review Ready",
-      message: "Your weekly review is ready",
+      title: "Weekly review ready",
+      message: `Your weekly review for ${weekRangeLabel} is ready to view.`,
       action_payload: { route: "/weekly-report", week_start_date: weekStart },
       is_read: false,
     });
@@ -484,7 +496,7 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
     if (!supabaseUrl || !serviceKey) {
-      return jsonResponse({ error: "Missing Supabase service configuration." }, 500);
+      return jsonResponse({ error: "Server configuration error." }, 500);
     }
 
     const authHeader = req.headers.get("Authorization") ?? "";
@@ -499,7 +511,7 @@ Deno.serve(async (req: Request) => {
     const callerId = callerData?.user?.id;
     if (callerErr || !callerId) return jsonResponse({ error: "Invalid or expired token." }, 401);
 
-    if (Deno.env.get("REQUIRE_ADMIN_MFA") === "true") {
+    if (Deno.env.get("REQUIRE_ADMIN_MFA") !== "false") {
       const claims = decodeJwtPayload(token);
       if (claims?.aal !== "aal2") {
         return jsonResponse(
@@ -507,6 +519,8 @@ Deno.serve(async (req: Request) => {
           403
         );
       }
+    } else {
+      console.warn("[admin-ops-trigger] REQUIRE_ADMIN_MFA is explicitly set to 'false'; AAL2 enforcement disabled.");
     }
 
     const { data: callerProfile } = await admin
@@ -534,49 +548,44 @@ Deno.serve(async (req: Request) => {
     };
 
     if (action === "lookup_users") {
-      const query = String(payload.query ?? "").trim().toLowerCase();
-      const limit = Math.min(25, Math.max(1, Number(payload.limit ?? 12)));
+      const query = String(payload.query ?? "").trim();
+      const betaOnly = Boolean(payload.beta_only);
+      const limit = betaOnly
+        ? Math.min(15, Math.max(1, Number(payload.limit ?? 15)))
+        : Math.min(20, Math.max(1, Number(payload.limit ?? 20)));
 
-      const emailMap = new Map<string, string | null>();
-      let page = 1;
-      while (true) {
-        const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
-        if (error || !data?.users?.length) break;
-        for (const u of data.users) emailMap.set(u.id, u.email ?? null);
-        if (data.users.length < 1000) break;
-        page += 1;
+      if (!betaOnly && query.length < 2) {
+        return jsonResponse({ users: [] });
       }
 
-      const [profilesRes, tokensRes] = await Promise.all([
-        admin.from("profiles").select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, beta_tester").order("updated_at", { ascending: false, nullsFirst: false }),
-        admin.from("push_tokens").select("user_id").eq("is_active", true),
-      ]);
-      if (profilesRes.error) return jsonResponse({ error: "Failed to lookup users." }, 500);
-
-      const tokenCountMap = new Map<string, number>();
-      for (const row of tokensRes.data ?? []) {
-        const uid = String((row as { user_id: string }).user_id);
-        tokenCountMap.set(uid, (tokenCountMap.get(uid) ?? 0) + 1);
+      const { data: rows, error: rpcErr } = await admin.rpc("admin_search_ops_targets", {
+        p_query: query,
+        p_beta_only: betaOnly,
+        p_limit: limit,
+      });
+      if (rpcErr) {
+        console.error("[admin-ops-trigger] admin_search_ops_targets error:", rpcErr.message);
+        return jsonResponse({ error: "Failed to lookup users." }, 500);
       }
 
-      const results = (profilesRes.data ?? [])
-        .map((p) => ({
-          id: p.id,
-          email: emailMap.get(p.id) ?? null,
-          full_name: p.full_name ?? null,
-          role: p.role ?? "client",
-          subscription_tier: (() => {
-            const t = String(p.subscription_tier || "free").toLowerCase();
-            return t === "standard" ? "free" : t;
-          })(),
-          effective_tier: normalizeDisplayTier(p.subscription_tier, p.trial_tier, p.trial_ends_at),
-          trial_tier: p.trial_tier ?? null,
-          trial_ends_at: p.trial_ends_at ?? null,
-          push_token_count: tokenCountMap.get(p.id) ?? 0,
-          beta_tester: Boolean(p.beta_tester),
-        }))
-        .filter((u) => !query || u.id.toLowerCase().includes(query) || (u.email ?? "").toLowerCase().includes(query) || (u.full_name ?? "").toLowerCase().includes(query))
-        .slice(0, limit);
+      const results = (Array.isArray(rows) ? rows : []).map((r: any) => ({
+        id: r.id,
+        email: r.email ?? null,
+        full_name: r.full_name ?? null,
+        role: r.role ?? "client",
+        account_number: r.account_number ?? null,
+        trainer_id: r.trainer_id ?? null,
+        client_state: r.client_state ?? "active",
+        trainer_name: r.trainer_name ?? null,
+        trainer_account_number: r.trainer_account_number ?? null,
+        is_super_admin: Boolean(r.is_super_admin),
+        subscription_tier: r.subscription_tier === "standard" ? "free" : (r.subscription_tier ?? "free"),
+        effective_tier: normalizeDisplayTier(r.subscription_tier, r.trial_tier, r.trial_ends_at),
+        trial_tier: r.trial_tier ?? null,
+        trial_ends_at: r.trial_ends_at ?? null,
+        push_token_count: Number(r.active_push_token_count ?? 0),
+        beta_tester: Boolean(r.beta_tester),
+      }));
 
       return jsonResponse({ users: results });
     }
@@ -585,23 +594,50 @@ Deno.serve(async (req: Request) => {
     if (!targetUserId) return jsonResponse({ error: "target_user_id is required." }, 400);
 
     if (action === "get_user_ops_info") {
+      if (!UUID_REGEX.test(targetUserId)) {
+        return jsonResponse({ error: "Invalid target_user_id." }, 400);
+      }
       const [profileRes, authRes, tokensRes] = await Promise.all([
-        admin.from("profiles").select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, beta_tester").eq("id", targetUserId).maybeSingle(),
+        admin
+          .from("profiles")
+          .select("id, full_name, role, account_number, trainer_id, client_state, is_super_admin, subscription_tier, trial_tier, trial_ends_at, beta_tester")
+          .eq("id", targetUserId)
+          .maybeSingle(),
         admin.auth.admin.getUserById(targetUserId),
         admin.from("push_tokens").select("token").eq("user_id", targetUserId).eq("is_active", true),
       ]);
       if (profileRes.error || !profileRes.data) return jsonResponse({ error: "Target user profile not found." }, 404);
       const p = profileRes.data;
+      let trainerName: string | null = null;
+      let trainerAccountNumber: string | null = null;
+      if (p.trainer_id) {
+        const { data: trainerProf } = await admin
+          .from("profiles")
+          .select("full_name, account_number")
+          .eq("id", p.trainer_id)
+          .maybeSingle();
+        trainerName = trainerProf?.full_name ?? null;
+        trainerAccountNumber = trainerProf?.account_number ?? null;
+      }
       return jsonResponse({
         user: {
-          id: p.id, email: authRes.data?.user?.email ?? null, full_name: p.full_name ?? null,
+          id: p.id,
+          email: authRes.data?.user?.email ?? null,
+          full_name: p.full_name ?? null,
           role: p.role ?? "client",
+          account_number: p.account_number ?? null,
+          trainer_id: p.trainer_id ?? null,
+          client_state: p.client_state ?? "active",
+          trainer_name: trainerName,
+          trainer_account_number: trainerAccountNumber,
+          is_super_admin: Boolean(p.is_super_admin),
           subscription_tier: (() => {
             const t = String(p.subscription_tier || "free").toLowerCase();
             return t === "standard" ? "free" : t;
           })(),
           effective_tier: normalizeDisplayTier(p.subscription_tier, p.trial_tier, p.trial_ends_at),
-          trial_tier: p.trial_tier ?? null, trial_ends_at: p.trial_ends_at ?? null,
+          trial_tier: p.trial_tier ?? null,
+          trial_ends_at: p.trial_ends_at ?? null,
           push_token_count: (tokensRes.data ?? []).length,
           beta_tester: Boolean(p.beta_tester),
         },
@@ -622,8 +658,7 @@ Deno.serve(async (req: Request) => {
         target_user_id: targetUserId,
         week_start_date: weekStart,
         send_push: sendPush,
-        report: res.report,
-        push: res.pushResult,
+        days_logged: Number((res.report as { days_logged?: unknown })?.days_logged ?? 0),
       });
     }
     if (action === "send_test_push") {
@@ -678,10 +713,10 @@ Deno.serve(async (req: Request) => {
 
     if (action === "set_user_tier") {
       const requestedTier = String(payload?.tier || "").toLowerCase();
-      if (!["free", "standard", "pro", "athlete"].includes(requestedTier)) {
-        return jsonResponse({ error: "tier must be one of: free, pro, athlete." }, 400);
+      if (!["free", "pro"].includes(requestedTier)) {
+        return jsonResponse({ error: "tier must be one of: free, pro." }, 400);
       }
-      const dbTier = requestedTier === "standard" ? "free" : requestedTier;
+      const dbTier = requestedTier;
       const displayTier = dbTier;
 
       const { data: updated, error: tierErr } = await admin
@@ -736,12 +771,12 @@ Deno.serve(async (req: Request) => {
         const consistencyPct = Number(review.consistency_pct ?? 0);
         const onTrackDays = Number(review.on_track_days ?? 0);
         const monthLabel = formatUkMonthLabel(monthStartDate);
-        const message = `Your ${monthLabel} statement is ready: ${consistencyPct}% Consistency with ${onTrackDays} On-Track Days across ${daysLogged} logged days.`;
+        const message = `Your ${monthLabel} review is ready: ${consistencyPct}% Consistency with ${onTrackDays} On-Track Days across ${daysLogged} logged days.`;
 
         const { error: notifErr } = await admin.from("notifications").insert({
           user_id: targetUserId,
           type: "monthly_review",
-          title: "Monthly MacroStack Review Ready",
+          title: "Monthly MacroStack review ready",
           message,
           deep_link: `/monthly-review?month=${monthStartDate}`,
           action_payload: { route: "/monthly-review", month: monthStartDate },
@@ -1040,12 +1075,12 @@ Deno.serve(async (req: Request) => {
         const consistencyPct = Number(review.consistency_pct ?? 0);
         const onTrackDays = Number(review.on_track_days ?? 0);
         const monthLabel = formatUkMonthLabel(monthStartDate);
-        const message = `Your ${monthLabel} statement is ready: ${consistencyPct}% Consistency with ${onTrackDays} On-Track Days across ${daysLogged} logged days.`;
+        const message = `Your ${monthLabel} review is ready: ${consistencyPct}% Consistency with ${onTrackDays} On-Track Days across ${daysLogged} logged days.`;
 
         const { error: notifErr } = await admin.from("notifications").insert({
           user_id: targetUserId,
           type: "monthly_review",
-          title: "Monthly MacroStack Review Ready",
+          title: "Monthly MacroStack review ready",
           message,
           deep_link: `/monthly-review?month=${monthStartDate}`,
           action_payload: { route: "/monthly-review", month: monthStartDate, qa_seed: true },
@@ -1392,9 +1427,20 @@ Deno.serve(async (req: Request) => {
           return items;
         };
 
+        const formatUkWeekTitle = (isoMonday: string) => {
+          const dt = new Date(`${isoMonday}T12:00:00Z`);
+          if (Number.isNaN(dt.getTime())) return `Week of ${isoMonday}`;
+          return `Week of ${dt.toLocaleDateString("en-GB", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+            timeZone: "UTC",
+          })}`;
+        };
+
         mealPlanRows.push(
-          { user_id: targetUserId, week_start_date: prevMonday, title: `Week of ${prevMonday}`, meals: buildWeekMeals(prevMonday) },
-          { user_id: targetUserId, week_start_date: currentMonday, title: `Week of ${currentMonday}`, meals: buildWeekMeals(currentMonday) }
+          { user_id: targetUserId, week_start_date: prevMonday, title: formatUkWeekTitle(prevMonday), meals: buildWeekMeals(prevMonday) },
+          { user_id: targetUserId, week_start_date: currentMonday, title: formatUkWeekTitle(currentMonday), meals: buildWeekMeals(currentMonday) }
         );
         await admin.from("meal_plans").upsert(mealPlanRows, { onConflict: "user_id,week_start_date" });
 
@@ -1494,7 +1540,7 @@ Deno.serve(async (req: Request) => {
         admin.from("shopping_list_history").insert([
           {
             user_id: targetUserId,
-            title: `Week of ${addDaysUtc(currentMonday, -14)}`,
+            title: `Week of ${new Date(`${addDaysUtc(currentMonday, -14)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}`,
             raw_ingredients: shopRaw,
             sections: shopSections,
             total_items: totalShopItems,
@@ -1503,7 +1549,7 @@ Deno.serve(async (req: Request) => {
           },
           {
             user_id: targetUserId,
-            title: `Week of ${prevMonday}`,
+            title: `Week of ${new Date(`${prevMonday}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })}`,
             raw_ingredients: shopRaw,
             sections: shopSections,
             total_items: totalShopItems,
@@ -1724,8 +1770,8 @@ Deno.serve(async (req: Request) => {
         {
           user_id: targetUserId,
           type: "weekly_report",
-          title: "Weekly Review Ready",
-          message: "Your latest weekly review is ready to view.",
+          title: "Weekly review ready",
+          message: `Your weekly review for ${new Date(`${currentMonday}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} to ${new Date(`${addDaysUtc(currentMonday, 6)}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} is ready to view.`,
           deep_link: `/weekly-report?weekStart=${currentMonday}`,
           action_payload: { route: "/weekly-report", week_start_date: currentMonday, full_history_seed: true },
           is_read: false,
@@ -1735,8 +1781,8 @@ Deno.serve(async (req: Request) => {
         notifRows.push({
           user_id: targetUserId,
           type: "monthly_review",
-          title: "Monthly MacroStack Review Ready",
-          message: `Your ${formatUkMonthLabel(latestUnlockedMonth)} statement is ready.`,
+          title: "Monthly MacroStack review ready",
+          message: `Your ${formatUkMonthLabel(latestUnlockedMonth)} review is ready.`,
           deep_link: `/monthly-review?month=${latestUnlockedMonth}`,
           action_payload: { route: "/monthly-review", month: latestUnlockedMonth, full_history_seed: true },
           is_read: false,

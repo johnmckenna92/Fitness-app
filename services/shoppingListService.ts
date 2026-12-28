@@ -19,6 +19,7 @@ export const SHOPPING_CHECKLIST_STORAGE_PREFIX = "@shopping_list_local_cache_";
 export const SHOPPING_RAW_CHECKED_STORAGE_PREFIX = "@shopping_list_raw_checked_v1_";
 export const SHOPPING_OPT_HASH_STORAGE_PREFIX = "@shopping_list_opt_hash_v1_";
 export const ACTIVE_SHOP_STAPLES_PREFIX = "@active_shop_staples_";
+export const ACTIVE_SHOP_ADDED_RECIPES_PREFIX = "@active_shop_added_recipes_v1_";
 export const SHOPPING_HISTORY_STORAGE_PREFIX = "@shopping_list_history_v1_";
 export const SHOPPING_CLEARED_SIG_PREFIX = "@shopping_list_cleared_sig_";
 export const SHOPPING_WEEK_START_PREFIX = "@shopping_list_week_start_";
@@ -130,6 +131,43 @@ function getChecklistStorageKey(userId: string): string {
 
 function getStaplesStorageKey(userId: string): string {
   return `${ACTIVE_SHOP_STAPLES_PREFIX}${userId}`;
+}
+
+function getAddedRecipesStorageKey(userId: string): string {
+  return `${ACTIVE_SHOP_ADDED_RECIPES_PREFIX}${userId}`;
+}
+
+export async function loadAddedRecipeIngredients(userId?: string): Promise<string[]> {
+  if (!userId) return [];
+  try {
+    const raw = await AsyncStorage.getItem(getAddedRecipesStorageKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveAddedRecipeIngredients(
+  ingredients: string[],
+  userId?: string
+): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.setItem(getAddedRecipesStorageKey(userId), JSON.stringify(ingredients));
+  } catch (err) {
+    console.warn("[shoppingListService] Failed to save added recipe ingredients:", err);
+  }
+}
+
+export async function clearAddedRecipeIngredients(userId?: string): Promise<void> {
+  if (!userId) return;
+  try {
+    await AsyncStorage.removeItem(getAddedRecipesStorageKey(userId));
+  } catch (err) {
+    console.warn("[shoppingListService] Failed to clear added recipe ingredients:", err);
+  }
 }
 
 function getRawCheckedStorageKey(userId: string): string {
@@ -369,16 +407,38 @@ export async function saveShoppingList(
 }
 
 /**
+ * Appends single-recipe ingredients to the user's manual added-recipes list and consolidates
+ * into the active shopping list without resurrecting cleared Weekly Plan items.
+ */
+export async function appendAddedRecipeIngredients(
+  newIngredients: string[],
+  userId?: string
+): Promise<void> {
+  if (!userId || newIngredients.length === 0) return;
+  const cleanNew = newIngredients.map((s) => String(s).trim()).filter(Boolean);
+  if (cleanNew.length === 0) return;
+
+  const [currentAdded, currentShop] = await Promise.all([
+    loadAddedRecipeIngredients(userId),
+    loadShoppingList(userId),
+  ]);
+  const nextAdded = [...currentAdded, ...cleanNew];
+  await saveAddedRecipeIngredients(nextAdded, userId);
+
+  const updatedRaw = [...currentShop.rawIngredients, ...cleanNew];
+  const { consolidateShoppingList } = await import("../utils/ukShoppingConsolidator");
+  const nextSections = consolidateShoppingList(updatedRaw);
+  await saveShoppingList(updatedRaw, nextSections, userId);
+}
+
+/**
  * Appends new raw ingredients to the user's shopping list (local cache + Supabase).
  */
 export async function appendRawIngredients(
   newIngredients: string[],
   userId?: string
 ): Promise<void> {
-  if (!userId || newIngredients.length === 0) return;
-  const current = await loadShoppingList(userId);
-  const updatedRaw = [...current.rawIngredients, ...newIngredients];
-  await saveShoppingList(updatedRaw, current.sections, userId);
+  return appendAddedRecipeIngredients(newIngredients, userId);
 }
 
 /**
@@ -420,7 +480,12 @@ export async function clearShoppingList(userId?: string): Promise<void> {
     await AsyncStorage.removeItem(getRawStorageKey(userId));
     await AsyncStorage.removeItem(getChecklistStorageKey(userId));
     await AsyncStorage.removeItem(getRawCheckedStorageKey(userId));
+    await clearAddedRecipeIngredients(userId);
     await clearLastOptimizedHash(userId);
+    await setOfflineReadCache(userId, "shopping_list", {
+      rawIngredients: [],
+      sections: [],
+    });
   } catch (err) {
     console.warn("[shoppingListService] Local clear/archive error:", err);
   }

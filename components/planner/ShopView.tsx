@@ -19,6 +19,7 @@ interface ShopViewProps {
   staples: string[];
   isLoading: boolean;
   hasPlannedMeals: boolean;
+  isPlanSuppressed?: boolean;
   isStalePreviousWeek?: boolean;
   onClearStaleWeek?: () => void;
   onToggleItem: (sectionIndex: number, itemId: string) => void;
@@ -33,6 +34,7 @@ export function ShopView({
   staples,
   isLoading,
   hasPlannedMeals,
+  isPlanSuppressed = false,
   isStalePreviousWeek = false,
   onClearStaleWeek,
   onToggleItem,
@@ -131,6 +133,21 @@ export function ShopView({
             <Plus size={18} color={colors.primaryText} />
           </TouchableOpacity>
         </View>
+
+        {isPlanSuppressed && hasPlannedMeals && sections.length > 0 ? (
+          <View style={[styles.staleBanner, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+            <AppText style={[styles.staleText, { color: colors.textSecondary }]}>
+              Showing manually added items only · Weekly Plan excluded
+            </AppText>
+            <TouchableOpacity
+              onPress={() => void onRegenerateFromPlan()}
+              activeOpacity={0.8}
+              style={[styles.staleBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
+            >
+              <AppText style={[styles.staleBtnText, { color: colors.primaryText }]}>Include Plan</AppText>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {isStalePreviousWeek && sections.length > 0 && onClearStaleWeek ? (
           <View style={[styles.staleBanner, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>

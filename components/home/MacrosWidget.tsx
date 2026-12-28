@@ -125,7 +125,7 @@ export default function MacrosWidget({ showRemaining = true, variant = "ring" }:
           </TouchableOpacity>
           {showDynamicInfo && (
             <Text style={[styles.dynamicExplainText, { color: colors.textSecondary }]}>
-              Based on your completed 7-day avg of {rollingAvgSteps.toLocaleString()} steps/day (capped at ±300 kcal).
+              Based on your completed 7-day avg of {rollingAvgSteps.toLocaleString("en-GB")} steps/day (capped at ±300 kcal).
             </Text>
           )}
         </View>

@@ -525,6 +525,8 @@ export type Database = {
           target_fats: number | null
           target_protein: number | null
           trainer_bio: string | null
+          coaching_title: string | null
+          cimspa_directory_url: string | null
           trainer_id: string | null
           training_day_mode: string
           training_days: number[]
@@ -574,6 +576,8 @@ export type Database = {
           target_fats?: number | null
           target_protein?: number | null
           trainer_bio?: string | null
+          coaching_title?: string | null
+          cimspa_directory_url?: string | null
           trainer_id?: string | null
           training_day_mode?: string
           training_days?: number[]
@@ -625,6 +629,8 @@ export type Database = {
           target_fats?: number | null
           target_protein?: number | null
           trainer_bio?: string | null
+          coaching_title?: string | null
+          cimspa_directory_url?: string | null
           trainer_id?: string | null
           training_day_mode?: string
           training_days?: number[]
@@ -1087,6 +1093,10 @@ export type Database = {
         Returns: Json
       }
       get_my_trainer_id: { Args: never; Returns: string }
+      get_my_effective_coach_suites: {
+        Args: Record<string, never>
+        Returns: string[]
+      }
       increment_rate_limit: {
         Args: {
           p_endpoint: string

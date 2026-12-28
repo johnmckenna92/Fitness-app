@@ -26,8 +26,11 @@ import { isActiveTrainerLinkedProfile, useAuth } from "../../ctx/AuthContext";
 import { useSystemStatus } from "../../ctx/SystemStatusContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { AutomationPausedBanner } from "../../components/maintenance/AutomationPausedBanner";
+import { OfflineNoticeBanner } from "../../components/ui/OfflineNoticeBanner";
+import { ToolUnavailableView } from "../../components/ui/ToolUnavailableView";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
 import { useEntitlements } from "../../hooks/useEntitlements";
+import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { supabase } from "../../lib/supabase";
 import { getLocalDateString, summarizeDailyLogs } from "../../services/dailyLogsService";
 import { buildLocalHealthRagSnapshot } from "../../services/localHealthRagService";
@@ -84,13 +87,15 @@ const WELCOME_MESSAGE: ChatMessage = {
   id: "welcome-1",
   role: "assistant",
   content:
-    "Welcome to **MacroStack Coach**. Ask about your remaining macros, quick UK meal swaps, or workout fuelling — or tap a prompt below to get started.",
+    "Welcome to **MacroStack Coach**. Ask about your remaining macros, quick UK meal swaps, or workout fuelling, or tap a prompt below to get started.",
 };
 
 export default function CoachChatScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { profile, refreshProfile, isOfflineMode } = useAuth();
+  const { isOffline } = useNetworkStatus();
+  const isOnlineBlocked = isOffline || isOfflineMode;
   const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
   const { colors } = useTheme();
   const { hasFeature } = useEntitlements();
@@ -310,7 +315,7 @@ export default function CoachChatScreen() {
   const handleSendMessage = useCallback(
     async (overrideText?: string) => {
       const trimmed = (overrideText ?? inputText).trim();
-      if (!trimmed || isSending || !userId || !hasCoachAccess || systemStatus.ai_paused) return;
+      if (!trimmed || isSending || !userId || !hasCoachAccess || systemStatus.ai_paused || isOnlineBlocked) return;
 
       if (!overrideText) {
         setInputText("");
@@ -459,6 +464,7 @@ export default function CoachChatScreen() {
       responseMode,
       scrollToBottom,
       systemStatus.ai_paused,
+      isOnlineBlocked,
       markAiPausedLocally,
     ]
   );
@@ -533,9 +539,9 @@ export default function CoachChatScreen() {
     () =>
       `Evening Supper Strategy (${previewRemainingKcal.toLocaleString("en-GB")} kcal · ${previewRemainingProtein}g P left · ${previewSteps.toLocaleString("en-GB")} steps)\n\n` +
       `1. Tesco Grab-and-Go (Zero Prep)\n` +
-      `• Chargrilled Chicken Slices (160g) + 125g wholegrain rice + 150g natural Skyr — 460 kcal · 52g P · 41g C · 6g F\n\n` +
+      `• Chargrilled Chicken Slices (160g) + 125g wholegrain rice + 150g natural Skyr: 460 kcal · 52g P · 41g C · 6g F\n\n` +
       `2. Quick 10-Min Cook\n` +
-      `• Lemon & Herb Chicken Pitta: 180g grilled chicken breast, 1 wholemeal pitta (60g), 40g 0% Greek yoghurt, cucumber & rocket — 445 kcal · 49g P · 42g C · 7g F`,
+      `• Lemon & Herb Chicken Pitta: 180g grilled chicken breast, 1 wholemeal pitta (60g), 40g 0% Greek yoghurt, cucumber & rocket: 445 kcal · 49g P · 42g C · 7g F`,
     [previewRemainingKcal, previewRemainingProtein, previewSteps]
   );
 
@@ -683,6 +689,10 @@ export default function CoachChatScreen() {
     ]
   );
 
+  if (isCoachLocked) {
+    return <ToolUnavailableView title="MacroStack Coach" />;
+  }
+
   if (!profile) {
     return (
       <View
@@ -796,10 +806,11 @@ export default function CoachChatScreen() {
           {showExpand && (
             <TouchableOpacity
               onPress={() => void handleExpandReply(item)}
+              disabled={isOnlineBlocked || systemStatus.ai_paused}
               activeOpacity={0.75}
               accessibilityRole="button"
               accessibilityLabel="Expand this reply"
-              style={styles.inlineExpandBtn}
+              style={[styles.inlineExpandBtn, (isOnlineBlocked || systemStatus.ai_paused) && { opacity: 0.45 }]}
             >
               <Ionicons name="expand-outline" size={13} color={colors.primaryText} />
               <Text style={[styles.inlineExpandText, { color: colors.primaryText }]}>
@@ -826,12 +837,15 @@ export default function CoachChatScreen() {
               {quickPrompts.map((pill) => (
                 <TouchableOpacity
                   key={pill.id}
+                  disabled={isOnlineBlocked || systemStatus.ai_paused}
                   activeOpacity={0.8}
                   style={[
                     styles.quickPill,
                     { backgroundColor: colors.surface, borderColor: colors.primaryBorder },
+                    (isOnlineBlocked || systemStatus.ai_paused) && { opacity: 0.45 },
                   ]}
                   onPress={() => {
+                    if (isOnlineBlocked || systemStatus.ai_paused) return;
                     triggerHaptic("light");
                     void handleSendMessage(pill.prompt);
                   }}
@@ -1127,12 +1141,15 @@ export default function CoachChatScreen() {
               {quickPrompts.map((pill) => (
                 <TouchableOpacity
                   key={pill.id}
+                  disabled={isOnlineBlocked || systemStatus.ai_paused}
                   activeOpacity={0.8}
                   style={[
                     styles.dockedPill,
                     { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                    (isOnlineBlocked || systemStatus.ai_paused) && { opacity: 0.45 },
                   ]}
                   onPress={() => {
+                    if (isOnlineBlocked || systemStatus.ai_paused) return;
                     triggerHaptic("light");
                     void handleSendMessage(pill.prompt);
                   }}
@@ -1177,7 +1194,7 @@ export default function CoachChatScreen() {
             style={[styles.unlockBtn, { backgroundColor: colors.primary }]}
           >
             <Text style={[styles.unlockBtnText, { color: colors.onPrimary }]}>
-              Unlock MacroStack Pro — £9.99/mo
+              Unlock MacroStack Pro ({'\u00A3'}9.99/mo)
             </Text>
           </TouchableOpacity>
         </View>
@@ -1220,22 +1237,9 @@ export default function CoachChatScreen() {
               <AutomationPausedBanner />
             </View>
           )}
-          {!systemStatus.ai_paused && isOfflineMode && (
-            <View
-              style={{
-                width: "100%",
-                marginBottom: 6,
-                paddingHorizontal: 12,
-                paddingVertical: 8,
-                borderRadius: 12,
-                borderWidth: 1,
-                borderColor: colors.borderSubtle,
-                backgroundColor: colors.surfaceSubtle,
-              }}
-            >
-              <Text style={{ fontFamily: FONT_FAMILY.medium, fontSize: 12, color: colors.textSecondary }}>
-                You are offline. Reconnect to send new messages to MacroStack Coach.
-              </Text>
+          {!systemStatus.ai_paused && isOnlineBlocked && (
+            <View style={{ width: "100%" }}>
+              <OfflineNoticeBanner message="Connect to the internet to message MacroStack Coach. Your draft is kept safely below." />
             </View>
           )}
           <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 10, width: "100%" }}>
@@ -1261,7 +1265,7 @@ export default function CoachChatScreen() {
                 styles.sendButton,
                 {
                   backgroundColor:
-                    inputText.trim() && !isSending && !systemStatus.ai_paused
+                    inputText.trim() && !isSending && !systemStatus.ai_paused && !isOnlineBlocked
                       ? colors.primary
                       : colors.border,
                 },
@@ -1269,7 +1273,7 @@ export default function CoachChatScreen() {
               onPress={() => {
                 void handleSendMessage();
               }}
-              disabled={!inputText.trim() || isSending || systemStatus.ai_paused}
+              disabled={!inputText.trim() || isSending || systemStatus.ai_paused || isOnlineBlocked}
               activeOpacity={0.8}
               accessibilityLabel="Send message"
               accessibilityRole="button"

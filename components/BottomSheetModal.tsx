@@ -13,6 +13,7 @@ import {
   View,
   ViewStyle,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface BottomSheetModalProps {
   visible: boolean;
@@ -34,6 +35,7 @@ export function BottomSheetModal({
   handleColor = "rgba(148, 163, 184, 0.45)",
 }: BottomSheetModalProps) {
   const { height: windowHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const maxSheetHeight = Math.max(320, Math.round(windowHeight * 0.85));
 
   const [rendered, setRendered] = useState(visible);
@@ -141,7 +143,12 @@ export function BottomSheetModal({
         styles.sheetWrapper,
         {
           maxHeight: maxSheetHeight,
-          paddingBottom: Platform.OS === "android" ? androidKeyboardHeight : 0,
+          paddingBottom:
+            Platform.OS === "android"
+              ? androidKeyboardHeight > 0
+                ? androidKeyboardHeight
+                : insets.bottom
+              : 0,
           transform: [{ translateY: sheetTranslateY }],
         },
         sheetStyle,

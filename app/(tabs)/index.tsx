@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import WidgetRenderer from "../../components/home/WidgetRenderer";
 import { QuickStartCard } from "../../components/home/QuickStartCard";
+import { PausedCoachingBanner } from "../../components/coach/PausedCoachingBanner";
 import { ScheduledMaintenanceBanner } from "../../components/maintenance/ScheduledMaintenanceBanner";
 import { AppText } from "../../components/ui/AppText";
 import { ProfileAvatarButton } from "../../components/ui/ProfileAvatarButton";
@@ -37,7 +38,8 @@ export default function CommandCenterScreen() {
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const { profile } = useAuth();
   const { colors } = useTheme();
-  const { isActiveTrainerLinked, hasProAccess } = useEntitlements();
+  const { isActiveTrainerLinked, hasProAccess, hasFeature } = useEntitlements();
+  const showCoachChatIcon = !isActiveTrainerLinked || hasFeature("intelligent_coach_chat");
   const {
     fetchDynamicConfig,
     syncHealth,
@@ -175,12 +177,17 @@ export default function CommandCenterScreen() {
     >
       {/* Top Header */}
       <View style={styles.header}>
-        <View style={{ flex: 1, marginRight: 12 }}>
+        <View style={{ flex: 1, marginRight: 10 }}>
           <AppText style={[styles.headerSubtitle, { color: colors.primaryText }]}>
-            COMMAND CENTRE
+            TODAY
           </AppText>
-          <AppText style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-            Welcome, {clientName}
+          <AppText
+            style={[styles.headerTitle, { color: colors.text }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+          >
+            Hi, {clientName}
           </AppText>
         </View>
 
@@ -195,7 +202,7 @@ export default function CommandCenterScreen() {
               {
                 backgroundColor: colors.surfaceSubtle,
                 borderColor: colors.borderSubtle,
-                marginRight: 8,
+                marginRight: 6,
               },
             ]}
           >
@@ -214,22 +221,24 @@ export default function CommandCenterScreen() {
             )}
           </TouchableOpacity>
 
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => router.push("/coach/chat" as any)}
-            accessibilityLabel="MacroStack Coach"
-            accessibilityRole="button"
-            style={[
-              styles.headerIconBtn,
-              {
-                backgroundColor: colors.primarySoft,
-                borderColor: colors.primary,
-                marginRight: 8,
-              },
-            ]}
-          >
-            <Ionicons name="chatbubbles-outline" size={20} color={colors.primaryText} />
-          </TouchableOpacity>
+          {showCoachChatIcon && (
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => router.push("/coach/chat" as any)}
+              accessibilityLabel="MacroStack Coach"
+              accessibilityRole="button"
+              style={[
+                styles.headerIconBtn,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderColor: colors.primary,
+                  marginRight: 6,
+                },
+              ]}
+            >
+              <Ionicons name="chatbubbles-outline" size={20} color={colors.primaryText} />
+            </TouchableOpacity>
+          )}
 
           <ProfileAvatarButton />
         </View>
@@ -298,6 +307,9 @@ export default function CommandCenterScreen() {
             </TouchableOpacity>
           </View>
         )}
+
+        {/* Paused Coaching Banner */}
+        <PausedCoachingBanner />
 
         {/* Slim Scheduled Maintenance Banner */}
         <ScheduledMaintenanceBanner />

@@ -29,7 +29,7 @@ import { AppText } from '../../components/ui/AppText';
 import { MacroStackLogo } from '../../components/ui/MacroStackLogo';
 
 export default function SignupScreen() {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { refreshProfile } = useAuth();
   const params = useLocalSearchParams<{ coach_id?: string }>();
 
@@ -44,13 +44,13 @@ export default function SignupScreen() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [consentModalVisible, setConsentModalVisible] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [pendingSignupContext, setPendingSignupContext] = useState<{
     cleanEmail: string;
     cleanInviteCode: string;
-    extractedTrainerId?: string;
   } | null>(null);
 
 
@@ -71,11 +71,11 @@ export default function SignupScreen() {
   }, [passwordCriteria]);
 
   const strengthLabel = useMemo(() => {
-    if (!password) return { label: '', color: '#475569' };
+    if (!password) return { label: '', color: colors.textMuted };
     if (strengthScore <= 1) return { label: 'Weak', color: colors.destructive };
     if (strengthScore === 2) return { label: 'Moderate', color: colors.warning };
     return { label: 'Strong', color: colors.primary };
-  }, [password, strengthScore, colors.destructive, colors.warning, colors.primary]);
+  }, [password, strengthScore, colors.textMuted, colors.destructive, colors.warning, colors.primary]);
 
   const passwordsMatch = useMemo(() => {
     return password.length > 0 && confirmPassword.length > 0 && password === confirmPassword;
@@ -103,17 +103,24 @@ export default function SignupScreen() {
   const executeSignUp = async (
     cleanEmail: string,
     cleanInviteCode: string,
-    extractedTrainerId?: string,
     consentedAt?: string
   ) => {
     setLoading(true);
     try {
+      const hasCoachCode = Boolean(cleanInviteCode);
+      const effectiveMarketingOptIn = hasCoachCode ? false : marketingOptIn;
+      const signupMetadata: Record<string, unknown> = {
+        marketing_email_opt_in: effectiveMarketingOptIn,
+        marketing_push_opt_in: effectiveMarketingOptIn,
+        marketing_consent_source: effectiveMarketingOptIn ? 'mobile_signup' : null,
+      };
+
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
         password,
         options: {
           emailRedirectTo: 'https://macrostack.co.uk/auth/confirm',
-          data: extractedTrainerId ? { trainer_id: extractedTrainerId } : undefined,
+          data: signupMetadata,
         },
       });
 
@@ -207,7 +214,11 @@ export default function SignupScreen() {
 
         if (inviteErr || !inviteData?.valid) {
           setLoading(false);
-          setInviteError('Invalid or expired invite code.');
+          setInviteError(
+            inviteData?.reason === 'seat_limit_reached'
+              ? 'This coach has reached their client seat limit. Please contact your coach.'
+              : 'Invalid or expired invite code.'
+          );
           return;
         }
 
@@ -215,7 +226,6 @@ export default function SignupScreen() {
         setPendingSignupContext({
           cleanEmail,
           cleanInviteCode,
-          extractedTrainerId: inviteData.trainer_id,
         });
         setConsentModalVisible(true);
         return;
@@ -297,9 +307,9 @@ export default function SignupScreen() {
               {password.length > 0 && (
                 <View style={styles.strengthContainer}>
                   <View style={styles.strengthBarRow}>
-                    <View style={[styles.strengthBar, { backgroundColor: isDark ? '#262626' : '#e2e8f0' }, strengthScore >= 1 && { backgroundColor: strengthLabel.color }]} />
-                    <View style={[styles.strengthBar, { backgroundColor: isDark ? '#262626' : '#e2e8f0' }, strengthScore >= 2 && { backgroundColor: strengthLabel.color }]} />
-                    <View style={[styles.strengthBar, { backgroundColor: isDark ? '#262626' : '#e2e8f0' }, strengthScore >= 3 && { backgroundColor: strengthLabel.color }]} />
+                    <View style={[styles.strengthBar, { backgroundColor: colors.borderSubtle }, strengthScore >= 1 && { backgroundColor: strengthLabel.color }]} />
+                    <View style={[styles.strengthBar, { backgroundColor: colors.borderSubtle }, strengthScore >= 2 && { backgroundColor: strengthLabel.color }]} />
+                    <View style={[styles.strengthBar, { backgroundColor: colors.borderSubtle }, strengthScore >= 3 && { backgroundColor: strengthLabel.color }]} />
                   </View>
                   <AppText style={[styles.strengthText, { color: strengthLabel.color }]}>Strength: {strengthLabel.label}</AppText>
                 </View>
@@ -408,6 +418,27 @@ export default function SignupScreen() {
               </AppText>
             </View>
 
+            {!inviteSuffix && (
+              <View style={styles.checkboxRow}>
+                <TouchableOpacity
+                  onPress={() => setMarketingOptIn((prev) => !prev)}
+                  activeOpacity={0.7}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: marketingOptIn }}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Ionicons
+                    name={marketingOptIn ? 'checkbox' : 'square-outline'}
+                    size={22}
+                    color={marketingOptIn ? colors.primary : colors.textMuted}
+                  />
+                </TouchableOpacity>
+                <AppText style={[styles.checkboxLabel, { color: colors.textSecondary }]}>
+                  Send me occasional feature updates and seasonal offers by email and push notifications (optional)
+                </AppText>
+              </View>
+            )}
+
             <TouchableOpacity
               style={[
                 styles.primaryButton,
@@ -447,7 +478,6 @@ export default function SignupScreen() {
           void executeSignUp(
             pendingSignupContext.cleanEmail,
             pendingSignupContext.cleanInviteCode,
-            pendingSignupContext.extractedTrainerId,
             new Date().toISOString()
           );
         }}
@@ -520,7 +550,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   primaryButtonDisabled: { opacity: 0.45 },
-  primaryButtonText: { color: '#0a0a0a', fontSize: 16, fontWeight: '700' },
+  primaryButtonText: { fontSize: 16, fontWeight: '700' },
   footer: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 14 },
   footerText: { fontSize: 14 },
   linkText: { fontSize: 14, fontWeight: '600' },

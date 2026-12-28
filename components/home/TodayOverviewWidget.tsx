@@ -264,7 +264,7 @@ export default function TodayOverviewWidget() {
           </Svg>
           <View style={styles.ringCenter}>
             <AppText style={[styles.ringHeadline, { color: colors.text }]}>
-              {overCalories > 0 ? `+${overCalories}` : caloriesRemaining}
+              {overCalories > 0 ? `+${overCalories.toLocaleString("en-GB")}` : caloriesRemaining.toLocaleString("en-GB")}
             </AppText>
             <AppText style={[styles.ringSublabel, { color: colors.textSecondary }]}>
               {overCalories > 0 ? "kcal over" : "kcal left"}
@@ -307,7 +307,7 @@ export default function TodayOverviewWidget() {
           >
             <Ruler size={14} color={colors.primaryText} />
             <AppText numberOfLines={1} style={[styles.dueBannerText, { color: colors.primaryText }]}>
-              Coach check-in due: {measurementProgress.completedCount}/{measurementProgress.totalCount} zones logged
+              Coach check-in due: {measurementProgress.completedCount}/{measurementProgress.totalCount} sites logged
             </AppText>
           </TouchableOpacity>
         )}
@@ -317,7 +317,7 @@ export default function TodayOverviewWidget() {
             activeOpacity={0.8}
             onPress={() => router.push("/movement-activity" as any)}
             accessibilityRole="button"
-            accessibilityLabel={`Open Movement and Activity, ${displayedSteps.toLocaleString()} of ${stepGoal.toLocaleString()} steps`}
+            accessibilityLabel={`Open Movement and Activity, ${displayedSteps.toLocaleString("en-GB")} of ${stepGoal.toLocaleString("en-GB")} steps`}
             style={[styles.telemetryTile, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
           >
             <View style={styles.telemetryHeader}>
@@ -327,7 +327,7 @@ export default function TodayOverviewWidget() {
               </AppText>
             </View>
             <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryVal, { color: colors.text }]}>
-              {displayedSteps.toLocaleString()}
+              {displayedSteps.toLocaleString("en-GB")}
             </AppText>
           </TouchableOpacity>
 
@@ -378,7 +378,7 @@ export default function TodayOverviewWidget() {
             </View>
             <AppText numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.telemetryVal, { color: colors.text }]}>
               {measurementProgress && !measurementProgress.isCompleteForCycle
-                ? `${measurementProgress.completedCount}/${measurementProgress.totalCount} zones`
+                ? `${measurementProgress.completedCount}/${measurementProgress.totalCount} sites`
                 : latestWaistCm !== null
                 ? formatMeasurementValue(latestWaistCm, measurementUnit)
                 : "Body Map"}

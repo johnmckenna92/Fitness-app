@@ -33,7 +33,7 @@ export default function InviteDeepLinkRoute() {
 
   const resolvedRole = role ?? profile?.role ?? "client";
   if (resolvedRole === "trainer") {
-    return <Redirect href={"/(trainer-tabs)" as any} />;
+    return <Redirect href={"/trainer-portal" as any} />;
   }
 
   if (isActiveTrainerLinkedProfile(profile)) {

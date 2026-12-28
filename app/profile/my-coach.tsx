@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import * as WebBrowser from "expo-web-browser";
 import React, { useState } from "react";
-import { ActivityIndicator, Linking, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { setIsIntentionalBackground } from "../../utils/intentionalBackground";
 import { showAppAlert } from "../../components/CustomAlert";
 import { validateHttpsCertUrl } from "../../components/profile/CoachBioModal";
 import { AppText } from "../../components/ui/AppText";
@@ -131,11 +133,10 @@ export default function MyCoachScreen() {
               </AppText>
             </View>
           )}
-          <View style={[styles.badge, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
-            <Ionicons name="shield-checkmark" size={12} color={colors.primaryText} />
-            <AppText style={[styles.badgeText, { color: colors.primaryText }]}>VERIFIED COACH</AppText>
-          </View>
           <AppText style={[styles.name, { color: colors.text }]}>{trainer.full_name || "Coach"}</AppText>
+          <AppText style={[styles.coachingTitle, { color: colors.textSecondary }]}>
+            {trainer.coaching_title?.trim() || "Personal Trainer"}
+          </AppText>
           <TouchableOpacity
             onPress={() => router.push("/coach-hub" as any)}
             activeOpacity={0.85}
@@ -165,7 +166,11 @@ export default function MyCoachScreen() {
               {certLinks.map((link, idx) => (
                 <TouchableOpacity
                   key={`cert-${idx}`}
-                  onPress={() => void Linking.openURL(link.url)}
+                  onPress={() => {
+                    if (!link.url.startsWith("https://")) return;
+                    setIsIntentionalBackground(true);
+                    void WebBrowser.openBrowserAsync(link.url).catch(() => {});
+                  }}
                   style={[styles.certLinkBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primaryBorder }]}
                 >
                   <Ionicons name="open-outline" size={15} color={colors.primaryText} />
@@ -223,6 +228,7 @@ const styles = StyleSheet.create({
   badge: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1 },
   badgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
   name: { fontFamily: FONT_FAMILY.extrabold, fontSize: 20 },
+  coachingTitle: { fontFamily: FONT_FAMILY.medium, fontSize: 13 },
   card: { borderRadius: 20, borderWidth: 1, padding: 18, gap: 8 },
   sectionEyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7 },
   bodyText: { fontFamily: FONT_FAMILY.regular, fontSize: 14, lineHeight: 20 },

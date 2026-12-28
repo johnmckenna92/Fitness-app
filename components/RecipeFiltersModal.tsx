@@ -1,16 +1,18 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useEffect, useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { useMemo, useState } from "react";
+import { ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../ctx/ThemeContext";
 import { BottomSheetModal } from "./BottomSheetModal";
+import { AppText as Text } from "./ui/AppText";
 
-export type RecipeSortOption = "recommended" | "fewest_ingredients" | "highest_protein" | "under_30_mins";
+export type RecipeSortOption = "recommended" | "fewest_ingredients" | "highest_protein";
 
 export interface FilterState {
   mealType: string | null;
   protein: string | null;
   sortBy: RecipeSortOption;
+  under30Mins?: boolean;
   dietaryPreference?: string | null;
 }
 
@@ -41,18 +43,21 @@ const SORT_OPTIONS: { id: RecipeSortOption; label: string }[] = [
   { id: "recommended", label: "Recommended" },
   { id: "fewest_ingredients", label: "Fewest Ingredients" },
   { id: "highest_protein", label: "Highest Protein" },
-  { id: "under_30_mins", label: "Under 30 Mins" },
 ];
 
 export function RecipeFiltersModal({ visible, filters, onClose, onApply, onReset, getMatchingCount }: Props) {
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const [local, setLocal] = useState<FilterState>(filters);
-  useEffect(() => {
-    if (visible) {
-      setLocal(filters);
-    }
-  }, [visible, filters]);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const [prevFilters, setPrevFilters] = useState(filters);
+  if ((visible && !prevVisible) || (visible && filters !== prevFilters)) {
+    setPrevVisible(visible);
+    setPrevFilters(filters);
+    setLocal(filters);
+  } else if (visible !== prevVisible) {
+    setPrevVisible(visible);
+  }
 
   const matchingCount = useMemo(() => (getMatchingCount ? getMatchingCount(local) : null), [getMatchingCount, local]);
 
@@ -62,7 +67,7 @@ export function RecipeFiltersModal({ visible, filters, onClose, onApply, onReset
   };
 
   const handleReset = () => {
-    const resetFilters: FilterState = { mealType: null, protein: null, sortBy: "recommended", dietaryPreference: null };
+    const resetFilters: FilterState = { mealType: null, protein: null, sortBy: "recommended", under30Mins: false, dietaryPreference: null };
     setLocal(resetFilters);
     onReset();
     onClose();
@@ -104,6 +109,28 @@ export function RecipeFiltersModal({ visible, filters, onClose, onApply, onReset
                 </TouchableOpacity>
               );
             })}
+          </View>
+          <Text style={[s.sectionLabel, { color: colors.textSecondary }]}>PREP TIME</Text>
+          <View style={s.chipWrap}>
+            <TouchableOpacity
+              style={[
+                s.chip,
+                { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                Boolean(local.under30Mins) && { backgroundColor: colors.primary, borderColor: colors.primary },
+              ]}
+              activeOpacity={0.75}
+              onPress={() => setLocal((p) => ({ ...p, under30Mins: !p.under30Mins }))}
+            >
+              <Text
+                style={[
+                  s.chipText,
+                  { color: colors.textSecondary },
+                  Boolean(local.under30Mins) && { color: activeTextColor, fontWeight: "800" },
+                ]}
+              >
+                Under 30 Mins
+              </Text>
+            </TouchableOpacity>
           </View>
           <Text style={[s.sectionLabel, { color: colors.textSecondary }]}>SORT</Text>
           <View style={s.chipWrap}>

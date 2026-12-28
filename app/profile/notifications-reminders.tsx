@@ -39,12 +39,35 @@ export default function NotificationsRemindersScreen() {
     Boolean(profile?.mute_scheduled_weigh_in_when_daily)
   );
   const [savingMutePref, setSavingMutePref] = useState(false);
+  const [marketingPushOptIn, setMarketingPushOptIn] = useState(
+    Boolean(profile?.marketing_push_opt_in)
+  );
+  const [marketingEmailOptIn, setMarketingEmailOptIn] = useState(
+    Boolean(profile?.marketing_email_opt_in)
+  );
+  const [savingMarketing, setSavingMarketing] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
 
   const [prevMutePref, setPrevMutePref] = useState(profile?.mute_scheduled_weigh_in_when_daily);
   if (profile?.mute_scheduled_weigh_in_when_daily !== prevMutePref) {
     setPrevMutePref(profile?.mute_scheduled_weigh_in_when_daily);
     setMuteWhenDaily(Boolean(profile?.mute_scheduled_weigh_in_when_daily));
+  }
+
+  const [prevMarketingPrefs, setPrevMarketingPrefs] = useState({
+    push: profile?.marketing_push_opt_in,
+    email: profile?.marketing_email_opt_in,
+  });
+  if (
+    profile?.marketing_push_opt_in !== prevMarketingPrefs.push ||
+    profile?.marketing_email_opt_in !== prevMarketingPrefs.email
+  ) {
+    setPrevMarketingPrefs({
+      push: profile?.marketing_push_opt_in,
+      email: profile?.marketing_email_opt_in,
+    });
+    setMarketingPushOptIn(Boolean(profile?.marketing_push_opt_in));
+    setMarketingEmailOptIn(Boolean(profile?.marketing_email_opt_in));
   }
 
   const userId = session?.user?.id;
@@ -206,6 +229,64 @@ export default function NotificationsRemindersScreen() {
     }
   };
 
+  const toggleMarketingPref = async (channel: "push" | "email", nextVal: boolean) => {
+    const uid = session?.user?.id;
+    if (!uid || savingMarketing || isActiveTrainerLinked) return;
+    setInlineError(null);
+
+    if (channel === "push" && nextVal && osStatus !== "granted") {
+      const granted = await requestOsNotificationPermission();
+      const updatedStatus = await getOsNotificationPermissionStatus();
+      setOsStatus(updatedStatus);
+      if (!granted) {
+        setMarketingPushOptIn(false);
+        setInlineError("Enable notifications in device settings to receive promotional push offers.");
+        return;
+      }
+    }
+
+    if (channel === "push" && nextVal) {
+      const regRes = await registerDevicePushTokenWithStatus(uid, { requestPermission: false });
+      if (regRes.status !== "registered") {
+        setMarketingPushOptIn(false);
+        setInlineError("Could not register this device for push notifications. Check your connection and try again.");
+        return;
+      }
+    }
+
+    const prevPush = marketingPushOptIn;
+    const prevEmail = marketingEmailOptIn;
+    if (channel === "push") setMarketingPushOptIn(nextVal);
+    else setMarketingEmailOptIn(nextVal);
+    setSavingMarketing(true);
+
+    try {
+      const nowIso = new Date().toISOString();
+      const updates =
+        channel === "push"
+          ? {
+              marketing_push_opt_in: nextVal,
+              marketing_push_updated_at: nowIso,
+              marketing_consent_source: "mobile_settings",
+            }
+          : {
+              marketing_email_opt_in: nextVal,
+              marketing_email_updated_at: nowIso,
+              marketing_consent_source: "mobile_settings",
+            };
+      const { error } = await supabase.from("profiles").update(updates as any).eq("id", uid);
+      if (error) throw error;
+      await refreshProfile();
+      triggerSaveTick();
+    } catch {
+      setMarketingPushOptIn(prevPush);
+      setMarketingEmailOptIn(prevEmail);
+      setInlineError("Could not update promotional preferences. Please try again.");
+    } finally {
+      setSavingMarketing(false);
+    }
+  };
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <ScreenHeader
@@ -313,6 +394,44 @@ export default function NotificationsRemindersScreen() {
             </View>
           )}
         </View>
+
+        {!isActiveTrainerLinked && (
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>PROMOTIONAL OFFERS &amp; UPDATES</AppText>
+
+            <View style={[styles.row, { borderTopWidth: 0, paddingTop: 4 }]}>
+              <View style={{ flex: 1, marginRight: 12 }}>
+                <AppText style={[styles.rowTitle, { color: colors.text }]}>Promotional Push Offers</AppText>
+                <AppText style={[styles.rowSub, { color: colors.textSecondary }]}>
+                  Receive occasional seasonal offers and feature updates via push notification
+                </AppText>
+              </View>
+              <Switch
+                value={osStatus === "granted" && marketingPushOptIn}
+                disabled={savingMarketing}
+                onValueChange={(v) => void toggleMarketingPref("push", v)}
+                trackColor={{ false: isDark ? colors.surfaceSubtle : colors.border, true: colors.primary }}
+                thumbColor={osStatus === "granted" && marketingPushOptIn ? colors.onPrimary : colors.textMuted}
+              />
+            </View>
+
+            <View style={[styles.row, { borderTopColor: colors.borderSubtle }]}>
+              <View style={{ flex: 1, marginRight: 12 }}>
+                <AppText style={[styles.rowTitle, { color: colors.text }]}>Email Updates &amp; Offers</AppText>
+                <AppText style={[styles.rowSub, { color: colors.textSecondary }]}>
+                  Receive occasional MacroStack product news and seasonal offers by email
+                </AppText>
+              </View>
+              <Switch
+                value={marketingEmailOptIn}
+                disabled={savingMarketing}
+                onValueChange={(v) => void toggleMarketingPref("email", v)}
+                trackColor={{ false: isDark ? colors.surfaceSubtle : colors.border, true: colors.primary }}
+                thumbColor={marketingEmailOptIn ? colors.onPrimary : colors.textMuted}
+              />
+            </View>
+          </View>
+        )}
       </ScrollView>
     </View>
   );

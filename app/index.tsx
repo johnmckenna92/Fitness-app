@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { router, useRootNavigationState } from 'expo-router';
+import { AppText } from '../components/ui/AppText';
 import { useAuth } from '../ctx/AuthContext';
 import { useTheme } from '../ctx/ThemeContext';
 
@@ -27,7 +28,7 @@ export default function WelcomeRoutingScreen() {
     const userRole = role ?? profile?.role ?? 'client';
     if (userRole === 'trainer') {
       hasRedirectedRef.current = true;
-      router.replace('/(trainer-tabs)' as any);
+      router.replace('/trainer-portal' as any);
       return;
     }
 
@@ -63,12 +64,12 @@ export default function WelcomeRoutingScreen() {
             { backgroundColor: colors.surface, borderColor: colors.cardBorder },
           ]}
         >
-          <Text style={[styles.title, { color: colors.text }]}>
+          <AppText style={[styles.title, { color: colors.text }]}>
             Unable to Load Profile
-          </Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+          </AppText>
+          <AppText style={[styles.subtitle, { color: colors.textSecondary }]}>
             Please check your internet connection and try again, or sign out and sign back in.
-          </Text>
+          </AppText>
           <TouchableOpacity
             style={[
               styles.primaryButton,
@@ -80,11 +81,11 @@ export default function WelcomeRoutingScreen() {
             activeOpacity={0.8}
           >
             {isRetrying ? (
-              <ActivityIndicator size="small" color={colors.background} />
+              <ActivityIndicator size="small" color={colors.onPrimary} />
             ) : (
-              <Text style={[styles.primaryButtonText, { color: colors.background }]}>
+              <AppText style={[styles.primaryButtonText, { color: colors.onPrimary }]}>
                 Try Again
-              </Text>
+              </AppText>
             )}
           </TouchableOpacity>
           <TouchableOpacity
@@ -93,9 +94,9 @@ export default function WelcomeRoutingScreen() {
             disabled={isRetrying}
             activeOpacity={0.75}
           >
-            <Text style={[styles.secondaryButtonText, { color: colors.destructive }]}>
+            <AppText style={[styles.secondaryButtonText, { color: colors.destructive }]}>
               Sign Out
-            </Text>
+            </AppText>
           </TouchableOpacity>
         </View>
       </View>

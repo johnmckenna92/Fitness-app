@@ -131,7 +131,7 @@ export function MonthlyStatementShareCard({
       ) : null}
 
       <View style={[styles.footerRow, { borderTopColor: p.border }]}>
-        <AppText style={[styles.footerNote, { color: p.note }]}>Stats-only statement</AppText>
+        <AppText style={[styles.footerNote, { color: p.note }]}>Stats-only review</AppText>
         <AppText style={[styles.footerDomain, { color: p.emerald }]}>macrostack.co.uk</AppText>
       </View>
     </View>

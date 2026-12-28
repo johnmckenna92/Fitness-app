@@ -1,87 +1,18 @@
 import { createClient } from "jsr:@supabase/supabase-js@^2";
 import { getCorsHeaders } from "../_shared/cors.ts";
-
-const PLAY_PACKAGE_NAME = "uk.co.macrostack.app";
-const PLAY_PRO_SKU = "macrostack_pro_monthly";
+import {
+  PLAY_PACKAGE_NAME,
+  PLAY_PRO_SKU,
+  fetchPlaySubscriptionV2,
+  reconcilePlaySubscriptionToProfile,
+  sha256Hex,
+} from "../_shared/playBilling.ts";
 
 interface VerifyRequestBody {
   purchaseToken?: string;
   productId?: string;
   packageName?: string;
   orderId?: string;
-}
-
-function base64UrlEncode(input: Uint8Array | string): string {
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function pemToArrayBuffer(pem: string): ArrayBuffer {
-  const clean = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
-    .replace(/-----END PRIVATE KEY-----/g, "")
-    .replace(/\s+/g, "");
-  const binary = atob(clean);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes.buffer;
-}
-
-async function sha256Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-async function getGoogleAccessToken(serviceAccountJson: string): Promise<string> {
-  const creds = JSON.parse(serviceAccountJson);
-  const nowSec = Math.floor(Date.now() / 1000);
-  const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claim = base64UrlEncode(
-    JSON.stringify({
-      iss: creds.client_email,
-      scope: "https://www.googleapis.com/auth/androidpublisher",
-      aud: "https://oauth2.googleapis.com/token",
-      iat: nowSec,
-      exp: nowSec + 3600,
-    })
-  );
-  const signingInput = `${header}.${claim}`;
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    pemToArrayBuffer(creds.private_key),
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(signingInput));
-  const jwt = `${signingInput}.${base64UrlEncode(new Uint8Array(sig))}`;
-
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    signal: AbortSignal.timeout(8000),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: jwt,
-    }),
-  });
-  if (!tokenRes.ok) {
-    throw new Error(`Google OAuth token exchange failed (${tokenRes.status})`);
-  }
-
-  const tokenJson = await tokenRes.json();
-  if (!tokenJson?.access_token) {
-    throw new Error("Google OAuth response missing access_token");
-  }
-  return tokenJson.access_token;
 }
 
 Deno.serve(async (req: Request) => {
@@ -127,7 +58,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: profile, error: profErr } = await adminClient
       .from("profiles")
-      .select("id, is_banned, trainer_id, client_state")
+      .select("id, is_banned, trainer_id, client_state, account_status, billing_provider, stripe_subscription_id, subscription_status")
       .eq("id", user.id)
       .single();
 
@@ -137,10 +68,26 @@ Deno.serve(async (req: Request) => {
     if (profile.is_banned) {
       return Response.json({ error: "Account suspended." }, { status: 403, headers: corsHeaders });
     }
+    if (profile.account_status === "pending_deletion") {
+      return Response.json(
+        { error: "Accounts scheduled for deletion cannot activate subscriptions." },
+        { status: 403, headers: corsHeaders }
+      );
+    }
     if (profile.trainer_id && profile.client_state !== "deactivated") {
       return Response.json(
         { error: "Coach-managed accounts inherit capabilities from their assigned coach." },
         { status: 400, headers: corsHeaders }
+      );
+    }
+    if (
+      profile.billing_provider === "stripe" &&
+      profile.stripe_subscription_id &&
+      profile.subscription_status !== "cancelled"
+    ) {
+      return Response.json(
+        { error: "Your Pro subscription is already managed via web billing." },
+        { status: 409, headers: corsHeaders }
       );
     }
 
@@ -170,92 +117,42 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const googleToken = await getGoogleAccessToken(serviceAccountJson);
-    const verifyUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(
-      packageName
-    )}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`;
-
-    const playRes = await fetch(verifyUrl, {
-      method: "GET",
-      signal: AbortSignal.timeout(8000),
-      headers: { Authorization: `Bearer ${googleToken}` },
+    const playResult = await fetchPlaySubscriptionV2({
+      serviceAccountJson,
+      packageName,
+      purchaseToken,
     });
 
-    if (!playRes.ok) {
-      const errText = await playRes.text().catch(() => "");
-      console.warn("[verify-play-purchase] Google Play API error:", playRes.status, errText);
+    if (!playResult.ok) {
       return Response.json({ error: "Unable to verify purchase with Google Play." }, { status: 502, headers: corsHeaders });
     }
 
-    const playData = await playRes.json();
-    const subState: string = playData?.subscriptionState || "SUBSCRIPTION_STATE_UNSPECIFIED";
-    const lineItem = Array.isArray(playData?.lineItems) ? playData.lineItems[0] : null;
-    const verifiedProductId: string = lineItem?.productId || productId;
-    const expiryTime: string | null = typeof lineItem?.expiryTime === "string" ? lineItem.expiryTime : null;
-    const latestOrderId: string | null =
-      typeof playData?.latestOrderId === "string"
-        ? playData.latestOrderId
-        : typeof body.orderId === "string"
-        ? body.orderId.trim()
-        : null;
-
+    const lineItem = Array.isArray(playResult.data?.lineItems) ? playResult.data.lineItems[0] : null;
+    const verifiedProductId = lineItem?.productId || productId;
     if (verifiedProductId !== PLAY_PRO_SKU) {
       return Response.json({ error: "Unexpected Play product SKU." }, { status: 400, headers: corsHeaders });
     }
 
-    const isActiveState =
-      subState === "SUBSCRIPTION_STATE_ACTIVE" ||
-      subState === "SUBSCRIPTION_STATE_IN_GRACE_PERIOD";
-    const notExpired = !expiryTime || new Date(expiryTime).getTime() > Date.now();
-    const granted = isActiveState && notExpired;
+    const fallbackOrderId = typeof body.orderId === "string" ? body.orderId.trim() : null;
+    const outcome = await reconcilePlaySubscriptionToProfile({
+      adminClient,
+      userId: user.id,
+      purchaseToken,
+      tokenHash,
+      playData: playResult.data,
+      fallbackProductId: productId,
+      fallbackOrderId,
+    });
 
-    const eventKey = `${tokenHash}:${subState}:${latestOrderId || "none"}`;
-    const { error: eventErr } = await adminClient.from("play_billing_events").upsert(
-      {
-        event_key: eventKey,
-        user_id: user.id,
-        product_id: verifiedProductId,
-        purchase_token_hash: tokenHash,
-        purchase_token: purchaseToken,
-        order_id: latestOrderId,
-        purchase_state: subState,
-        raw_status: playData,
-        processed_at: new Date().toISOString(),
-      },
-      { onConflict: "purchase_token_hash" }
-    );
-
-    if (eventErr) throw eventErr;
-
-    const profilePatch = granted
-      ? {
-          subscription_tier: "pro",
-          is_pro: true,
-          subscription_status: "active",
-          billing_provider: "google_play",
-          play_product_id: verifiedProductId,
-          play_order_id: latestOrderId,
-          subscription_expires_at: expiryTime,
-        }
-      : {
-          subscription_tier: "free",
-          is_pro: false,
-          subscription_status: "cancelled",
-          billing_provider: "google_play",
-          play_product_id: verifiedProductId,
-          play_order_id: latestOrderId,
-          subscription_expires_at: expiryTime,
-        };
-
-    const { error: updateErr } = await adminClient
-      .from("profiles")
-      .update(profilePatch)
-      .eq("id", user.id);
-
-    if (updateErr) throw updateErr;
+    if (outcome.status !== "updated") {
+      return Response.json(
+        { error: "Subscription state could not be updated for this account." },
+        { status: 409, headers: corsHeaders }
+      );
+    }
 
     return Response.json(
-      { verified: true, active: granted, subscriptionState: subState, expiresAt: expiryTime },
+      { verified: true, active: outcome.granted, subscriptionState: outcome.subscriptionState, expiresAt: outcome.expiryTime },
       { status: 200, headers: corsHeaders }
     );
   } catch (err: unknown) {

@@ -3,12 +3,15 @@ import { getCorsHeaders } from "../_shared/cors.ts";
 import {
   escapeHtml,
   renderBrandedEmail,
+  sendAdminSecurityAlertEmail,
   sendTransactionalEmail,
 } from "../_shared/email.ts";
 
 type AdminAction =
   | "get_overview"
   | "list_users"
+  | "list_trainers_grouped"
+  | "list_trainer_clients"
   | "grant_trial"
   | "set_ban_status"
   | "toggle_system_ai"
@@ -83,7 +86,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Unauthorised: Invalid session token" }, 401);
     }
 
-    if (Deno.env.get("REQUIRE_ADMIN_MFA") === "true") {
+    if (Deno.env.get("REQUIRE_ADMIN_MFA") !== "false") {
       const claims = decodeJwtPayload(token);
       if (claims?.aal !== "aal2") {
         return jsonResponse(
@@ -91,6 +94,8 @@ Deno.serve(async (req: Request) => {
           403
         );
       }
+    } else {
+      console.warn("[admin-actions] REQUIRE_ADMIN_MFA is explicitly set to 'false'; AAL2 enforcement disabled.");
     }
 
     const { data: callerProfile, error: profileErr } = await adminDb
@@ -114,18 +119,15 @@ Deno.serve(async (req: Request) => {
     const payload = body?.payload ?? {};
     if (!action) return jsonResponse({ error: "Action is required" }, 400);
 
-    const fetchAuthUserMap = async () => {
-      const map = new Map<string, { email: string | null; last_sign_in_at: string | null }>();
-      let page = 1;
-      const perPage = 1000;
-      while (true) {
-        const { data, error } = await adminDb.auth.admin.listUsers({ page, perPage });
-        if (error || !data?.users?.length) break;
-        for (const u of data.users) {
-          map.set(u.id, { email: u.email ?? null, last_sign_in_at: u.last_sign_in_at ?? null });
+    const fetchEmailMapForIds = async (userIds: string[]) => {
+      const uniqueIds = Array.from(new Set(userIds.filter((id) => typeof id === "string" && id.trim().length > 0)));
+      const map = new Map<string, string | null>();
+      if (uniqueIds.length === 0) return map;
+      const { data, error } = await adminDb.rpc("admin_get_user_emails", { p_user_ids: uniqueIds });
+      if (!error && Array.isArray(data)) {
+        for (const row of data as Array<{ user_id?: string; email?: string | null }>) {
+          if (row.user_id) map.set(row.user_id, row.email ?? null);
         }
-        if (data.users.length < perPage) break;
-        page += 1;
       }
       return map;
     };
@@ -210,73 +212,103 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "list_users") {
-      const search = String(payload.search ?? "").trim().toLowerCase();
+      const search = String(payload.search ?? "").trim();
       const filter = String(payload.filter ?? "all").toLowerCase();
       const page = Math.max(1, Number(payload.page ?? 1));
-      const pageSize = Math.min(100, Math.max(1, Number(payload.page_size ?? 20)));
-      const thirtyDaysAgo = utcDaysAgoDate(30);
+      const pageSize = Math.min(100, Math.max(1, Number(payload.page_size ?? 25)));
 
-      const [profilesRes, authMap, usageRes] = await Promise.all([
-        adminDb
-          .from("profiles")
-          .select("id, full_name, role, subscription_tier, subscription_status, trial_tier, trial_ends_at, is_banned, banned_reason, is_super_admin, updated_at")
-          .order("updated_at", { ascending: false, nullsFirst: false }),
-        fetchAuthUserMap(),
-        adminDb.from("ai_usage_daily").select("user_id, count").gte("usage_date", thirtyDaysAgo),
-      ]);
+      const { data: rpcData, error: rpcErr } = await adminDb.rpc("admin_list_users_paginated", {
+        p_search: search,
+        p_filter: filter,
+        p_page: page,
+        p_page_size: pageSize,
+      });
 
-      if (profilesRes.error) return jsonResponse({ error: "Failed to load user directory." }, 500);
-
-      const usageMap = new Map<string, number>();
-      for (const row of usageRes.data ?? []) {
-        usageMap.set(row.user_id, (usageMap.get(row.user_id) ?? 0) + (Number(row.count) || 0));
+      if (rpcErr || !rpcData) {
+        console.error("[admin-actions] admin_list_users_paginated error:", rpcErr?.message);
+        return jsonResponse({ error: "Failed to load user directory." }, 500);
       }
 
-      const nowMs = Date.now();
-      const merged = (profilesRes.data ?? []).map((p) => {
-        const authInfo = authMap.get(p.id);
-        const hasActiveTrial = Boolean(p.trial_tier && p.trial_ends_at && new Date(p.trial_ends_at).getTime() > nowMs);
-        const rawTier = String(p.subscription_tier || "free").toLowerCase();
-        const normalizedTier = rawTier === "standard" ? "free" : rawTier;
-        const effectiveTier =
-          p.role === "trainer"
-            ? "trainer"
-            : hasActiveTrial
-              ? String(p.trial_tier)
-              : normalizedTier === "pro" || normalizedTier === "athlete"
-                ? normalizedTier
-                : "free";
+      const result = rpcData as {
+        rows?: unknown[];
+        total_count?: number;
+        page?: number;
+        page_size?: number;
+        summary_counts?: Record<string, number>;
+      };
 
-        return {
-          id: p.id, email: authInfo?.email ?? null, full_name: p.full_name, role: p.role,
-          subscription_tier: normalizedTier, effective_tier: effectiveTier, trial_tier: p.trial_tier,
-          trial_ends_at: p.trial_ends_at, has_active_trial: hasActiveTrial,
-          is_banned: Boolean(p.is_banned), banned_reason: p.banned_reason ?? null,
-          is_super_admin: Boolean(p.is_super_admin),
-          last_active_at: authInfo?.last_sign_in_at ?? p.updated_at ?? null,
-          usage_30d: usageMap.get(p.id) ?? 0,
-        };
+      return jsonResponse({
+        users: Array.isArray(result.rows) ? result.rows : [],
+        total: Number(result.total_count ?? 0),
+        page: Number(result.page ?? page),
+        page_size: Number(result.page_size ?? pageSize),
+        summary_counts: result.summary_counts ?? null,
+      });
+    }
+
+    if (action === "list_trainers_grouped") {
+      const search = String(payload.search ?? "").trim();
+      const page = Math.max(1, Number(payload.page ?? 1));
+      const pageSize = Math.min(100, Math.max(1, Number(payload.page_size ?? 25)));
+
+      const { data: rpcData, error: rpcErr } = await adminDb.rpc("admin_list_trainers_paginated", {
+        p_search: search,
+        p_page: page,
+        p_page_size: pageSize,
       });
 
-      const filtered = merged.filter((u) => {
-        if (search) {
-          const nameMatch = (u.full_name ?? "").toLowerCase().includes(search);
-          const emailMatch = (u.email ?? "").toLowerCase().includes(search);
-          if (!nameMatch && !emailMatch) return false;
-        }
-        if (filter === "all") return true;
-        if (filter === "suspended") return u.is_banned;
-        if (filter === "trial") return u.has_active_trial;
-        if (filter === "trainer") return u.role === "trainer";
-        if (filter === "pro") return u.effective_tier === "pro";
-        if (filter === "athlete") return u.effective_tier === "athlete";
-        if (filter === "free") return u.effective_tier === "free" && u.role !== "trainer";
-        return true;
+      if (rpcErr || !rpcData) {
+        console.error("[admin-actions] admin_list_trainers_paginated error:", rpcErr?.message);
+        return jsonResponse({ error: "Failed to load trainers directory." }, 500);
+      }
+
+      const result = rpcData as {
+        rows?: unknown[];
+        total_count?: number;
+        page?: number;
+        page_size?: number;
+      };
+
+      return jsonResponse({
+        trainers: Array.isArray(result.rows) ? result.rows : [],
+        total: Number(result.total_count ?? 0),
+        page: Number(result.page ?? page),
+        page_size: Number(result.page_size ?? pageSize),
+      });
+    }
+
+    if (action === "list_trainer_clients") {
+      const trainerId = String(payload.trainer_id ?? "").trim();
+      if (!trainerId) return jsonResponse({ error: "trainer_id is required" }, 400);
+      const search = String(payload.search ?? "").trim();
+      const page = Math.max(1, Number(payload.page ?? 1));
+      const pageSize = Math.min(100, Math.max(1, Number(payload.page_size ?? 25)));
+
+      const { data: rpcData, error: rpcErr } = await adminDb.rpc("admin_list_trainer_clients", {
+        p_trainer_id: trainerId,
+        p_search: search,
+        p_page: page,
+        p_page_size: pageSize,
       });
 
-      const total = filtered.length;
-      const start = (page - 1) * pageSize;
-      return jsonResponse({ users: filtered.slice(start, start + pageSize), total, page, page_size: pageSize });
+      if (rpcErr || !rpcData) {
+        console.error("[admin-actions] admin_list_trainer_clients error:", rpcErr?.message);
+        return jsonResponse({ error: "Failed to load trainer clients." }, 500);
+      }
+
+      const result = rpcData as {
+        rows?: unknown[];
+        total_count?: number;
+        page?: number;
+        page_size?: number;
+      };
+
+      return jsonResponse({
+        clients: Array.isArray(result.rows) ? result.rows : [],
+        total: Number(result.total_count ?? 0),
+        page: Number(result.page ?? page),
+        page_size: Number(result.page_size ?? pageSize),
+      });
     }
 
     if (action === "grant_trial") {
@@ -297,8 +329,30 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ success: true, trial_tier: null, trial_ends_at: null });
       }
 
-      if (tier !== "pro" && tier !== "athlete") return jsonResponse({ error: "trial_tier must be 'pro' or 'athlete'" }, 400);
+      if (tier !== "pro") return jsonResponse({ error: "trial_tier must be 'pro'" }, 400);
       if (![7, 30, 3650].includes(durationDays)) return jsonResponse({ error: "duration_days must be 7, 30, or 3650" }, 400);
+
+      const { data: targetProf, error: targetProfErr } = await adminDb
+        .from("profiles")
+        .select("id, role, is_super_admin, trainer_id, client_state, subscription_tier, is_pro")
+        .eq("id", targetUserId)
+        .maybeSingle();
+
+      if (targetProfErr) return jsonResponse({ error: "Failed to verify target account." }, 503);
+      if (!targetProf) return jsonResponse({ error: "Target account not found." }, 404);
+      if (targetProf.is_super_admin === true) {
+        return jsonResponse({ error: "Super-admin accounts cannot be granted standalone Pro trials." }, 400);
+      }
+      if (targetProf.role === "trainer") {
+        return jsonResponse({ error: "Trainer accounts cannot be granted standalone Pro trials." }, 400);
+      }
+      if (targetProf.trainer_id && targetProf.client_state !== "deactivated") {
+        return jsonResponse({ error: "Coach-linked clients cannot be granted standalone Pro trials." }, 400);
+      }
+      const existingTier = String(targetProf.subscription_tier || "free").toLowerCase();
+      if (targetProf.is_pro === true || existingTier === "pro" || existingTier === "athlete") {
+        return jsonResponse({ error: "User already has an active paid Pro plan." }, 409);
+      }
 
       const endsAt = new Date(Date.now() + durationDays * 24 * 60 * 60 * 1000).toISOString();
       const { error: updErr } = await adminDb
@@ -319,19 +373,36 @@ Deno.serve(async (req: Request) => {
       if (!targetUserId) return jsonResponse({ error: "target_user_id is required" }, 400);
       if (targetUserId === callerUser.id) return jsonResponse({ error: "Self-suspension is strictly prohibited." }, 400);
 
+      const { data: targetProfile, error: targetErr } = await adminDb
+        .from("profiles")
+        .select("id, is_super_admin")
+        .eq("id", targetUserId)
+        .maybeSingle();
+
+      if (targetErr) return jsonResponse({ error: "Failed to verify target account." }, 503);
+      if (!targetProfile) return jsonResponse({ error: "Target account not found." }, 404);
+      if (targetProfile.is_super_admin === true) {
+        return jsonResponse({ error: "Super-admin accounts cannot be suspended." }, 403);
+      }
+
       if (isBanned) {
         if (!reason) return jsonResponse({ error: "A suspension reason is required." }, 400);
-        const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-        const { count: recentBansCount, error: countErr } = await adminDb
-          .from("admin_audit_logs")
-          .select("id", { count: "exact", head: true })
-          .eq("admin_id", callerUser.id)
-          .eq("action", "ban_user")
-          .gte("created_at", oneHourAgo);
+        const { data: banLimitRes, error: limitErr } = await adminDb.rpc(
+          "check_and_increment_admin_ban_limits",
+          { p_admin_id: callerUser.id }
+        );
 
-        if (countErr) return jsonResponse({ error: "Failed to verify administrative rate limit." }, 500);
-        if ((recentBansCount ?? 0) >= 5) {
-          return jsonResponse({ error: "Safety guardrail triggered: maximum of 5 account suspensions per hour exceeded." }, 429);
+        if (limitErr) {
+          console.error("[admin-actions] Ban rate limit RPC error:", limitErr.message);
+          return jsonResponse({ error: "Failed to verify administrative rate limit." }, 503);
+        }
+        const limitObj = (banLimitRes ?? {}) as { allowed?: boolean; window?: string; limit?: number };
+        if (limitObj.allowed !== true) {
+          const msg =
+            limitObj.window === "24h"
+              ? "Safety guardrail triggered: maximum of 3 account suspensions per 24 hours exceeded."
+              : "Safety guardrail triggered: maximum of 1 account suspension per hour exceeded.";
+          return jsonResponse({ error: msg }, 429);
         }
       }
 
@@ -352,6 +423,18 @@ Deno.serve(async (req: Request) => {
       await writeAuditLog(isBanned ? "ban_user" : "unban_user", targetUserId, {
         is_banned: isBanned, banned_reason: isBanned ? reason : null,
       });
+
+      if (isBanned) {
+        void sendAdminSecurityAlertEmail({
+          actionLabel: "Account Suspended",
+          actorAdminId: callerUser.id,
+          summaryLines: [
+            `Target User ID: ${targetUserId}`,
+            `Reason: ${reason.slice(0, 160)}`,
+          ],
+        }).catch(() => {});
+      }
+
       return jsonResponse({ success: true, is_banned: isBanned, banned_reason: isBanned ? reason : null });
     }
 
@@ -414,6 +497,16 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: "No maintenance fields provided to update." }, 400);
       }
 
+      let previousLockout: boolean | null = null;
+      if (lockout !== undefined) {
+        const { data: prevCfg } = await adminDb
+          .from("system_config")
+          .select("value")
+          .eq("key", "app_maintenance_lockout")
+          .maybeSingle();
+        previousLockout = prevCfg?.value === true || prevCfg?.value === "true";
+      }
+
       const { error: upsertErr } = await adminDb
         .from("system_config")
         .upsert(rows, { onConflict: "key" });
@@ -422,6 +515,16 @@ Deno.serve(async (req: Request) => {
       const auditDetails: Record<string, unknown> = {};
       for (const r of rows) auditDetails[r.key] = r.value;
       await writeAuditLog("update_maintenance_config", null, auditDetails);
+
+      if (lockout !== undefined && previousLockout !== null && lockout !== previousLockout) {
+        void sendAdminSecurityAlertEmail({
+          actionLabel: lockout ? "Full App Lockout Enabled" : "Full App Lockout Disabled",
+          actorAdminId: callerUser.id,
+          summaryLines: [
+            `app_maintenance_lockout: ${String(previousLockout)} -> ${String(lockout)}`,
+          ],
+        }).catch(() => {});
+      }
 
       return jsonResponse({
         success: true,
@@ -434,16 +537,14 @@ Deno.serve(async (req: Request) => {
       const period = String(payload.period ?? "daily") === "monthly" ? "monthly" : "daily";
       const sinceDate = period === "daily" ? utcTodayDate() : utcDaysAgoDate(30);
 
-      const [usageRes, profilesRes, authMap] = await Promise.all([
-        adminDb.from("ai_usage_daily").select("user_id, feature, count, usage_date").gte("usage_date", sinceDate),
-        adminDb.from("profiles").select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, is_banned"),
-        fetchAuthUserMap(),
-      ]);
-      if (usageRes.error) return jsonResponse({ error: "Failed to load usage leaderboard." }, 500);
+      const { data: usageRows, error: usageErr } = await adminDb
+        .from("ai_usage_daily")
+        .select("user_id, feature, count, usage_date")
+        .gte("usage_date", sinceDate);
+      if (usageErr) return jsonResponse({ error: "Failed to load usage leaderboard." }, 500);
 
-      const profileMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p]));
       const aggMap = new Map<string, { total_calls: number; by_feature: Record<string, number> }>();
-      for (const row of usageRes.data ?? []) {
+      for (const row of usageRows ?? []) {
         const current = aggMap.get(row.user_id) ?? { total_calls: 0, by_feature: {} };
         const count = Number(row.count) || 0;
         current.total_calls += count;
@@ -451,70 +552,112 @@ Deno.serve(async (req: Request) => {
         aggMap.set(row.user_id, current);
       }
 
-      const leaderboard = Array.from(aggMap.entries())
-        .map(([userId, stats]) => {
-          const prof = profileMap.get(userId);
-          const authInfo = authMap.get(userId);
-          return {
-            user_id: userId, full_name: prof?.full_name ?? null, email: authInfo?.email ?? null,
-            role: prof?.role ?? "client",
-            subscription_tier: prof?.subscription_tier === "standard" ? "free" : (prof?.subscription_tier ?? "free"),
-            is_banned: Boolean(prof?.is_banned), total_calls: stats.total_calls, by_feature: stats.by_feature,
-          };
-        })
-        .sort((a, b) => b.total_calls - a.total_calls)
+      const topEntries = Array.from(aggMap.entries())
+        .sort((a, b) => b[1].total_calls - a[1].total_calls)
         .slice(0, 50);
+      const topIds = topEntries.map(([uid]) => uid);
+
+      const [profilesRes, emailMap] = await Promise.all([
+        topIds.length > 0
+          ? adminDb
+              .from("profiles")
+              .select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, is_banned")
+              .in("id", topIds)
+          : Promise.resolve({ data: [] as any[], error: null }),
+        fetchEmailMapForIds(topIds),
+      ]);
+
+      const profileMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p]));
+      const leaderboard = topEntries.map(([userId, stats]) => {
+        const prof = profileMap.get(userId);
+        return {
+          user_id: userId,
+          full_name: prof?.full_name ?? null,
+          email: emailMap.get(userId) ?? null,
+          role: prof?.role ?? "client",
+          subscription_tier: prof?.subscription_tier === "standard" ? "free" : (prof?.subscription_tier ?? "free"),
+          is_banned: Boolean(prof?.is_banned),
+          total_calls: stats.total_calls,
+          by_feature: stats.by_feature,
+        };
+      });
 
       return jsonResponse({ period, leaderboard });
     }
 
     if (action === "get_audit_logs") {
-      const [logsRes, profilesRes, authMap] = await Promise.all([
-        adminDb.from("admin_audit_logs").select("id, admin_id, action, target_user_id, details, created_at").order("created_at", { ascending: false }).limit(50),
-        adminDb.from("profiles").select("id, full_name"),
-        fetchAuthUserMap(),
+      const { data: logsRows, error: logsErr } = await adminDb
+        .from("admin_audit_logs")
+        .select("id, admin_id, action, target_user_id, details, created_at")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (logsErr) return jsonResponse({ error: "Failed to load audit logs." }, 500);
+
+      const referencedIds = Array.from(
+        new Set(
+          (logsRows ?? [])
+            .flatMap((r) => [r.admin_id, r.target_user_id])
+            .filter((id): id is string => typeof id === "string" && id.length > 0)
+        )
+      );
+
+      const [profilesRes, emailMap] = await Promise.all([
+        referencedIds.length > 0
+          ? adminDb.from("profiles").select("id, full_name").in("id", referencedIds)
+          : Promise.resolve({ data: [] as any[], error: null }),
+        fetchEmailMapForIds(referencedIds),
       ]);
-      if (logsRes.error) return jsonResponse({ error: "Failed to load audit logs." }, 500);
       const nameMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p.full_name]));
 
-      const logs = (logsRes.data ?? []).map((row) => ({
-        id: row.id, admin_id: row.admin_id, admin_name: nameMap.get(row.admin_id) ?? null,
-        admin_email: authMap.get(row.admin_id)?.email ?? null, action: row.action,
+      const logs = (logsRows ?? []).map((row) => ({
+        id: row.id,
+        admin_id: row.admin_id,
+        admin_name: nameMap.get(row.admin_id) ?? null,
+        admin_email: emailMap.get(row.admin_id) ?? null,
+        action: row.action,
         target_user_id: row.target_user_id,
         target_name: row.target_user_id ? nameMap.get(row.target_user_id) ?? null : null,
-        target_email: row.target_user_id ? authMap.get(row.target_user_id)?.email ?? null : null,
-        details: row.details ?? {}, created_at: row.created_at,
+        target_email: row.target_user_id ? emailMap.get(row.target_user_id) ?? null : null,
+        details: row.details ?? {},
+        created_at: row.created_at,
       }));
       return jsonResponse({ logs });
     }
 
     if (action === "list_support_tickets") {
       const statusFilter = String(payload.status ?? "all").trim().toLowerCase();
-      const [ticketsRes, profilesRes, authMap] = await Promise.all([
-        adminDb
-          .from("support_tickets")
-          .select("id, user_id, subject, message, ai_reply, status, created_at, updated_at")
-          .order("updated_at", { ascending: false, nullsFirst: false })
-          .limit(100),
-        adminDb.from("profiles").select("id, full_name, role"),
-        fetchAuthUserMap(),
-      ]);
+      let ticketQuery = adminDb
+        .from("support_tickets")
+        .select("id, user_id, subject, message, ai_reply, status, created_at, updated_at")
+        .order("updated_at", { ascending: false, nullsFirst: false })
+        .limit(100);
+      if (statusFilter !== "all") {
+        ticketQuery = ticketQuery.eq("status", statusFilter);
+      }
 
-      if (ticketsRes.error) return jsonResponse({ error: "Failed to load support tickets." }, 500);
+      const { data: ticketRows, error: ticketsErr } = await ticketQuery;
+      if (ticketsErr) return jsonResponse({ error: "Failed to load support tickets." }, 500);
+
+      const referencedIds = Array.from(
+        new Set((ticketRows ?? []).map((t) => t.user_id).filter((id): id is string => Boolean(id)))
+      );
+      const [profilesRes, emailMap] = await Promise.all([
+        referencedIds.length > 0
+          ? adminDb.from("profiles").select("id, full_name, role").in("id", referencedIds)
+          : Promise.resolve({ data: [] as any[], error: null }),
+        fetchEmailMapForIds(referencedIds),
+      ]);
       const profileMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p]));
 
-      const tickets = (ticketsRes.data ?? [])
-        .map((t) => {
-          const prof = profileMap.get(t.user_id);
-          const authInfo = authMap.get(t.user_id);
-          return {
-            ...t,
-            user_name: prof?.full_name ?? null,
-            user_email: authInfo?.email ?? null,
-            user_role: prof?.role ?? "client",
-          };
-        })
-        .filter((t) => statusFilter === "all" || t.status === statusFilter);
+      const tickets = (ticketRows ?? []).map((t) => {
+        const prof = profileMap.get(t.user_id);
+        return {
+          ...t,
+          user_name: prof?.full_name ?? null,
+          user_email: emailMap.get(t.user_id) ?? null,
+          user_role: prof?.role ?? "client",
+        };
+      });
 
       return jsonResponse({ tickets });
     }
@@ -659,18 +802,23 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "list_ideas") {
-      const [ideasRes, profilesRes] = await Promise.all([
-        adminDb
-          .from("ideas_hub")
-          .select("id, user_id, title, description, category, upvotes_count, status, admin_note, show_submitter_credit, submitter_first_name, reward_granted_at, reward_note, created_at, updated_at")
-          .order("upvotes_count", { ascending: false }),
-        adminDb.from("profiles").select("id, full_name, role"),
-      ]);
+      const { data: ideasRows, error: ideasErr } = await adminDb
+        .from("ideas_hub")
+        .select("id, user_id, title, description, category, upvotes_count, status, admin_note, show_submitter_credit, submitter_first_name, reward_granted_at, reward_note, created_at, updated_at")
+        .order("upvotes_count", { ascending: false })
+        .limit(200);
 
-      if (ideasRes.error) return jsonResponse({ error: "Failed to load ideas." }, 500);
-      const profileMap = new Map((profilesRes.data ?? []).map((p) => [p.id, p]));
+      if (ideasErr) return jsonResponse({ error: "Failed to load ideas." }, 500);
+      const referencedIds = Array.from(
+        new Set((ideasRows ?? []).map((i) => i.user_id).filter((id): id is string => Boolean(id)))
+      );
+      const { data: profRows } =
+        referencedIds.length > 0
+          ? await adminDb.from("profiles").select("id, full_name, role").in("id", referencedIds)
+          : { data: [] as any[] };
+      const profileMap = new Map((profRows ?? []).map((p) => [p.id, p]));
 
-      const ideas = (ideasRes.data ?? []).map((idea) => {
+      const ideas = (ideasRows ?? []).map((idea) => {
         const prof = profileMap.get(idea.user_id);
         return {
           ...idea,

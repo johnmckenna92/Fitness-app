@@ -103,7 +103,17 @@
       "expo-sqlite",
       "expo-iap",
       "./plugins/withAndroidBackupHardening",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow MacroStack to use your microphone to dictate recipe ingredients.",
+          "speechRecognitionPermission": "Allow MacroStack to convert your spoken recipe ingredients into text.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

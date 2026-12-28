@@ -63,7 +63,7 @@ export default function OnboardingDietaryScreen() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
       keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
       style={[styles.container, { backgroundColor: colors.background }]}
     >
@@ -71,7 +71,7 @@ export default function OnboardingDietaryScreen() {
         ref={scrollViewRef}
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: isKeyboardVisible ? 32 : 24 },
+          { paddingBottom: isKeyboardVisible ? Math.max(insets.bottom, 24) + 36 : 24 },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}

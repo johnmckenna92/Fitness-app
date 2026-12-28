@@ -118,6 +118,24 @@ export function RecipeCard({
         </View>
 
         <View style={styles.cardContent}>
+          {recipe.is_coach_curated ? (
+            <View
+              style={{
+                alignSelf: "flex-start",
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primaryBorder,
+                borderWidth: 1,
+                borderRadius: 999,
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                marginBottom: 4,
+              }}
+            >
+              <AppText style={{ fontSize: 10, fontWeight: "700", color: colors.primaryText }}>
+                Coach Pick
+              </AppText>
+            </View>
+          ) : null}
           <AppText style={[styles.title, { color: colors.text }]} numberOfLines={2}>
             {recipe.title}
           </AppText>
@@ -134,7 +152,7 @@ export function RecipeCard({
                 ]}
               >
                 <AppText style={[styles.macroVal, { color: colors.text }]} numberOfLines={1}>{calories}</AppText>
-                <AppText style={[styles.macroLbl, { color: colors.textMuted }]} numberOfLines={1}>CAL / SERV</AppText>
+                <AppText style={[styles.macroLbl, { color: colors.textMuted }]} numberOfLines={1}>KCAL / SERV</AppText>
               </View>
               <View
                 style={[
@@ -157,7 +175,7 @@ export function RecipeCard({
               onPress={() => onAddToProtocol(recipe)}
             >
               <AppText style={[styles.actionBtnText, { color: colors.onPrimary }]} numberOfLines={1}>
-                Add to List
+                Add
               </AppText>
             </TouchableOpacity>
           </View>
@@ -173,7 +191,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     overflow: "hidden",
-    marginBottom: 16,
+    marginBottom: 12,
     shadowColor: "#000",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.15,
@@ -182,7 +200,7 @@ const styles = StyleSheet.create({
   },
   imageContainer: {
     width: "100%",
-    height: 190,
+    height: 156,
     position: "relative",
   },
   thumbnail: {
@@ -223,13 +241,13 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   cardContent: {
-    padding: 16,
+    padding: 12,
   },
   title: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: "800",
-    lineHeight: 22,
-    marginBottom: 12,
+    lineHeight: 21,
+    marginBottom: 10,
   },
   bottomRow: {
     flexDirection: "row",

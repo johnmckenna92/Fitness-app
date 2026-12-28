@@ -1,10 +1,11 @@
-import { enforceAiGuard } from "../_shared/aiGuard.ts";
+import { enforceAiGuard, enforceFeatureEntitlement } from "../_shared/aiGuard.ts";
 import { getCorsHeaders } from "../_shared/cors.ts";
 
 const MAX_IMAGE_BASE64_BYTES = 5 * 1024 * 1024;
 
 interface UnifiedRecipeResponse {
   title: string;
+  servings: number;
   prep_time: string | number;
   ingredients: string[];
   instructions: string[];
@@ -38,7 +39,22 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const guard = await enforceAiGuard({ req, corsHeaders, feature: "vision_meal" });
+    const entitlement = await enforceFeatureEntitlement({
+      req,
+      corsHeaders,
+      requiredSuite: "smart_kitchen",
+      legacyKeys: ["smart_label_scanner", "recipe_ocr"],
+      allowStandalonePro: true,
+      featureLabel: "Smart Recipe Scanner",
+    });
+    if (!entitlement.allowed && entitlement.response) return entitlement.response;
+
+    const guard = await enforceAiGuard({
+      req,
+      corsHeaders,
+      feature: "vision_meal",
+      userId: entitlement.userId,
+    });
     if (!guard.allowed && guard.response) return guard.response;
 
     const apiKey = Deno.env.get("GEMINI_API_KEY");
@@ -81,14 +97,15 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const promptText = `You are an expert culinary OCR extractor. Read the provided screenshots/images, deduce the complete recipe, and return ONLY a valid, structured JSON object matching the target schema.
+    const promptText = `You are a factual UK nutrition and recipe data extractor. Read the provided nutrition label, handwritten note, or meal summary screenshot(s) and return ONLY a valid structured JSON object matching the target schema.
 
 TARGET JSON SCHEMA:
 {
   "title": "Recipe Title",
+  "servings": 1,
   "prep_time": "15 mins",
   "ingredients": ["400g tin chopped tomatoes", "200g chicken breast, diced"],
-  "instructions": ["Heat the pan over medium heat.", "Add diced chicken and cook until browned."],
+  "instructions": [],
   "calories": 450,
   "protein": 38,
   "carbs": 24,
@@ -97,12 +114,13 @@ TARGET JSON SCHEMA:
 }
 
 STRICT CONSTRAINTS:
-1. Enforce UK English spelling at all times (e.g. flavour, colour, savoury).
-2. Convert all measurements and packaging to standard UK metrics (e.g. grams (g), millilitres (ml), '400g tin' instead of '14oz can', tablespoons instead of cups where appropriate).
-3. Extract concise, actionable ingredients and step-by-step instructions.
-4. Numerical macros (calories, protein, carbs, fats) MUST be numbers per serving. If any macro is missing from the screenshots, provide your best accurate nutritional estimate based strictly on the listed ingredients and quantities.
-5. Classify the uploaded image(s) into "image_type" with one of three exact values: 'screenshot' (if it looks like a mobile/desktop digital screenshot, website UI, or social media capture), 'book_page' (if it looks like a printed cookbook, magazine, physical recipe card, or printed paper text), or 'actual_food' (if it is primarily a photo of a cooked meal, prepared food, or plated dish).
-6. Return ONLY the raw JSON object. Do not include markdown code fences (\`\`\`json or \`\`\`), conversational preamble, or postscript text.`;
+1. Enforce UK English spelling at all times (e.g. flavour, colour, savoury, courgette, aubergine).
+2. Normalise all measurements and packaging to standard UK metric units (grams 'g', millilitres 'ml', '400g tin' instead of '14oz can').
+3. Extract STRICTLY FACTUAL data only: title, servings (integer 1..20, default 1), ingredient list/quantities, and macros per serving.
+4. NEVER copy copyrighted prose, blog stories, editorial descriptions, or third-party app brand names. Only include "instructions" when brief factual method steps are explicitly written in a handwritten note or user printout; otherwise return [].
+5. Numerical macros (calories, protein, carbs, fats) MUST be numbers per serving. If any macro is missing, estimate strictly from the listed factual ingredients and quantities.
+6. Classify the image(s) into "image_type": 'screenshot' (digital UI/meal summary/nutrition label screenshot), 'book_page' (printed card/handwritten note), or 'actual_food' (photo of plated food).
+7. Return ONLY the raw JSON object without markdown fences or preamble.`;
 
     const contents = [
       {
@@ -123,7 +141,9 @@ STRICT CONSTRAINTS:
           contents,
           generationConfig: {
             temperature: 0.2,
+            maxOutputTokens: 3072,
             responseMimeType: "application/json",
+            thinkingConfig: { thinkingBudget: 0 },
           },
         }),
       });
@@ -144,7 +164,14 @@ STRICT CONSTRAINTS:
     }
 
     const data = await response.json();
-    let output = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    const candidateParts = Array.isArray(data.candidates?.[0]?.content?.parts)
+      ? data.candidates[0].content.parts
+      : [];
+    let output = candidateParts
+      .filter((p: any) => !p.thought && typeof p.text === "string")
+      .map((p: any) => p.text)
+      .join("")
+      .trim();
 
     if (!output) {
       return Response.json(
@@ -179,15 +206,21 @@ STRICT CONSTRAINTS:
       detectedImageType = recipe.image_type;
     }
 
+    const rawServings = Number(recipe.servings);
+    const clampedServings = Number.isFinite(rawServings)
+      ? Math.min(20, Math.max(1, Math.round(rawServings)))
+      : 1;
+
     const sanitizedRecipe: UnifiedRecipeResponse = {
-      title: typeof recipe.title === "string" ? recipe.title : "Extracted Recipe",
+      title: typeof recipe.title === "string" && recipe.title.trim() ? recipe.title.trim() : "Scanned Recipe",
+      servings: clampedServings,
       prep_time: recipe.prep_time ?? "N/A",
       ingredients: Array.isArray(recipe.ingredients) ? recipe.ingredients.map(String) : [],
       instructions: Array.isArray(recipe.instructions) ? recipe.instructions.map(String) : [],
-      calories: Number(recipe.calories) || 0,
-      protein: Number(recipe.protein) || 0,
-      carbs: Number(recipe.carbs) || 0,
-      fats: Number(recipe.fats) || 0,
+      calories: Math.max(0, Math.round(Number(recipe.calories) || 0)),
+      protein: Math.max(0, Math.round(Number(recipe.protein) || 0)),
+      carbs: Math.max(0, Math.round(Number(recipe.carbs) || 0)),
+      fats: Math.max(0, Math.round(Number(recipe.fats) || 0)),
       image_type: detectedImageType,
     };
 

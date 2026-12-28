@@ -1,10 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as FileSystem from "expo-file-system/legacy";
 import { Image } from "expo-image";
 import * as Sharing from "expo-sharing";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import React, { useCallback, useEffect, useState } from "react";
+import { Ruler } from "lucide-react-native";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -17,15 +19,26 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PausedCoachingBanner } from "../components/coach/PausedCoachingBanner";
+import { CoachHubTargetsSheet } from "../components/coach/CoachHubTargetsSheet";
 import { showAppAlert } from "../components/CustomAlert";
+import { ConsentDisclosureModal } from "../components/health/ConsentDisclosureModal";
 import { validateHttpsCertUrl } from "../components/profile/CoachBioModal";
 import { AppText } from "../components/ui/AppText";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
+import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
-import { useAuth } from "../ctx/AuthContext";
+import { getDailyTargets, useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
+import { useDailyBlueprint } from "../hooks/useDailyBlueprint";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { buildAvatarCacheKey, getSecureAvatarUrl } from "../lib/storage";
+import { supabase } from "../lib/supabase";
+import {
+  computeRequestCycleProgress,
+  fetchActiveMeasurementRequests,
+  fetchBodyMeasurements,
+} from "../services/bodyMeasurementsService";
 import {
   CoachContactDetails,
   fetchCoachDocuments,
@@ -33,23 +46,18 @@ import {
   getSignedCoachDocumentUrl,
   markCoachDocumentsViewed,
 } from "../services/coachHubService";
-import {
-  CoachDocument,
-  CoachDocumentCategory,
-} from "../types/database";
+import { getOfflineReadCache } from "../services/offlineStore";
+import { fetchPendingPhotoRequests } from "../services/progressPhotosService";
+import { CoachDocument, CoachDocumentCategory } from "../types/database";
 import { setIsIntentionalBackground } from "../utils/intentionalBackground";
+import { syncDailyActivitySummariesIfConsented } from "../utils/healthSync";
+import { fetchLiveWearableData } from "../utils/wearableSync";
 
 type HubTab = "info" | "documents";
 
-const DAY_LABELS: { day: number; label: string }[] = [
-  { day: 1, label: "Mon" },
-  { day: 2, label: "Tue" },
-  { day: 3, label: "Wed" },
-  { day: 4, label: "Thu" },
-  { day: 5, label: "Fri" },
-  { day: 6, label: "Sat" },
-  { day: 0, label: "Sun" },
-];
+const DAY_NAMES: Record<number, string> = {
+  0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat",
+};
 
 const CATEGORY_LABELS: Record<CoachDocumentCategory, string> = {
   training_plan: "Training Plan",
@@ -67,24 +75,64 @@ const MIME_EXT_MAP: Record<string, string> = {
   "image/webp": "webp",
 };
 
+const CIMSPA_URL_REGEX =
+  /^https:\/\/(www\.|members\.|directory\.|register\.)?cimspa\.co\.uk(\/[^\s"'<>]*)?$/i;
+
+function getUkDateString(date: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === "year")?.value || "2026";
+  const month = parts.find((p) => p.type === "month")?.value || "01";
+  const day = parts.find((p) => p.type === "day")?.value || "01";
+  return `${year}-${month}-${day}`;
+}
+
+function getUkWeekday(date: Date = new Date()): number {
+  const short = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London",
+    weekday: "short",
+  }).format(date);
+  const map: Record<string, number> = {
+    Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+  };
+  return map[short] ?? date.getDay();
+}
+
+function formatCheckInCadence(days: number[]): string {
+  const valid = Array.from(new Set(days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)));
+  if (valid.length === 0) return "Check-ins: Weekly";
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  valid.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  if (valid.length === 1) return `Check-ins: Every ${DAY_NAMES[valid[0]]}`;
+  return `Check-ins: ${valid.map((d) => DAY_NAMES[d]).join(" & ")}`;
+}
+
+function getNextCheckInLabel(days: number[]): { label: string; isDueToday: boolean } {
+  const valid = Array.from(new Set(days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)));
+  if (valid.length === 0) return { label: "Weekly", isDueToday: false };
+  const todayWd = getUkWeekday();
+  if (valid.includes(todayWd)) return { label: "Today", isDueToday: true };
+  for (let offset = 1; offset <= 7; offset++) {
+    const wd = (todayWd + offset) % 7;
+    if (valid.includes(wd)) return { label: DAY_NAMES[wd], isDueToday: false };
+  }
+  return { label: DAY_NAMES[valid[0]], isDueToday: false };
+}
+
 function resolveDocExtensionAndMime(doc: CoachDocument): { ext: string; mimeType: string } {
   const rawMime = typeof doc.mime_type === "string" ? doc.mime_type.trim().toLowerCase() : "";
-  if (rawMime && MIME_EXT_MAP[rawMime]) {
-    return { ext: MIME_EXT_MAP[rawMime], mimeType: rawMime };
-  }
+  if (rawMime && MIME_EXT_MAP[rawMime]) return { ext: MIME_EXT_MAP[rawMime], mimeType: rawMime };
   const pathMatch = typeof doc.storage_path === "string"
     ? doc.storage_path.trim().toLowerCase().match(/\.([a-z0-9]{2,5})(?:$|\?)/)
     : null;
   const extFromPath = pathMatch?.[1];
-  if (extFromPath === "jpg" || extFromPath === "jpeg") {
-    return { ext: "jpg", mimeType: "image/jpeg" };
-  }
-  if (extFromPath === "png") {
-    return { ext: "png", mimeType: "image/png" };
-  }
-  if (extFromPath === "webp") {
-    return { ext: "webp", mimeType: "image/webp" };
-  }
+  if (extFromPath === "jpg" || extFromPath === "jpeg") return { ext: "jpg", mimeType: "image/jpeg" };
+  if (extFromPath === "png") return { ext: "png", mimeType: "image/png" };
+  if (extFromPath === "webp") return { ext: "webp", mimeType: "image/webp" };
   return { ext: "pdf", mimeType: rawMime || "application/pdf" };
 }
 
@@ -96,19 +144,17 @@ function formatFileSize(bytes: number): string {
 
 function parseTabParam(raw?: string | string[]): HubTab {
   const val = Array.isArray(raw) ? raw[0] : raw;
-  if (val === "documents") {
-    return "documents";
-  }
-  return "info";
+  return val === "documents" ? "documents" : "info";
 }
 
 export default function CoachHubScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
-  const { profile, resolvedTrainerAvatarUrl } = useAuth();
+  const { profile, resolvedTrainerAvatarUrl, refreshProfile } = useAuth();
   const { colors } = useTheme();
-  const { isActiveTrainerLinked } = useEntitlements();
+  const { isActiveTrainerLinked, hasFeature } = useEntitlements();
+  const { isTrainingDay } = useDailyBlueprint();
 
   const rawTrainer = profile?.trainer;
   const trainer = Array.isArray(rawTrainer) ? rawTrainer[0] : rawTrainer;
@@ -137,9 +183,22 @@ export default function CoachHubScreen() {
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [openingDocId, setOpeningDocId] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<{ title: string; url: string } | null>(null);
+  const [docCategoryFilter, setDocCategoryFilter] = useState<CoachDocumentCategory | "all">("all");
 
   const [contactDetails, setContactDetails] = useState<CoachContactDetails>({});
+  const [hasHydrated, setHasHydrated] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [targetsSheetOpen, setTargetsSheetOpen] = useState(false);
+  const [aboutExpanded, setAboutExpanded] = useState(false);
+  const [shareDisclosureOpen, setShareDisclosureOpen] = useState(false);
+  const [healthConnected, setHealthConnected] = useState<boolean | null>(null);
+  const [readiness, setReadiness] = useState({
+    hasWeeklyWeighIn: false,
+    loggedDaysCount: 0,
+    pendingPhotoCount: 0,
+    pendingMeasurementCount: 0,
+    hasMeasurementRequests: false,
+  });
 
   useEffect(() => {
     if (resolvedTrainerAvatarUrl) {
@@ -187,12 +246,101 @@ export default function CoachHubScreen() {
     }
   }, [isActiveTrainerLinked, userId, trainerId]);
 
+  const loadReadiness = useCallback(async () => {
+    if (!isActiveTrainerLinked || !userId) return;
+    const sevenDaysAgo = new Date(Date.now() - 6 * 86400000);
+    const startUkDate = getUkDateString(sevenDaysAgo);
+    const startIso = `${startUkDate}T00:00:00.000Z`;
+
+    let hasWeeklyWeighIn = false;
+    let loggedDaysCount = 0;
+    let pendingPhotoCount = 0;
+    let pendingMeasurementCount = 0;
+    let hasMeasurementRequests = false;
+
+    try {
+      const [weightsRes, logsRes, photoReqs, measReqs, measRows] = await Promise.all([
+        (supabase as any)
+          .from("weight_logs")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .gte("logged_at", startIso),
+        supabase
+          .from("daily_logs")
+          .select("logged_at")
+          .eq("user_id", userId)
+          .gte("logged_at", startIso),
+        fetchPendingPhotoRequests(userId).catch(() => []),
+        fetchActiveMeasurementRequests(userId).catch(() => []),
+        fetchBodyMeasurements(userId, 60).catch(() => []),
+      ]);
+
+      hasWeeklyWeighIn = (weightsRes.count ?? 0) > 0;
+      const distinctDays = new Set<string>();
+      for (const row of logsRes.data ?? []) {
+        if (row?.logged_at) {
+          distinctDays.add(getUkDateString(new Date(row.logged_at)));
+        }
+      }
+      loggedDaysCount = distinctDays.size;
+      pendingPhotoCount = photoReqs.length;
+      const incompleteMeasReqs = measReqs.filter(
+        (req) => !computeRequestCycleProgress(req, measRows).isCompleteForCycle
+      );
+      pendingMeasurementCount = incompleteMeasReqs.length;
+      hasMeasurementRequests = measReqs.length > 0;
+    } catch {
+      const cachedWeights = await getOfflineReadCache<{ logged_at?: string }[]>(
+        userId,
+        "weight_logs_recent"
+      ).catch(() => null);
+      if (Array.isArray(cachedWeights)) {
+        hasWeeklyWeighIn = cachedWeights.some(
+          (w) => w?.logged_at && getUkDateString(new Date(w.logged_at)) >= startUkDate
+        );
+      }
+    }
+
+    setReadiness({
+      hasWeeklyWeighIn,
+      loggedDaysCount,
+      pendingPhotoCount,
+      pendingMeasurementCount,
+      hasMeasurementRequests,
+    });
+  }, [isActiveTrainerLinked, userId]);
+
   useFocusEffect(
     useCallback(() => {
       if (!isActiveTrainerLinked || !userId || !trainerId) return;
-      void loadDocuments();
-      void loadContactDetails();
-    }, [isActiveTrainerLinked, userId, trainerId, loadDocuments, loadContactDetails])
+      let active = true;
+      void Promise.all([
+        loadDocuments(),
+        loadContactDetails(),
+        loadReadiness(),
+        fetchLiveWearableData({ interactive: false })
+          .then(async (res) => {
+            if (!active) return;
+            const connected = res.status === "synced";
+            setHealthConnected(connected);
+            const alreadyShared = Boolean((profile as any)?.share_activity_with_coach);
+            if (connected && !alreadyShared) {
+              const promptKey = `@coach_activity_share_prompted_${userId}`;
+              const prompted = await AsyncStorage.getItem(promptKey).catch(() => null);
+              if (!prompted && active) {
+                await AsyncStorage.setItem(promptKey, "true").catch(() => {});
+                setShareDisclosureOpen(true);
+              }
+            }
+          })
+          .catch(() => {}),
+      ]).finally(() => {
+        if (active) setHasHydrated(true);
+      });
+      return () => {
+        active = false;
+      };
+    }, [isActiveTrainerLinked, userId, trainerId, profile, loadDocuments, loadContactDetails, loadReadiness])
   );
 
   useFocusEffect(
@@ -206,7 +354,7 @@ export default function CoachHubScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await Promise.all([loadDocuments(), loadContactDetails()]);
+    await Promise.all([loadDocuments(), loadContactDetails(), loadReadiness()]);
     setRefreshing(false);
   };
 
@@ -378,6 +526,185 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
   const coachName = trainer?.full_name?.trim() || "Your Coach";
   const coachFirstName = coachName.split(/\s+/)[0] || "Coach";
 
+  const checkInDays = Array.isArray(trainer?.coach_check_in_days) ? trainer.coach_check_in_days : [];
+  const credentials: string[] = Array.isArray(trainer?.credentials)
+    ? trainer.credentials.filter((c: unknown): c is string => typeof c === "string" && c.trim().length > 0)
+    : [];
+  const certLinks: { label: string; url: string }[] = Array.isArray(trainer?.certification_links)
+    ? trainer.certification_links
+        .map((item: any) => ({
+          label: item?.label?.trim() || item?.title?.trim() || "View Verification",
+          url: validateHttpsCertUrl(item?.url),
+        }))
+        .filter((item: { label: string; url: string | null }): item is { label: string; url: string } => Boolean(item.url))
+    : [];
+  const rawCimspa = typeof trainer?.cimspa_directory_url === "string" ? trainer.cimspa_directory_url.trim() : "";
+  const cimspaUrl = rawCimspa && CIMSPA_URL_REGEX.test(rawCimspa) ? rawCimspa : null;
+
+  const contactTiles = useMemo(() => {
+    const tiles: { key: string; label: string; sub: string; icon: keyof typeof Ionicons.glyphMap; onPress: () => void }[] = [];
+    if (contactDetails.whatsapp) {
+      const digits = contactDetails.whatsapp.replace(/\D/g, "");
+      if (digits) {
+        tiles.push({
+          key: "whatsapp",
+          label: "WhatsApp",
+          sub: contactDetails.whatsapp,
+          icon: "logo-whatsapp",
+          onPress: () => void handleOpenExternalUrl(`https://wa.me/${digits}`),
+        });
+      }
+    }
+    if (contactDetails.phone) {
+      tiles.push({
+        key: "phone",
+        label: "Call",
+        sub: contactDetails.phone,
+        icon: "call-outline",
+        onPress: () => void handleOpenSchemeUrl(`tel:${contactDetails.phone}`),
+      });
+    }
+    if (contactDetails.email) {
+      tiles.push({
+        key: "email",
+        label: "Email",
+        sub: contactDetails.email,
+        icon: "mail-outline",
+        onPress: () => void handleOpenSchemeUrl(`mailto:${contactDetails.email}`),
+      });
+    }
+    if (contactDetails.website) {
+      tiles.push({
+        key: "website",
+        label: "Booking",
+        sub: contactDetails.website.replace(/^https?:\/\//i, ""),
+        icon: "globe-outline",
+        onPress: () => void handleOpenExternalUrl(contactDetails.website!),
+      });
+    }
+    if (contactDetails.instagram) {
+      const cleanHandle = contactDetails.instagram.replace(/^@+/, "");
+      if (cleanHandle) {
+        tiles.push({
+          key: "instagram",
+          label: "Instagram",
+          sub: `@${cleanHandle}`,
+          icon: "logo-instagram",
+          onPress: () => void handleOpenExternalUrl(`https://instagram.com/${cleanHandle}`),
+        });
+      }
+    }
+    return tiles;
+  }, [contactDetails]);
+
+  const activeTools = useMemo(() => {
+    const list: { key: string; title: string; summary: string; icon: keyof typeof Ionicons.glyphMap; route: string }[] = [];
+    if (hasFeature("flex_stack_builder")) {
+      list.push({
+        key: "build_stack",
+        title: "Build Your Stack",
+        summary: "Fit My Limits, Weekly Flex Reserve & unlimited saved stacks",
+        icon: "layers-outline",
+        route: "/build-stack",
+      });
+    }
+    if (hasFeature("smart_label_scanner")) {
+      list.push({
+        key: "scanner",
+        title: "Smart Recipe Scanner",
+        summary: "Turn nutrition labels and notes into private recipes",
+        icon: "scan-outline",
+        route: "/recipe/import-ocr",
+      });
+    }
+    if (hasFeature("cooking_mode")) {
+      list.push({
+        key: "cooking_mode",
+        title: "Cook Mode",
+        summary: "Step-by-step hands-free cooking view on every recipe",
+        icon: "flame-outline",
+        route: "/(tabs)/recipes",
+      });
+    }
+    if (hasFeature("adaptive_training_blueprint") || hasFeature("dynamic_activity_level")) {
+      list.push({
+        key: "adaptive_days",
+        title: "Adaptive Training Days",
+        summary: "Automatic training-day and 7-day step target scaling",
+        icon: "flash-outline",
+        route: "/daily-blueprint",
+      });
+    }
+    return list;
+  }, [hasFeature]);
+
+  const unreadDocsCount = useMemo(
+    () => documents.filter((d) => !d.viewed_by_client_at).length,
+    [documents]
+  );
+
+  const docCategories = useMemo(() => {
+    const cats = new Set<CoachDocumentCategory>();
+    for (const d of documents) cats.add(d.category);
+    return Array.from(cats);
+  }, [documents]);
+
+  const filteredDocuments = useMemo(
+    () => (docCategoryFilter === "all" ? documents : documents.filter((d) => d.category === docCategoryFilter)),
+    [documents, docCategoryFilter]
+  );
+
+  const trainingTargets = useMemo(() => getDailyTargets(profile, true), [profile]);
+  const restTargets = useMemo(() => getDailyTargets(profile, false), [profile]);
+  const coachingTitle = trainer?.coaching_title?.trim() || "Personal Trainer";
+  const checkInCadenceLabel = formatCheckInCadence(checkInDays);
+  const nextCheckIn = getNextCheckInLabel(checkInDays);
+
+  const checklistItems = useMemo(() => {
+    const items: { key: string; label: string; detail: string; done: boolean; route: string }[] = [
+      {
+        key: "weigh_in",
+        label: "Weekly weigh-in",
+        detail: readiness.hasWeeklyWeighIn ? "Logged in the last 7 days" : "Log a weigh-in",
+        done: readiness.hasWeeklyWeighIn,
+        route: "/weight",
+      },
+      {
+        key: "food_logs",
+        label: "Weekly food logs",
+        detail: `${readiness.loggedDaysCount}/7 days logged`,
+        done: readiness.loggedDaysCount >= 5,
+        route: "/(tabs)/log-food",
+      },
+    ];
+    if (readiness.pendingPhotoCount > 0) {
+      items.push({
+        key: "photos",
+        label: "Progress photo check-in",
+        detail: `${readiness.pendingPhotoCount} requested`,
+        done: false,
+        route: "/progress-photos",
+      });
+    }
+    if (readiness.hasMeasurementRequests) {
+      const done = readiness.pendingMeasurementCount === 0;
+      items.push({
+        key: "measurements",
+        label: "Body measurements check-in",
+        detail: done
+          ? "Completed for this cycle"
+          : `${readiness.pendingMeasurementCount} requested`,
+        done,
+        route: "/body-measurements",
+      });
+    }
+    return items;
+  }, [readiness]);
+
+  const completedChecklistCount = checklistItems.filter((i) => i.done).length;
+  const readinessPct = checklistItems.length > 0 ? completedChecklistCount / checklistItems.length : 1;
+  const isReadyForReview = completedChecklistCount === checklistItems.length;
+
   if (!isActiveTrainerLinked || !trainerId) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -404,41 +731,17 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
     );
   }
 
-  const checkInDays = Array.isArray(trainer?.coach_check_in_days)
-    ? trainer.coach_check_in_days
-    : [];
-  const credentials: string[] = Array.isArray(trainer?.credentials)
-    ? trainer.credentials.filter((c: unknown): c is string => typeof c === "string" && c.trim().length > 0)
-    : [];
-  const certLinks: { label: string; url: string }[] = Array.isArray(trainer?.certification_links)
-    ? trainer.certification_links
-        .map((item: any) => ({
-          label: item?.label?.trim() || item?.title?.trim() || "View Verification",
-          url: validateHttpsCertUrl(item?.url),
-        }))
-        .filter((item: { label: string; url: string | null }): item is { label: string; url: string } => Boolean(item.url))
-    : [];
-
-  const hasContactDetails = Boolean(
-    contactDetails.email ||
-      contactDetails.phone ||
-      contactDetails.whatsapp ||
-      contactDetails.website ||
-      contactDetails.instagram ||
-      contactDetails.note
-  );
-
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScreenHeader title={`${coachName} · Your PT`} />
+      <ScreenHeader title="Coach Hub" />
 
-      {/* 2-Tab Segmented Bar */}
+      {/* 1. Segmented Tabs: Coach | Documents (N) */}
       <View style={[styles.tabBarWrap, { borderBottomColor: colors.borderSubtle }]}>
         <View style={[styles.tabBar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
           {(
             [
               { key: "info", label: "Coach" },
-              { key: "documents", label: "Documents" },
+              { key: "documents", label: `Documents (${documents.length})` },
             ] as const
           ).map((tab) => {
             const active = activeTab === tab.key;
@@ -447,20 +750,27 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
                 key={tab.key}
                 activeOpacity={0.8}
                 onPress={() => setActiveTab(tab.key)}
-                style={[
-                  styles.tabItem,
-                  active && { backgroundColor: colors.primary },
-                ]}
+                style={[styles.tabItem, active && { backgroundColor: colors.primary }]}
               >
-                <AppText
-                  numberOfLines={1}
-                  style={[
-                    styles.tabLabel,
-                    { color: active ? colors.onPrimary : colors.textSecondary },
-                  ]}
-                >
-                  {tab.label}
-                </AppText>
+                <View style={styles.tabLabelRow}>
+                  <AppText
+                    numberOfLines={1}
+                    style={[
+                      styles.tabLabel,
+                      { color: active ? colors.onPrimary : colors.textSecondary },
+                    ]}
+                  >
+                    {tab.label}
+                  </AppText>
+                  {tab.key === "documents" && unreadDocsCount > 0 && (
+                    <View
+                      style={[
+                        styles.unreadDot,
+                        { backgroundColor: active ? colors.onPrimary : colors.primary },
+                      ]}
+                    />
+                  )}
+                </View>
               </TouchableOpacity>
             );
           })}
@@ -469,7 +779,11 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
 
 
 
-      {activeTab === "info" && (
+      {!hasHydrated ? (
+        <View style={styles.centerState}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      ) : activeTab === "info" && (
         <ScrollView
           contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 28 }]}
           showsVerticalScrollIndicator={false}
@@ -477,189 +791,87 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.primary} />
           }
         >
-          <View style={[styles.card, styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            {avatarUri ? (
-              <Image
-                source={{ uri: avatarUri, cacheKey: buildAvatarCacheKey(trainerId, trainer?.avatar_url) }}
-                style={styles.heroAvatar}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                transition={0}
-              />
-            ) : (
-              <View style={[styles.heroAvatar, styles.heroAvatarFallback, { backgroundColor: colors.primarySoft }]}>
-                <AppText style={[styles.heroInitial, { color: colors.primaryText }]}>
-                  {coachFirstName.charAt(0).toUpperCase()}
+          <PausedCoachingBanner />
+          {/* 2. Compact Hero Card + 2-Per-Row Contact Grid */}
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <View style={styles.heroRow}>
+              {avatarUri ? (
+                <Image
+                  source={{ uri: avatarUri, cacheKey: buildAvatarCacheKey(trainerId, trainer?.avatar_url) }}
+                  style={styles.heroAvatar}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  transition={0}
+                />
+              ) : (
+                <View style={[styles.heroAvatar, styles.heroAvatarFallback, { backgroundColor: colors.primarySoft }]}>
+                  <AppText style={[styles.heroInitial, { color: colors.primaryText }]}>
+                    {coachFirstName.charAt(0).toUpperCase()}
+                  </AppText>
+                </View>
+              )}
+              <View style={styles.heroTextWrap}>
+                <AppText style={[styles.heroName, { color: colors.text }]} numberOfLines={1}>
+                  {coachName}
+                </AppText>
+                <AppText style={[styles.heroSubtitle, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {coachingTitle}
+                </AppText>
+                <AppText style={[styles.heroCadence, { color: colors.textMuted }]} numberOfLines={1}>
+                  {checkInCadenceLabel}
+                  {trainer?.coach_working_hours?.trim() ? ` · ${trainer.coach_working_hours.trim()}` : ""}
                 </AppText>
               </View>
-            )}
-            <View style={[styles.verifiedPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
-              <Ionicons name="shield-checkmark" size={12} color={colors.primaryText} />
-              <AppText style={[styles.verifiedText, { color: colors.primaryText }]}>VERIFIED COACH</AppText>
             </View>
-            <AppText style={[styles.heroName, { color: colors.text }]}>{coachName}</AppText>
-            {trainer?.coach_working_hours?.trim() ? (
-              <AppText style={[styles.workingHours, { color: colors.textSecondary }]}>
-                Hours: {trainer.coach_working_hours.trim()}
-              </AppText>
-            ) : null}
-          </View>
 
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>CHECK-IN DAYS</AppText>
-            {checkInDays.length === 0 ? (
-              <AppText style={[styles.bodyText, { color: colors.textMuted }]}>
-                No fixed check-in days set yet.
-              </AppText>
-            ) : (
-              <View style={styles.dayRow}>
-                {DAY_LABELS.map(({ day, label }) => {
-                  const active = checkInDays.includes(day);
+            {contactTiles.length > 0 && (
+              <View style={styles.contactGrid}>
+                {contactTiles.map((tile, idx) => {
+                  const isOddLast = contactTiles.length % 2 === 1 && idx === contactTiles.length - 1;
                   return (
-                    <View
-                      key={day}
+                    <TouchableOpacity
+                      key={tile.key}
+                      activeOpacity={0.8}
+                      onPress={tile.onPress}
                       style={[
-                        styles.dayChip,
-                        {
-                          backgroundColor: active ? colors.primarySoft : colors.surfaceSubtle,
-                          borderColor: active ? colors.primary : colors.borderSubtle,
-                        },
+                        styles.contactTile,
+                        isOddLast && styles.contactTileFull,
+                        { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
                       ]}
                     >
-                      <AppText style={[styles.dayChipText, { color: active ? colors.primaryText : colors.textMuted }]}>
-                        {label}
-                      </AppText>
-                    </View>
+                      <Ionicons name={tile.icon} size={17} color={colors.primaryText} />
+                      <View style={styles.contactTileText}>
+                        <AppText style={[styles.contactTileLabel, { color: colors.text }]} numberOfLines={1}>
+                          {tile.label}
+                        </AppText>
+                        <AppText style={[styles.contactTileSub, { color: colors.textMuted }]} numberOfLines={1}>
+                          {tile.sub}
+                        </AppText>
+                      </View>
+                    </TouchableOpacity>
                   );
                 })}
               </View>
             )}
+
+            {contactDetails.note ? (
+              <AppText style={[styles.contactNote, { color: colors.textSecondary }]}>
+                {contactDetails.note}
+              </AppText>
+            ) : null}
           </View>
 
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>COACH BIO</AppText>
-            <AppText style={[styles.bodyText, { color: colors.textSecondary }]}>
-              {trainer?.trainer_bio?.trim() || "Your coach has not added a bio yet."}
-            </AppText>
-          </View>
-
-          {hasContactDetails && (
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>CONTACT COACH</AppText>
-              <View style={{ gap: 8 }}>
-                {contactDetails.email ? (
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => void handleOpenSchemeUrl(`mailto:${contactDetails.email}`)}
-                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-                  >
-                    <Ionicons name="mail-outline" size={17} color={colors.primaryText} />
-                    <View style={styles.contactTextWrap}>
-                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Email</AppText>
-                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
-                        {contactDetails.email}
-                      </AppText>
-                    </View>
-                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
-                  </TouchableOpacity>
-                ) : null}
-
-                {contactDetails.phone ? (
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => void handleOpenSchemeUrl(`tel:${contactDetails.phone}`)}
-                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-                  >
-                    <Ionicons name="call-outline" size={17} color={colors.primaryText} />
-                    <View style={styles.contactTextWrap}>
-                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Phone</AppText>
-                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
-                        {contactDetails.phone}
-                      </AppText>
-                    </View>
-                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
-                  </TouchableOpacity>
-                ) : null}
-
-                {contactDetails.whatsapp ? (
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      const digits = contactDetails.whatsapp!.replace(/\D/g, "");
-                      if (digits) {
-                        void handleOpenExternalUrl(`https://wa.me/${digits}`);
-                      }
-                    }}
-                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-                  >
-                    <Ionicons name="logo-whatsapp" size={17} color={colors.primaryText} />
-                    <View style={styles.contactTextWrap}>
-                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>WhatsApp</AppText>
-                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
-                        {contactDetails.whatsapp}
-                      </AppText>
-                    </View>
-                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
-                  </TouchableOpacity>
-                ) : null}
-
-                {contactDetails.website ? (
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => void handleOpenExternalUrl(contactDetails.website!)}
-                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-                  >
-                    <Ionicons name="globe-outline" size={17} color={colors.primaryText} />
-                    <View style={styles.contactTextWrap}>
-                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Website / Booking</AppText>
-                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
-                        {contactDetails.website}
-                      </AppText>
-                    </View>
-                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
-                  </TouchableOpacity>
-                ) : null}
-
-                {contactDetails.instagram ? (
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => {
-                      const cleanHandle = contactDetails.instagram!.replace(/^@+/, "");
-                      if (cleanHandle) {
-                        void handleOpenExternalUrl(`https://instagram.com/${cleanHandle}`);
-                      }
-                    }}
-                    style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
-                  >
-                    <Ionicons name="logo-instagram" size={17} color={colors.primaryText} />
-                    <View style={styles.contactTextWrap}>
-                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Instagram</AppText>
-                      <AppText style={[styles.contactValue, { color: colors.text }]} numberOfLines={1}>
-                        @{contactDetails.instagram.replace(/^@+/, "")}
-                      </AppText>
-                    </View>
-                    <Ionicons name="open-outline" size={15} color={colors.textMuted} />
-                  </TouchableOpacity>
-                ) : null}
-
-                {contactDetails.note ? (
-                  <View style={[styles.contactRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
-                    <Ionicons name="information-circle-outline" size={17} color={colors.primaryText} />
-                    <View style={styles.contactTextWrap}>
-                      <AppText style={[styles.contactLabel, { color: colors.textMuted }]}>Preferred Contact Note</AppText>
-                      <AppText style={[styles.bodyText, { color: colors.textSecondary }]}>
-                        {contactDetails.note}
-                      </AppText>
-                    </View>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-          )}
-
+          {/* 3. Pinned Coach's Note Card (uniform 1px hairline border, zero accent stripe) */}
           {(trainer?.protocol_notes || profile?.pt_notes) ? (
             <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>COACH NOTES</AppText>
+              <View style={styles.cardHeaderRow}>
+                <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>COACH&apos;S NOTE</AppText>
+                {trainer?.updated_at ? (
+                  <AppText style={[styles.noteTimestamp, { color: colors.textMuted }]}>
+                    Updated {new Date(trainer.updated_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
+                  </AppText>
+                ) : null}
+              </View>
               {trainer?.protocol_notes ? (
                 <AppText style={[styles.bodyText, { color: colors.textSecondary }]}>{trainer.protocol_notes}</AppText>
               ) : null}
@@ -669,64 +881,228 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
             </View>
           ) : null}
 
+          {/* 4. Weekly Check-In Readiness Card */}
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>CREDENTIALS</AppText>
-            {credentials.length === 0 && certLinks.length === 0 ? (
-              <AppText style={[styles.bodyText, { color: colors.textMuted }]}>No certifications listed yet.</AppText>
-            ) : (
-              <View style={{ gap: 8 }}>
-                {credentials.map((cred, idx) => (
-                  <AppText key={idx} style={[styles.bodyText, { color: colors.text }]}>• {cred}</AppText>
-                ))}
-                {certLinks.map((link, idx) => (
+            <View style={styles.cardHeaderRow}>
+              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>WEEKLY CHECK-IN READINESS</AppText>
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    backgroundColor: isReadyForReview ? colors.primarySoft : colors.surfaceSubtle,
+                    borderColor: isReadyForReview ? colors.primaryBorder : colors.borderSubtle,
+                  },
+                ]}
+              >
+                <AppText
+                  style={[
+                    styles.statusPillText,
+                    { color: isReadyForReview ? colors.primaryText : colors.textSecondary },
+                  ]}
+                >
+                  {isReadyForReview
+                    ? "Ready for Review"
+                    : nextCheckIn.isDueToday
+                      ? "Check-In Open"
+                      : `Due ${nextCheckIn.label}`}
+                </AppText>
+              </View>
+            </View>
+
+            <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle }]}>
+              <View
+                style={[
+                  styles.progressFill,
+                  { backgroundColor: colors.primary, width: `${Math.round(readinessPct * 100)}%` },
+                ]}
+              />
+            </View>
+
+            <View style={styles.checklistWrap}>
+              {checklistItems.map((item, idx) => (
+                <TouchableOpacity
+                  key={item.key}
+                  activeOpacity={0.75}
+                  onPress={() => router.push(item.route as any)}
+                  style={[
+                    styles.checklistRow,
+                    idx < checklistItems.length - 1 && { borderBottomWidth: 1, borderBottomColor: colors.borderSubtle },
+                  ]}
+                >
+                  <Ionicons
+                    name={item.done ? "checkmark-circle" : "ellipse-outline"}
+                    size={18}
+                    color={item.done ? colors.primary : colors.textMuted}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <AppText style={[styles.checklistLabel, { color: colors.text }]}>{item.label}</AppText>
+                    <AppText style={[styles.checklistDetail, { color: colors.textMuted }]}>{item.detail}</AppText>
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+
+          {/* 7. Collapsed-by-Default About & Credentials Accordion */}
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => setAboutExpanded((prev) => !prev)}
+              style={styles.accordionHeader}
+            >
+              <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>ABOUT &amp; CREDENTIALS</AppText>
+              <Ionicons name={aboutExpanded ? "chevron-up" : "chevron-down"} size={18} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            {aboutExpanded && (
+              <View style={styles.accordionBody}>
+                <AppText style={[styles.bodyText, { color: colors.textSecondary }]}>
+                  {trainer?.trainer_bio?.trim() || "Your coach has not added a bio yet."}
+                </AppText>
+
+                {credentials.length > 0 && (
+                  <View style={{ gap: 4, marginTop: 4 }}>
+                    <AppText style={[styles.subLabel, { color: colors.textMuted }]}>QUALIFICATIONS</AppText>
+                    {credentials.map((cred, idx) => (
+                      <AppText key={idx} style={[styles.bodyText, { color: colors.text }]}>• {cred}</AppText>
+                    ))}
+                  </View>
+                )}
+
+                {cimspaUrl && (
                   <TouchableOpacity
-                    key={`cert-${idx}`}
-                    onPress={() => void Linking.openURL(link.url)}
+                    activeOpacity={0.8}
+                    onPress={() => void handleOpenExternalUrl(cimspaUrl)}
                     style={[styles.certBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.primaryBorder }]}
                   >
                     <Ionicons name="open-outline" size={15} color={colors.primaryText} />
-                    <AppText style={[styles.certBtnText, { color: colors.primaryText }]}>{link.label}</AppText>
+                    <AppText style={[styles.certBtnText, { color: colors.primaryText }]}>
+                      CIMSPA Practitioner Directory
+                    </AppText>
+                  </TouchableOpacity>
+                )}
+
+                {certLinks.map((link, idx) => (
+                  <TouchableOpacity
+                    key={`cert-${idx}`}
+                    activeOpacity={0.8}
+                    onPress={() => void handleOpenExternalUrl(link.url)}
+                    style={[styles.certBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                  >
+                    <Ionicons name="open-outline" size={15} color={colors.primaryText} />
+                    <AppText style={[styles.certBtnText, { color: colors.text }]}>{link.label}</AppText>
                   </TouchableOpacity>
                 ))}
               </View>
             )}
           </View>
 
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => router.navigate("/(tabs)/training" as any)}
-            style={[styles.manageLinkBtn, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Ionicons name="barbell-outline" size={17} color={colors.primaryText} />
-              <AppText style={[styles.manageLinkText, { color: colors.text }]}>Your Training Programme</AppText>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-          </TouchableOpacity>
+          {/* 5. Grouped Your Coaching Card */}
+          <View style={[styles.card, styles.groupedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <AppText style={[styles.eyebrow, styles.groupedEyebrow, { color: colors.primaryText }]}>
+              YOUR COACHING
+            </AppText>
 
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => router.push("/progress-photos" as any)}
-            style={[styles.manageLinkBtn, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Ionicons name="camera-outline" size={17} color={colors.primaryText} />
-              <AppText style={[styles.manageLinkText, { color: colors.text }]}>Progress Photos</AppText>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-          </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => router.navigate("/(tabs)/training" as any)}
+              style={[styles.groupRow, { borderBottomColor: colors.borderSubtle }]}
+            >
+              <Ionicons name="barbell-outline" size={18} color={colors.primaryText} />
+              <AppText style={[styles.groupRowText, { color: colors.text }]}>Your Training Programme</AppText>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={() => router.push("/body-measurements" as any)}
-            style={[styles.manageLinkBtn, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <Ionicons name="resize-outline" size={17} color={colors.primaryText} />
-              <AppText style={[styles.manageLinkText, { color: colors.text }]}>Body Measurements</AppText>
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => setTargetsSheetOpen(true)}
+              style={[styles.groupRow, { borderBottomColor: colors.borderSubtle }]}
+            >
+              <Ionicons name="nutrition-outline" size={18} color={colors.primaryText} />
+              <AppText style={[styles.groupRowText, { color: colors.text }]}>Coach-Set Targets</AppText>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => router.push("/progress-photos" as any)}
+              style={[styles.groupRow, { borderBottomColor: colors.borderSubtle }]}
+            >
+              <Ionicons name="camera-outline" size={18} color={colors.primaryText} />
+              <AppText style={[styles.groupRowText, { color: colors.text }]}>Progress Photos</AppText>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => router.push("/body-measurements" as any)}
+              style={[styles.groupRow, { borderBottomColor: colors.borderSubtle }]}
+            >
+              <Ruler size={18} color={colors.primaryText} />
+              <AppText style={[styles.groupRowText, { color: colors.text }]}>Body Measurements</AppText>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              activeOpacity={0.75}
+              onPress={() => {
+                if ((profile as any)?.share_activity_with_coach) {
+                  router.push("/health-sync" as any);
+                } else if (healthConnected === false) {
+                  router.push("/health-sync" as any);
+                } else {
+                  setShareDisclosureOpen(true);
+                }
+              }}
+              style={styles.groupRowLast}
+            >
+              <Ionicons name="shield-checkmark-outline" size={18} color={colors.primaryText} />
+              <AppText style={[styles.groupRowText, { color: colors.text }]}>Activity Sharing</AppText>
+              <AppText
+                style={{
+                  fontFamily: FONT_FAMILY.bold,
+                  fontSize: 12,
+                  color: (profile as any)?.share_activity_with_coach ? colors.primaryText : colors.textMuted,
+                }}
+              >
+                {(profile as any)?.share_activity_with_coach ? "On" : "Off"}
+              </AppText>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+
+          {/* 6. Positive-Only Active Tools Card (hidden if 0 optional tools active) */}
+          {activeTools.length > 0 && (
+            <View style={[styles.card, styles.groupedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+              <AppText style={[styles.eyebrow, styles.groupedEyebrow, { color: colors.primaryText }]}>
+                ACTIVE TOOLS
+              </AppText>
+              {activeTools.map((tool, idx) => {
+                const isLast = idx === activeTools.length - 1;
+                return (
+                  <TouchableOpacity
+                    key={tool.key}
+                    activeOpacity={0.75}
+                    onPress={() => router.push(tool.route as any)}
+                    style={[
+                      isLast ? styles.toolRowLast : styles.toolRow,
+                      !isLast && { borderBottomColor: colors.borderSubtle },
+                    ]}
+                  >
+                    <Ionicons name={tool.icon} size={18} color={colors.primaryText} style={{ marginTop: 2 }} />
+                    <View style={{ flex: 1, gap: 3 }}>
+                      <AppText style={[styles.groupRowText, { color: colors.text }]}>{tool.title}</AppText>
+                      <AppText style={[styles.toolSummary, { color: colors.textSecondary }]} numberOfLines={2}>
+                        {tool.summary}
+                      </AppText>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} style={{ marginTop: 2 }} />
+                  </TouchableOpacity>
+                );
+              })}
             </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-          </TouchableOpacity>
+          )}
 
           <TouchableOpacity
             activeOpacity={0.8}
@@ -744,7 +1120,7 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
         </ScrollView>
       )}
 
-      {activeTab === "documents" && (
+      {hasHydrated && activeTab === "documents" && (
         <ScrollView
           contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 28 }]}
           showsVerticalScrollIndicator={false}
@@ -765,7 +1141,42 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
               </AppText>
             </View>
           ) : (
-            documents.map((doc) => {
+            <>
+              {docCategories.length > 1 && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.filterRow}
+                >
+                  {(["all", ...docCategories] as const).map((cat) => {
+                    const active = docCategoryFilter === cat;
+                    return (
+                      <TouchableOpacity
+                        key={cat}
+                        activeOpacity={0.8}
+                        onPress={() => setDocCategoryFilter(cat)}
+                        style={[
+                          styles.filterChip,
+                          {
+                            backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                            borderColor: active ? colors.primary : colors.borderSubtle,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          style={[
+                            styles.filterChipText,
+                            { color: active ? colors.onPrimary : colors.textSecondary },
+                          ]}
+                        >
+                          {cat === "all" ? "All" : CATEGORY_LABELS[cat]}
+                        </AppText>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
+              {filteredDocuments.map((doc) => {
               const isPdf = doc.mime_type === "application/pdf";
               const isOpening = openingDocId === doc.id;
               return (
@@ -812,10 +1223,48 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
                   )}
                 </TouchableOpacity>
               );
-            })
+              })}
+            </>
           )}
         </ScrollView>
       )}
+
+      <CoachHubTargetsSheet
+        visible={targetsSheetOpen}
+        onClose={() => setTargetsSheetOpen(false)}
+        trainingTargets={trainingTargets}
+        restTargets={restTargets}
+        isTrainingDayToday={isTrainingDay}
+      />
+
+      <ConsentDisclosureModal
+        visible={shareDisclosureOpen}
+        mode="coach_share"
+        coachName={coachName}
+        onCancel={() => setShareDisclosureOpen(false)}
+        onConfirm={() => {
+          setShareDisclosureOpen(false);
+          if (!userId) return;
+          void (async () => {
+            const nowIso = new Date().toISOString();
+            const { error } = await supabase
+              .from("profiles")
+              .update({
+                share_activity_with_coach: true,
+                share_activity_with_coach_consented_at: nowIso,
+              } as any)
+              .eq("id", userId);
+            if (!error) {
+              await syncDailyActivitySummariesIfConsented(userId, {
+                ...(profile as any),
+                share_activity_with_coach: true,
+              });
+              await refreshProfile();
+              triggerSaveTick();
+            }
+          })();
+        }}
+      />
 
       <Modal
         visible={Boolean(imagePreview)}
@@ -855,17 +1304,79 @@ const styles = StyleSheet.create({
   tabBarWrap: { paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1 },
   tabBar: { flexDirection: "row", borderRadius: 14, borderWidth: 1, padding: 4, gap: 4 },
   tabItem: { flex: 1, minHeight: 38, borderRadius: 10, alignItems: "center", justifyContent: "center", paddingHorizontal: 6 },
+  tabLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   tabLabel: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
-  scroll: { padding: 16, gap: 14 },
-  card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 8 },
-  heroCard: { alignItems: "center", paddingVertical: 20 },
-  heroAvatar: { width: 72, height: 72, borderRadius: 36, marginBottom: 4 },
+  unreadDot: { width: 7, height: 7, borderRadius: 4 },
+  scroll: { padding: 16, gap: 12 },
+  card: { borderRadius: 18, borderWidth: 1, padding: 16, gap: 10 },
+  heroRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  heroAvatar: { width: 56, height: 56, borderRadius: 28 },
   heroAvatarFallback: { alignItems: "center", justifyContent: "center" },
-  heroInitial: { fontFamily: FONT_FAMILY.extrabold, fontSize: 28 },
-  verifiedPill: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, borderWidth: 1 },
-  verifiedText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
-  heroName: { fontFamily: FONT_FAMILY.extrabold, fontSize: 19, textAlign: "center" },
-  workingHours: { fontFamily: FONT_FAMILY.medium, fontSize: 12, textAlign: "center" },
+  heroInitial: { fontFamily: FONT_FAMILY.extrabold, fontSize: 22 },
+  heroTextWrap: { flex: 1, gap: 2 },
+  heroName: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17 },
+  heroSubtitle: { fontFamily: FONT_FAMILY.semibold, fontSize: 13 },
+  heroCadence: { fontFamily: FONT_FAMILY.medium, fontSize: 12 },
+  contactGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 2 },
+  contactTile: {
+    width: "48.5%",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  contactTileFull: { width: "100%" },
+  contactTileText: { flex: 1, gap: 1 },
+  contactTileLabel: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
+  contactTileSub: { fontFamily: FONT_FAMILY.regular, fontSize: 11 },
+  contactNote: { fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 17, marginTop: 2 },
+  cardHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  noteTimestamp: { fontFamily: FONT_FAMILY.medium, fontSize: 11, fontVariant: ["tabular-nums"] },
+  statusPill: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 3 },
+  statusPillText: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
+  progressTrack: { height: 6, borderRadius: 999, overflow: "hidden" },
+  progressFill: { height: "100%", borderRadius: 999 },
+  checklistWrap: { marginTop: 2 },
+  checklistRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 10 },
+  checklistLabel: { fontFamily: FONT_FAMILY.semibold, fontSize: 13.5 },
+  checklistDetail: { fontFamily: FONT_FAMILY.regular, fontSize: 12, fontVariant: ["tabular-nums"] },
+  groupedCard: { padding: 0, overflow: "hidden", gap: 0 },
+  groupedEyebrow: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6 },
+  groupRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    minHeight: 48,
+    borderBottomWidth: 1,
+  },
+  groupRowLast: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, minHeight: 48 },
+  groupRowText: { flex: 1, fontFamily: FONT_FAMILY.semibold, fontSize: 14 },
+  toolRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  toolRowLast: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+  },
+  toolSummary: { fontFamily: FONT_FAMILY.regular, fontSize: 12.5, lineHeight: 17 },
+  accordionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  accordionBody: { gap: 10, paddingTop: 4 },
+  subLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.7 },
+  filterRow: { flexDirection: "row", gap: 8, paddingBottom: 4 },
+  filterChip: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 7 },
+  filterChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.7 },
   bodyText: { fontFamily: FONT_FAMILY.regular, fontSize: 14, lineHeight: 20 },
   dayRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
@@ -873,7 +1384,7 @@ const styles = StyleSheet.create({
   dayChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   certBtn: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1 },
   certBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 13 },
-  manageLinkBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, minHeight: 46, borderRadius: 14, borderWidth: 1 },
+  manageLinkBtn: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, minHeight: 46, borderRadius: 14, borderWidth: 1, marginTop: 4 },
   manageLinkText: { fontFamily: FONT_FAMILY.semibold, fontSize: 13 },
   centerState: { paddingVertical: 48, alignItems: "center", justifyContent: "center" },
   emptyCenter: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28, gap: 10 },

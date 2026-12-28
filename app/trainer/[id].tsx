@@ -260,7 +260,7 @@ export default function TrainerBioScreen() {
               {trainer.full_name || "Coach"}
             </Text>
             <Text style={{ color: colors.textMuted, fontSize: 14 }}>
-              Personal Trainer & Nutritionist
+              Personal Trainer &amp; Performance Coach
             </Text>
           </View>
 

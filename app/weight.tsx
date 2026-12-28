@@ -20,6 +20,7 @@ import Svg, { Circle, Defs, LinearGradient, Polygon, Polyline, Stop } from "reac
 import { showAppAlert } from "../components/CustomAlert";
 import { QUICK_WEIGHT_UNIT_KEY } from "../components/home/QuickWeightLogSheet";
 import { AppText } from "../components/ui/AppText";
+import { PendingSyncPill } from "../components/ui/PendingSyncPill";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
@@ -187,7 +188,7 @@ export default function WeightScreen() {
         ? new Date().toISOString()
         : `${targetDate}T12:00:00.000Z`;
 
-      await recordWeightLog(userId, weightKg, loggedAtIso, {
+      const res = await recordWeightLog(userId, weightKg, loggedAtIso, {
         updateProfileBaseline: isToday,
       });
 
@@ -195,12 +196,17 @@ export default function WeightScreen() {
         await suppressTodayWeighInReminder();
       }
 
-      invalidateDateCache(targetDate);
-      await Promise.all([
-        refreshProfile(),
-        loadWeightLogsForDate(userId, targetDate, true),
-        loadData(),
-      ]);
+      if (res.queued) {
+        useAppStore.getState().applyOptimisticWeightLog(userId, targetDate, weightKg, loggedAtIso);
+        await loadData();
+      } else {
+        invalidateDateCache(targetDate);
+        await Promise.all([
+          refreshProfile(),
+          loadWeightLogsForDate(userId, targetDate, true),
+          loadData(),
+        ]);
+      }
       triggerSaveTick();
     } catch {
       setInlineError("Could not record body weight. Please try again.");
@@ -411,6 +417,7 @@ export default function WeightScreen() {
           { paddingBottom: Math.max(insets.bottom + 24, 36) },
         ]}
       >
+        <PendingSyncPill userId={userId} />
         <View
           style={[
             styles.summaryCard,
@@ -659,7 +666,10 @@ export default function WeightScreen() {
           <View style={styles.cardHeaderRow}>
             <Text style={[styles.cardTitle, { color: colors.text }]}>Weight Trend</Text>
             <Text style={[styles.cardMeta, { color: colors.textMuted }]}>
-              Last {Math.min(14, history.length)} entries
+              {(() => {
+                const count = Math.min(14, history.length);
+                return `Last ${count} ${count === 1 ? "entry" : "entries"}`;
+              })()}
             </Text>
           </View>
 

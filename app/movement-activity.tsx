@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter } from "expo-router";
-import { Activity, ChevronLeft, ChevronRight, Flame, Footprints, Heart, Moon, RefreshCw, Shield, Trash2 } from "lucide-react-native";
+import { Activity, ChevronLeft, ChevronRight, Dumbbell, Flame, Footprints, Heart, Moon, RefreshCw, Shield } from "lucide-react-native";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -10,7 +10,6 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { showAppAlert } from "../components/CustomAlert";
 import { AppText as Text } from "../components/ui/AppText";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
@@ -19,7 +18,6 @@ import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { getLocalDateString, parseLocalDateString } from "../services/dailyLogsService";
 import {
-  deleteManualWorkout,
   getDailyMetricsByDate,
   getDailyMetricsRange,
   getWorkoutsForDate,
@@ -393,66 +391,25 @@ export default function MovementActivityScreen() {
           </View>
         </View>
 
-        {/* Synced Activity (Selected Day Only) */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.cardTop}>
-            <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>
-              {isToday ? "SYNCED ACTIVITY" : `SYNCED ACTIVITY · ${formattedShortViewDate.toUpperCase()}`}
-            </Text>
+        {/* Navigation link to Training Hub */}
+        <TouchableOpacity
+          onPress={() => router.push("/(tabs)/training" as any)}
+          activeOpacity={0.8}
+          style={[styles.privacyLinkCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+        >
+          <View style={styles.privacyLinkLeft}>
+            <View style={[styles.privacyIconCircle, { backgroundColor: colors.primarySoft }]}>
+              <Dumbbell size={16} color={colors.primaryText} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.toggleTitle, { color: colors.text }]}>Workouts &amp; Training</Text>
+              <Text style={[styles.toggleSub, { color: colors.textSecondary }]}>
+                View wearable sessions and log workouts in Training
+              </Text>
+            </View>
           </View>
-          {dayWorkouts.length === 0 ? (
-            <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-              No workouts logged or synced for {isToday ? "today" : formattedShortViewDate}.
-            </Text>
-          ) : (
-            dayWorkouts.map((w) => {
-              const startDt = new Date(w.start_time);
-              const ukTime = !Number.isNaN(startDt.getTime())
-                ? startDt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
-                : null;
-              return (
-                <View key={w.id} style={[styles.workoutRow, { borderTopColor: colors.borderSubtle }]}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.workoutTitle, { color: colors.text }]}>{w.title}</Text>
-                    <Text style={[styles.workoutSub, { color: colors.textSecondary }]}>
-                      {ukTime ? `${ukTime} · ` : ""}
-                      {w.duration_minutes} min
-                      {w.active_kcal ? ` · ${w.active_kcal} kcal` : ""}
-                      {w.avg_hr_bpm ? ` · ${w.avg_hr_bpm} bpm` : ""}
-                    </Text>
-                  </View>
-                  {w.source === "manual" && (
-                    <TouchableOpacity
-                      onPress={() => {
-                        showAppAlert(
-                          "Delete Workout",
-                          `Remove "${w.title}" from your local activity log?`,
-                          [
-                            { text: "Cancel", style: "cancel" },
-                            {
-                              text: "Delete",
-                              style: "destructive",
-                              onPress: () => {
-                                void (async () => {
-                                  await deleteManualWorkout(userId, w.id);
-                                  await loadLocal();
-                                })();
-                              },
-                            },
-                          ]
-                        );
-                      }}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      accessibilityLabel={`Delete ${w.title}`}
-                    >
-                      <Trash2 size={15} color={colors.destructive} />
-                    </TouchableOpacity>
-                  )}
-                </View>
-              );
-            })
-          )}
-        </View>
+          <ChevronRight size={18} color={colors.textMuted} />
+        </TouchableOpacity>
 
         {/* 7-Day Activity Summary (Clearly Separated) */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -534,31 +491,9 @@ const styles = StyleSheet.create({
   tileLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.6 },
   tileVal: { fontFamily: FONT_FAMILY.extrabold, fontSize: 17, fontVariant: ["tabular-nums"] },
   wearableSub: { fontFamily: FONT_FAMILY.medium, fontSize: 11 },
-  addBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1 },
-  addBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
-  emptyText: { fontFamily: FONT_FAMILY.regular, fontSize: 13 },
-  workoutRow: { flexDirection: "row", alignItems: "center", borderTopWidth: 1, paddingTop: 10, gap: 10 },
-  workoutTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
-  workoutSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, marginTop: 2 },
   toggleTitle: { fontFamily: FONT_FAMILY.bold, fontSize: 14 },
   toggleSub: { fontFamily: FONT_FAMILY.regular, fontSize: 12, lineHeight: 17, marginTop: 2 },
   privacyLinkCard: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderRadius: 20, borderWidth: 1, padding: 16, gap: 12 },
   privacyLinkLeft: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1 },
   privacyIconCircle: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0, 0, 0, 0.65)", justifyContent: "center", padding: 16 },
-  modalCard: { borderRadius: 22, borderWidth: 1, overflow: "hidden" },
-  modalScrollContent: { padding: 20, gap: 14 },
-  modalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  modalCloseBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
-  sheetTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18, flex: 1 },
-  chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1 },
-  chipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
-  fieldGroup: { gap: 6 },
-  fieldLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.6 },
-  input: { minHeight: 46, borderRadius: 12, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 10, fontFamily: FONT_FAMILY.medium, fontSize: 14 },
-  inputRow: { flexDirection: "row", gap: 12 },
-  inputFlex: { flex: 1 },
-  saveBtn: { minHeight: 48, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 4 },
-  saveBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 14 },
 });

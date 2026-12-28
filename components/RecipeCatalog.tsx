@@ -13,6 +13,7 @@ import {
   View,
 } from "react-native";
 import { useTheme } from "../ctx/ThemeContext";
+import { getStackAssetForTags } from "../constants/stackCatalogue";
 import { Recipe } from "../types/database";
 import { getCombinedTotalTime, getMacrosPerServing } from "../utils/formatters";
 import { AppText } from "./ui/AppText";
@@ -26,6 +27,8 @@ export interface RecipeCatalogProps {
   onAddToProtocol: (recipe: Recipe) => void;
   bookmarkedIds?: Set<string>;
   onToggleBookmark?: (recipe: Recipe) => void;
+  hasStackPlannerAccess?: boolean;
+  isActiveTrainerLinked?: boolean;
   onEndReached?: () => void;
   isFetchingMore?: boolean;
   ListHeaderComponent?: React.JSX.Element | undefined;
@@ -40,11 +43,15 @@ const RecipeGridItem = memo(function RecipeGridItem({
   onAddToProtocol,
   isBookmarked,
   onToggleBookmark,
+  hasStackPlannerAccess = true,
+  isActiveTrainerLinked = false,
 }: {
   recipe: Recipe;
   onAddToProtocol: (recipe: Recipe) => void;
   isBookmarked: boolean;
   onToggleBookmark?: (recipe: Recipe) => void;
+  hasStackPlannerAccess?: boolean;
+  isActiveTrainerLinked?: boolean;
 }) {
   const { colors, isDark } = useTheme();
   const isStack =
@@ -65,6 +72,9 @@ const RecipeGridItem = memo(function RecipeGridItem({
           .replace(/_/g, " ")
           .toUpperCase()
       : "CUSTOM STACK";
+    const stackAsset = getStackAssetForTags(recipe.tags);
+    const showProLockOnPlanner = !hasStackPlannerAccess && !isActiveTrainerLinked;
+    const isCoachLockedPlanner = !hasStackPlannerAccess && isActiveTrainerLinked;
     return (
       <View
         style={[
@@ -80,49 +90,88 @@ const RecipeGridItem = memo(function RecipeGridItem({
           onPress={() => router.push(`/build-stack?stackId=${encodeURIComponent(String(recipe.id))}` as any)}
           style={styles.cardContent}
         >
-          <View style={styles.stackHeaderRow}>
-            <View
-              style={[
-                styles.stackBadge,
-                { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
-              ]}
-            >
-              <Ionicons name="layers-outline" size={12} color={colors.primaryText} />
-              <AppText style={[styles.stackBadgeText, { color: colors.primaryText }]}>
-                {stackStyleLabel}
+          <View style={styles.stackTopRow}>
+            <View style={[styles.stackThumbWrap, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+              <Image
+                source={stackAsset}
+                style={styles.stackThumb}
+                contentFit="contain"
+                cachePolicy="memory"
+              />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={styles.stackHeaderRow}>
+                <View
+                  style={[
+                    styles.stackBadge,
+                    { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+                  ]}
+                >
+                  <Ionicons name="layers-outline" size={12} color={colors.primaryText} />
+                  <AppText style={[styles.stackBadgeText, { color: colors.primaryText }]}>
+                    {stackStyleLabel}
+                  </AppText>
+                </View>
+                <AppText style={[styles.stackOpenHint, { color: colors.primaryText }]}>
+                  Edit Stack
+                </AppText>
+              </View>
+
+              <AppText style={[styles.title, { color: colors.text, marginBottom: 4 }]} numberOfLines={2}>
+                {recipe.title}
+              </AppText>
+
+              <AppText
+                style={[
+                  styles.stackMacrosLine,
+                  { color: colors.textSecondary, fontVariant: ["tabular-nums"] },
+                ]}
+                numberOfLines={1}
+              >
+                {calories} kcal · {protein}g P · {carbs}g C · {fats}g F
               </AppText>
             </View>
-            <AppText style={[styles.stackOpenHint, { color: colors.primaryText }]}>
-              Edit Stack
-            </AppText>
           </View>
 
-          <AppText style={[styles.title, { color: colors.text, marginBottom: 6 }]} numberOfLines={2}>
-            {recipe.title}
-          </AppText>
-
-          <AppText
-            style={[
-              styles.stackMacrosLine,
-              { color: colors.textSecondary, fontVariant: ["tabular-nums"] },
-            ]}
-            numberOfLines={1}
-          >
-            {calories} kcal · {protein}g P · {carbs}g C · {fats}g F
-          </AppText>
-
-          <View style={[styles.bottomRow, { marginTop: 12 }]}>
-            <TouchableOpacity
-              style={[styles.actionBtn, { backgroundColor: colors.tint || colors.primary, flex: 1 }]}
-              activeOpacity={0.8}
-              onPress={() => onAddToProtocol(recipe)}
-            >
-              <Ionicons name="calendar-outline" size={15} color={actionTextColor} />
-              <AppText style={[styles.actionBtnText, { color: actionTextColor }]} numberOfLines={1}>
-                Add to Planner
-              </AppText>
-            </TouchableOpacity>
-          </View>
+          {!isCoachLockedPlanner && (
+            <View style={[styles.bottomRow, { marginTop: 12 }]}>
+              <TouchableOpacity
+                style={[
+                  styles.actionBtn,
+                  {
+                    backgroundColor: hasStackPlannerAccess
+                      ? (colors.tint || colors.primary)
+                      : colors.surfaceSubtle,
+                    borderWidth: hasStackPlannerAccess ? 0 : 1,
+                    borderColor: colors.borderSubtle,
+                    flex: 1,
+                  },
+                ]}
+                activeOpacity={0.8}
+                onPress={() => onAddToProtocol(recipe)}
+              >
+                <Ionicons
+                  name={showProLockOnPlanner ? "lock-closed-outline" : "calendar-outline"}
+                  size={15}
+                  color={hasStackPlannerAccess ? actionTextColor : colors.textSecondary}
+                />
+                <AppText
+                  style={[
+                    styles.actionBtnText,
+                    { color: hasStackPlannerAccess ? actionTextColor : colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  Add to Planner
+                </AppText>
+                {showProLockOnPlanner ? (
+                  <View style={[styles.inlineProTag, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                    <AppText style={[styles.inlineProTagText, { color: colors.primaryText }]}>PRO</AppText>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            </View>
+          )}
         </TouchableOpacity>
       </View>
     );
@@ -153,7 +202,7 @@ const RecipeGridItem = memo(function RecipeGridItem({
             />
           ) : (
             <View style={[styles.fallbackThumb, { backgroundColor: colors.surfaceSubtle }]}>
-              <Ionicons name="fast-food-outline" size={40} color={colors.textMuted} />
+              <Ionicons name="restaurant-outline" size={40} color={colors.textMuted} />
             </View>
           )}
 
@@ -222,7 +271,7 @@ const RecipeGridItem = memo(function RecipeGridItem({
                 ]}
               >
                 <AppText style={[styles.macroVal, { color: colors.text }]} numberOfLines={1}>{calories}</AppText>
-                <AppText style={[styles.macroLbl, { color: colors.textMuted }]} numberOfLines={1}>CAL / SERV</AppText>
+                <AppText style={[styles.macroLbl, { color: colors.textMuted }]} numberOfLines={1}>KCAL / SERV</AppText>
               </View>
               <View
                 style={[
@@ -261,6 +310,8 @@ export function RecipeCatalog({
   onAddToProtocol,
   bookmarkedIds,
   onToggleBookmark,
+  hasStackPlannerAccess = true,
+  isActiveTrainerLinked = false,
   onEndReached,
   isFetchingMore = false,
   ListHeaderComponent,
@@ -294,6 +345,8 @@ export function RecipeCatalog({
           onAddToProtocol={onAddToProtocol}
           isBookmarked={Boolean(bookmarkedIds?.has(String(item.id)))}
           onToggleBookmark={onToggleBookmark}
+          hasStackPlannerAccess={hasStackPlannerAccess}
+          isActiveTrainerLinked={isActiveTrainerLinked}
         />
       )}
       contentContainerStyle={[
@@ -411,7 +464,37 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 8,
+    marginBottom: 6,
+  },
+  stackTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  stackThumbWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 4,
+  },
+  stackThumb: {
+    width: "100%",
+    height: "100%",
+  },
+  inlineProTag: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginLeft: 2,
+  },
+  inlineProTagText: {
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.5,
   },
   stackBadge: {
     flexDirection: "row",

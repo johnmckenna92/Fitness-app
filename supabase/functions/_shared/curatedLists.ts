@@ -87,6 +87,19 @@ export async function resolveClientCuratedLists(
     return empty;
   }
 
+  const { data: suiteAccess } = await admin
+    .from("trainer_client_suite_access")
+    .select("enabled")
+    .eq("trainer_id", profile.trainer_id)
+    .eq("client_id", profile.id)
+    .eq("suite_key", "smart_kitchen")
+    .eq("enabled", true)
+    .maybeSingle();
+
+  if (!suiteAccess?.enabled) {
+    return empty;
+  }
+
   const { data: assignments } = await admin
     .from("client_assigned_lists")
     .select("list_id, mode, trainer_recipe_lists!inner(id, trainer_id, base_category, is_active)")

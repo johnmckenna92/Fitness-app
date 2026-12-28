@@ -175,11 +175,32 @@ export default function DietaryAllergensScreen() {
           </View>
         ) : null}
 
-        <TouchableOpacity onPress={handleSave} disabled={isSaving} style={[styles.saveBtn, { backgroundColor: colors.primary }]}>
+        <TouchableOpacity
+          onPress={handleSave}
+          disabled={isSaving || !hasUnsavedChanges}
+          activeOpacity={0.8}
+          style={[
+            styles.saveBtn,
+            hasUnsavedChanges
+              ? { backgroundColor: colors.primary }
+              : {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderWidth: 1,
+                  borderColor: colors.border,
+                },
+          ]}
+        >
           {isSaving ? (
             <ActivityIndicator size="small" color={colors.onPrimary} />
           ) : (
-            <AppText style={[styles.saveBtnText, { color: colors.onPrimary }]}>Save Changes</AppText>
+            <AppText
+              style={[
+                styles.saveBtnText,
+                { color: hasUnsavedChanges ? colors.onPrimary : colors.textMuted },
+              ]}
+            >
+              Save Changes
+            </AppText>
           )}
         </TouchableOpacity>
       </ScrollView>

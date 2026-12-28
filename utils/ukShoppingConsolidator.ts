@@ -248,8 +248,66 @@ export function deriveShoppingItemKey(text: string): string {
 export function classifyUkSupermarketAisle(text: string): UkSupermarketAisle {
   const lower = text.toLowerCase();
 
-  if (/\bfrozen\b/.test(lower)) return "Frozen";
+  // 1. Explicit frozen items & ice cream / fries
+  if (
+    /\bfrozen\b|\bedamame\b|\bice cream\b|\bskin-on fries\b|\bpaprika fries\b|\bloaded skin-on fries\b/.test(
+      lower
+    )
+  ) {
+    return "Frozen";
+  }
 
+  // 2. Explicit compound-noun & phrase overrides (evaluated before generic single-word rules)
+  if (/\bcoconut milk\b/.test(lower)) {
+    return "Tins, Jars & Dry Store";
+  }
+
+  if (/\b(almond|oat|soya|soy)\s+(drink|milk)\b/.test(lower)) {
+    return "Dairy & Eggs";
+  }
+
+  if (/\btomato\s+pur[ée]e\b/.test(lower)) {
+    return "Tins, Jars & Dry Store";
+  }
+
+  if (
+    /\b(egg noodles?|egg fried rice|potato gnocchi|potato burger roll|burger roll|burger bun|sandwich thin|pizza base|yoghurt.*flatbread|protein pancakes?|buttermilk pancakes?|cocoa protein oats|brioche|oatcakes?|crumpets?|fudge brownie|cookie dough|naan)\b/.test(
+      lower
+    )
+  ) {
+    return "Bakery & Grains";
+  }
+
+  if (
+    /\b(chicken stock|beef stock|vegetable stock|fish sauce|oyster sauce|jalfrezi sauce|tikka masala sauce|curry paste|bbq sauce|chilli sauce|soy sauce|soy.*glaze|mayonnaise|mayo|rice vinegar|apple cider vinegar|balsamic vinegar)\b/.test(
+      lower
+    )
+  ) {
+    return "Spices, Oils & Sauces";
+  }
+
+  if (/\bwild rocket\b|\brocket & balsamic\b/.test(lower)) {
+    return "Fresh Produce";
+  }
+
+  // Eggs must match before "chicken" (e.g. "Free-range chicken egg"), while keeping aubergine/eggplant in Fresh Produce
+  if (/\b(eggs?|egg whites?)\b/.test(lower) && !/\b(aubergine|eggplant)\b/.test(lower)) {
+    return "Dairy & Eggs";
+  }
+
+  if (/\b(tzatziki|babybel|plant patty|pea-protein plant patty)\b/.test(lower)) {
+    return "Dairy & Eggs";
+  }
+
+  if (
+    /\b(prawn crackers?|poppadom|biscuit crunch|protein blend|pea & rice protein|rice protein|whey isolate|cacao nibs|medjool dates?|dried apricots?|cashews?|sunflower seeds?|sesame seeds?|tahini|hazelnut spread|choc(?:olate)? spread|jalape[nñ]os? & crispy shallots)\b/.test(
+      lower
+    )
+  ) {
+    return "Tins, Jars & Dry Store";
+  }
+
+  // 3. Ordered general supermarket aisle rules
   if (
     /\b(tinned|tin|canned|can|passata|baked beans|chickpeas?|black beans|kidney beans|butter beans|lentils?|sweetcorn|peanut butter|almond butter|hummus|pesto|chia|flaxseed|pumpkin seeds?|almonds?|walnuts?|dark chocolate|cocoa|honey|maple syrup|whey|protein powder|pea protein|nutritional yeast)\b/.test(
       lower
@@ -259,7 +317,7 @@ export function classifyUkSupermarketAisle(text: string): UkSupermarketAisle {
   }
 
   if (
-    /\b(olive oil|rapeseed oil|oil|soy sauce|mustard|sriracha|chilli sauce|vinegar|stock|salt|paprika|cumin|cinnamon|turmeric|oregano|thyme|rosemary|chilli flakes|black pepper|garlic powder|spice|seasoning)\b/.test(
+    /\b(olive oil|rapeseed oil|sesame oil|oil|soy sauce|mustard|sriracha|chilli sauce|vinegar|stock|salt|paprika|cumin|cinnamon|turmeric|oregano|thyme|rosemary|chilli flakes|black pepper|garlic powder|spice|seasoning)\b/.test(
       lower
     )
   ) {
@@ -275,7 +333,7 @@ export function classifyUkSupermarketAisle(text: string): UkSupermarketAisle {
   }
 
   if (
-    /\b(milk|oat drink|almond drink|soya drink|yoghurt|yogurt|skyr|cottage cheese|cheddar|mozzarella|feta|halloumi|parmesan|parmigiano|cream cheese|butter|eggs?|egg whites?|tofu|tempeh)\b/.test(
+    /\b(milk|oat drink|almond drink|soya drink|yoghurt|yogurt|skyr|cottage cheese|cheddar|mozzarella|feta|halloumi|parmesan|parmigiano|cream cheese|butter|tofu|tempeh)\b/.test(
       lower
     )
   ) {
@@ -283,17 +341,15 @@ export function classifyUkSupermarketAisle(text: string): UkSupermarketAisle {
   }
 
   if (
-    /\b(sourdough|bread|bagel|tortilla|wrap|muffin|crumpet|pitta|oats?|porridge|rice|quinoa|pasta|spaghetti|penne|couscous|rice cakes?|noodles?|granola|flour)\b/.test(
+    /\b(sourdough|bread|bagel|tortilla|wrap|muffin|crumpet|pitta|oats?|porridge|rice|quinoa|pasta|spaghetti|penne|couscous|rice cakes?|noodles?|granola|flour|flatbread|pancakes?)\b/.test(
       lower
     )
   ) {
     return "Bakery & Grains";
   }
 
-  if (/\bedamame\b/.test(lower)) return "Frozen";
-
   if (
-    /\b(apples?|braeburn|bananas?|blueberr\w*|strawberr\w*|raspberr\w*|berr(?:y|ies)|avocados?|spinach|broccoli|tenderstem|courgettes?|aubergines?|peppers?|spring onions?|onions?|garlic|cherry tomato(?:es)?|tomato(?:es)?|mushrooms?|peas|carrots?|cucumbers?|celery|lettuce|salad|sweet potato(?:es)?|potato(?:es)?|lemons?|limes?|coriander|parsley|basil|mint)\b/.test(
+    /\b(apples?|braeburn|pears?|bananas?|blueberr\w*|strawberr\w*|raspberr\w*|berr(?:y|ies)|grapes?|avocados?|spinach|broccoli|tenderstem|courgettes?|aubergines?|eggplants?|butternut squash|squash|green beans|pak choi|leeks?|peppers?|spring onions?|onions?|garlic|cherry tomato(?:es)?|tomato(?:es)?|mushrooms?|peas|carrots?|cucumbers?|celery|lettuce|rocket|salad|sweet potato(?:es)?|potato(?:es)?|lemons?|limes?|coriander|parsley|basil|mint)\b/.test(
       lower
     )
   ) {

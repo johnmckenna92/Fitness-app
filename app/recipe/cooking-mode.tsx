@@ -13,7 +13,9 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText } from "../../components/ui/AppText";
+import { ToolUnavailableView } from "../../components/ui/ToolUnavailableView";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useEntitlements } from "../../hooks/useEntitlements";
 import { fetchRecipeById } from "../../services/recipeService";
 import { Recipe } from "../../types/recipe";
 
@@ -23,10 +25,22 @@ export default function CookingModeScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
+  const { hasFeature, isActiveTrainerLinked } = useEntitlements();
+  const hasCookModeAccess = hasFeature("cooking_mode");
+  const isCookingLocked = isActiveTrainerLinked && !hasCookModeAccess;
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [recipe, setRecipe] = useState<Recipe | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!isActiveTrainerLinked && !hasCookModeAccess) {
+      router.replace({
+        pathname: "/subscription",
+        params: { feature: "cooking_mode" },
+      } as any);
+    }
+  }, [isActiveTrainerLinked, hasCookModeAccess]);
 
   useEffect(() => {
     activateKeepAwakeAsync();
@@ -79,12 +93,20 @@ export default function CookingModeScreen() {
     router.back();
   };
 
+  if (isCookingLocked) {
+    return <ToolUnavailableView title="Cook Mode" />;
+  }
+
+  if (!hasCookModeAccess) {
+    return null;
+  }
+
   if (isLoading) {
     return (
       <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
         <StatusBar style={isDark ? "light" : "dark"} />
         <ActivityIndicator size="large" color={colors.primary} />
-        <AppText style={styles.loadingText}>PREPARING COOKING MODE...</AppText>
+        <AppText style={styles.loadingText}>PREPARING COOK MODE...</AppText>
       </View>
     );
   }
@@ -96,7 +118,7 @@ export default function CookingModeScreen() {
         <Ionicons name="alert-circle-outline" size={56} color={colors.destructive} />
         <AppText style={styles.errorTitle}>RECIPE NOT FOUND</AppText>
         <TouchableOpacity style={styles.exitBtn} onPress={handleClose}>
-          <AppText style={styles.exitBtnText}>CLOSE COOKING MODE</AppText>
+          <AppText style={styles.exitBtnText}>CLOSE COOK MODE</AppText>
         </TouchableOpacity>
       </View>
     );
@@ -111,7 +133,7 @@ export default function CookingModeScreen() {
       {/* Header bar */}
       <View style={styles.header}>
         <View style={styles.headerTitleWrap}>
-          <AppText style={styles.modeBadge}>COOKING MODE • HANDS FREE</AppText>
+          <AppText style={styles.modeBadge}>COOK MODE • HANDS FREE</AppText>
           <AppText style={styles.recipeTitle} numberOfLines={1}>
             {recipe.title}
           </AppText>

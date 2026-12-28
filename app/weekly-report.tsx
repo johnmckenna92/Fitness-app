@@ -11,7 +11,23 @@ import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { fetchWeeklyReportsHistory, formatUkWeekRange, WeeklyReportRow } from "../services/weeklyReportService";
+import { parseLocalDateString } from "../services/dailyLogsService";
+import { getWeekStartDate } from "../services/mealPlannerService";
 import { getRollingActivityCache } from "../utils/dynamicActivity";
+
+function shiftUkWeekStart(weekStartIso: string, deltaWeeks: number): string {
+  const base = parseLocalDateString(weekStartIso);
+  const shifted = new Date(
+    base.getFullYear(),
+    base.getMonth(),
+    base.getDate() + deltaWeeks * 7,
+    12,
+    0,
+    0,
+    0
+  );
+  return getWeekStartDate(shifted);
+}
 
 function formatUkWeekdayShort(isoDate: string): string {
   const dt = new Date(`${isoDate}T12:00:00Z`);
@@ -29,8 +45,17 @@ export default function WeeklyReportScreen() {
   const { colors, isDark } = useTheme();
   const { hasProAccess, shouldShowPaywall } = useEntitlements();
 
+  const currentUkWeekStart = useMemo(() => getWeekStartDate(new Date()), []);
+  const initialWeekStart = useMemo(() => {
+    if (typeof weekStart === "string" && /^\d{4}-\d{2}-\d{2}$/.test(weekStart.trim())) {
+      const normalised = getWeekStartDate(parseLocalDateString(weekStart.trim()));
+      return normalised <= currentUkWeekStart ? normalised : currentUkWeekStart;
+    }
+    return currentUkWeekStart;
+  }, [weekStart, currentUkWeekStart]);
+
   const [reports, setReports] = useState<WeeklyReportRow[]>([]);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [selectedWeekStart, setSelectedWeekStart] = useState<string>(initialWeekStart);
   const [isLoading, setIsLoading] = useState(true);
   const [localStepsByDate, setLocalStepsByDate] = useState<Record<string, number>>({});
 
@@ -40,17 +65,19 @@ export default function WeeklyReportScreen() {
       let active = true;
       setIsLoading(true);
       Promise.all([
-        fetchWeeklyReportsHistory(profile.id, 8),
+        fetchWeeklyReportsHistory(profile.id, 12),
         getRollingActivityCache(profile.id),
       ])
         .then(([rows, activityCache]) => {
           if (!active) return;
           setReports(rows);
-          if (typeof weekStart === "string" && weekStart.trim().length > 0) {
-            const matchedIdx = rows.findIndex((r) => r.week_start_date === weekStart.trim());
-            setSelectedIndex(matchedIdx >= 0 ? matchedIdx : 0);
+          if (typeof weekStart === "string" && /^\d{4}-\d{2}-\d{2}$/.test(weekStart.trim())) {
+            const normalised = getWeekStartDate(parseLocalDateString(weekStart.trim()));
+            setSelectedWeekStart(normalised <= currentUkWeekStart ? normalised : currentUkWeekStart);
+          } else if (rows.length > 0) {
+            setSelectedWeekStart(rows[0].week_start_date);
           } else {
-            setSelectedIndex(0);
+            setSelectedWeekStart(currentUkWeekStart);
           }
           const stepsMap: Record<string, number> = {};
           for (const [d, sample] of Object.entries(activityCache.days || {})) {
@@ -64,10 +91,14 @@ export default function WeeklyReportScreen() {
       return () => {
         active = false;
       };
-    }, [profile, weekStart])
+    }, [profile, weekStart, currentUkWeekStart])
   );
 
-  const report = reports[selectedIndex] ?? null;
+  const report = useMemo(
+    () => reports.find((r) => r.week_start_date === selectedWeekStart) ?? null,
+    [reports, selectedWeekStart]
+  );
+  const canGoNextWeek = selectedWeekStart < currentUkWeekStart;
 
   // Preserve Zero-Medical-Data rule: hydrate step KPI & daily series on-device from RollingActivityCache when server avg_steps is 0
   const hydratedSeries = useMemo(() => {
@@ -87,7 +118,7 @@ export default function WeeklyReportScreen() {
   }, [report, hydratedSeries]);
 
   const weightDeltaLabel = useMemo(() => {
-    if (!report || report.weight_delta_kg === null || report.weight_delta_kg === undefined) return "—";
+    if (!report || report.weight_delta_kg === null || report.weight_delta_kg === undefined) return "-";
     const sign = report.weight_delta_kg > 0 ? "+" : "";
     return `${sign}${Number(report.weight_delta_kg).toFixed(1)} kg`;
   }, [report]);
@@ -109,13 +140,6 @@ export default function WeeklyReportScreen() {
       </View>
       {isLoading ? (
         <View style={styles.centerBox}><ActivityIndicator size="large" color={colors.primary} /></View>
-      ) : !report ? (
-        <View style={styles.centerBox}>
-          <Text style={[styles.emptyTitle, { color: colors.text }]}>No Weekly Review Yet</Text>
-          <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-            Log your meals and weigh-ins during the week to unlock your deterministic weekly summary.
-          </Text>
-        </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollBody, { paddingBottom: Math.max(insets.bottom, 20) + 20 }]}>
           <TouchableOpacity
@@ -124,23 +148,21 @@ export default function WeeklyReportScreen() {
             style={[styles.weekNavBar, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}
           >
             <View style={{ flex: 1 }}>
-              <Text style={[styles.kpiLabel, { color: colors.primaryText }]}>MONTHLY STATEMENT</Text>
+              <Text style={[styles.kpiLabel, { color: colors.primaryText }]}>MONTHLY REVIEW</Text>
               <Text style={[styles.summaryText, { color: colors.text }]}>Open Monthly MacroStack Review</Text>
             </View>
             <ChevronRight size={16} color={colors.primaryText} />
           </TouchableOpacity>
           <View style={[styles.weekNavBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <TouchableOpacity
-              onPress={() => setSelectedIndex((idx) => Math.min(reports.length - 1, idx + 1))}
-              disabled={selectedIndex >= reports.length - 1}
+              onPress={() => setSelectedWeekStart((w) => shiftUkWeekStart(w, -1))}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel="Previous week"
               style={[
                 styles.weekNavBtn,
                 {
                   backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.borderSubtle,
-                  opacity: selectedIndex >= reports.length - 1 ? 0.35 : 1,
+                  borderColor: colors.border,
                 },
               ]}
             >
@@ -152,25 +174,34 @@ export default function WeeklyReportScreen() {
               minimumFontScale={0.85}
               style={[styles.weekRangeText, { color: colors.text }]}
             >
-              {formatUkWeekRange(report.week_start_date)}
+              {formatUkWeekRange(selectedWeekStart)}
             </Text>
             <TouchableOpacity
-              onPress={() => setSelectedIndex((idx) => Math.max(0, idx - 1))}
-              disabled={selectedIndex <= 0}
+              onPress={() => canGoNextWeek && setSelectedWeekStart((w) => shiftUkWeekStart(w, 1))}
+              disabled={!canGoNextWeek}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel="Next week"
               style={[
                 styles.weekNavBtn,
                 {
                   backgroundColor: colors.surfaceSubtle,
-                  borderColor: colors.borderSubtle,
-                  opacity: selectedIndex <= 0 ? 0.35 : 1,
+                  borderColor: canGoNextWeek ? colors.border : colors.borderSubtle,
+                  opacity: canGoNextWeek ? 1 : 0.4,
                 },
               ]}
             >
-              <ChevronRight size={16} color={colors.text} />
+              <ChevronRight size={16} color={canGoNextWeek ? colors.text : colors.textMuted} />
             </TouchableOpacity>
           </View>
+          {!report ? (
+            <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>No Weekly Review Yet</Text>
+              <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+                Log your meals and weigh-ins during the week to unlock your weekly summary.
+              </Text>
+            </View>
+          ) : (
+            <>
           <View style={styles.kpiGrid}>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG CALORIES</Text>
@@ -182,7 +213,7 @@ export default function WeeklyReportScreen() {
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>AVG STEPS</Text>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{effectiveAvgSteps > 0 ? effectiveAvgSteps.toLocaleString("en-GB") : "—"}</Text>
+              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={[styles.kpiValue, { color: colors.text }]}>{effectiveAvgSteps > 0 ? effectiveAvgSteps.toLocaleString("en-GB") : "-"}</Text>
             </View>
             <View style={[styles.kpiCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text numberOfLines={1} style={[styles.kpiLabel, { color: colors.textMuted }]}>WEIGHT DELTA</Text>
@@ -191,7 +222,16 @@ export default function WeeklyReportScreen() {
           </View>
           <View style={[styles.summaryBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <Text style={[styles.summaryText, { color: colors.textSecondary }]}>{report.days_logged} / 7 days logged</Text>
-            <Text style={[styles.summaryAdherence, { color: colors.primaryText }]}>{report.adherence_pct}% target consistency</Text>
+            {report.days_logged < 3 ? (
+              <Text style={[styles.summaryAdherence, { color: colors.textSecondary }]}>
+                {Math.round((report.adherence_pct / 100) * report.days_logged)} of {report.days_logged} logged{" "}
+                {report.days_logged === 1 ? "day" : "days"} on nutrition target
+              </Text>
+            ) : (
+              <Text style={[styles.summaryAdherence, { color: colors.primaryText }]}>
+                {report.adherence_pct}% nutrition target consistency
+              </Text>
+            )}
           </View>
           {!hasProAccess ? (
             <View style={[styles.lockedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -228,6 +268,8 @@ export default function WeeklyReportScreen() {
               colors={colors}
               isDark={isDark}
             />
+          )}
+            </>
           )}
         </ScrollView>
       )}
@@ -283,11 +325,10 @@ function WeeklyTrendCharts({
       <View style={[styles.chartCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.chartHeaderRow}>
           <Text style={[styles.chartTitle, { color: colors.text }]}>Calorie &amp; Weight Trend</Text>
-          {weightPlot ? (
-            <Text style={[styles.chartMetaTag, { color: colors.primaryText }]}>
-              {weightPlot.first.w.toFixed(1)} kg → {weightPlot.last.w.toFixed(1)} kg
-            </Text>
-          ) : null}
+          <Text style={[styles.chartMetaTag, { color: colors.textMuted }]}>
+            Target {targetCalories.toLocaleString("en-GB")} kcal
+            {weightPlot ? ` · ${weightPlot.first.w.toFixed(1)} -> ${weightPlot.last.w.toFixed(1)} kg` : ""}
+          </Text>
         </View>
         {weightPlot ? (
           <Svg width="100%" height={76} viewBox="0 0 280 76">
@@ -313,11 +354,7 @@ function WeeklyTrendCharts({
             })}
           </View>
           <View pointerEvents="none" style={styles.targetLineOverlay}>
-            <View style={[styles.targetDashedLine, { bottom: `${calTargetBottomPct}%`, borderColor: colors.textMuted }]}>
-              <Text style={[styles.targetTag, { color: colors.textMuted, backgroundColor: colors.card }]}>
-                Target {targetCalories.toLocaleString("en-GB")} kcal
-              </Text>
-            </View>
+            <View style={[styles.targetDashedLine, { bottom: `${calTargetBottomPct}%`, borderColor: colors.textMuted }]} />
           </View>
         </View>
       </View>
@@ -403,6 +440,7 @@ const styles = StyleSheet.create({
   eyebrow: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.8 },
   headerTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18, letterSpacing: -0.2 },
   centerBox: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, gap: 8 },
+  emptyCard: { borderRadius: 20, borderWidth: 1, paddingVertical: 32, paddingHorizontal: 24, alignItems: "center", gap: 8 },
   emptyTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 18 },
   emptySub: { fontFamily: FONT_FAMILY.regular, fontSize: 14, textAlign: "center", lineHeight: 20 },
   scrollBody: { padding: 16, gap: 12 },

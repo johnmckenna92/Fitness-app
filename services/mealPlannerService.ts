@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import { supabase } from "../lib/supabase";
 import { MealType, PlannedMealItem, WeeklyMealPlan } from "../types/database";
 import { getLocalDateString, parseLocalDateString } from "./dailyLogsService";
@@ -10,6 +11,10 @@ export const PLANNER_MEAL_SLOTS: MealType[] = ["Breakfast", "Lunch", "Dinner", "
 
 function getCacheKey(userId: string): string {
   return `${MEAL_PLAN_CACHE_PREFIX}${userId}`;
+}
+
+export function getTodayMonIndex(date: Date = new Date()): number {
+  return (date.getDay() + 6) % 7;
 }
 
 export function getWeekStartDate(date: Date = new Date()): string {
@@ -26,10 +31,10 @@ export function getWeekDays(weekStartDate: string): Array<{
   dateStr: string;
   dayNum: number;
 }> {
-  const start = parseLocalDateString(weekStartDate);
+  const normalisedMonday = getWeekStartDate(parseLocalDateString(weekStartDate));
+  const start = parseLocalDateString(normalisedMonday);
   return WEEKDAY_LABELS.map((shortLabel, dayIndex) => {
-    const d = new Date(start);
-    d.setDate(start.getDate() + dayIndex);
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + dayIndex, 12, 0, 0, 0);
     return {
       dayIndex,
       shortLabel,
@@ -46,6 +51,17 @@ export function formatWeekTitle(weekStartDate: string): string {
     month: "short",
     year: "numeric",
   })}`;
+}
+
+export function normaliseWeekPlanTitle(
+  rawTitle: string | null | undefined,
+  weekStartDate: string
+): string {
+  const trimmed = typeof rawTitle === "string" ? rawTitle.trim() : "";
+  if (!trimmed || /^Week of \d{4}-\d{2}-\d{2}$/i.test(trimmed)) {
+    return formatWeekTitle(weekStartDate);
+  }
+  return trimmed;
 }
 
 async function readLocalPlanMap(userId: string): Promise<Record<string, WeeklyMealPlan>> {
@@ -82,22 +98,37 @@ export async function loadWeeklyMealPlan(
   if (!userId) return fallback;
 
   const localMap = await readLocalPlanMap(userId);
-  const localPlan = localMap[weekStartDate];
+  const rawLocalPlan = localMap[weekStartDate];
+  const localPlan = rawLocalPlan
+    ? {
+        ...rawLocalPlan,
+        title: normaliseWeekPlanTitle(rawLocalPlan.title, weekStartDate),
+      }
+    : undefined;
+
+  if (await getIsDeviceOffline()) {
+    return localPlan || fallback;
+  }
 
   try {
-    const { data, error } = await (supabase as any)
-      .from("meal_plans")
-      .select("*")
-      .eq("user_id", userId)
-      .eq("week_start_date", weekStartDate)
-      .maybeSingle();
+    const { data, error } = await Promise.race([
+      (supabase as any)
+        .from("meal_plans")
+        .select("*")
+        .eq("user_id", userId)
+        .eq("week_start_date", weekStartDate)
+        .maybeSingle(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("meal_plans timeout")), 6000)
+      ),
+    ]);
 
     if (!error && data) {
       const cloudPlan: WeeklyMealPlan = {
         id: data.id,
         user_id: data.user_id,
         week_start_date: data.week_start_date,
-        title: data.title || formatWeekTitle(weekStartDate),
+        title: normaliseWeekPlanTitle(data.title, weekStartDate),
         meals: Array.isArray(data.meals) ? data.meals : [],
         updated_at: data.updated_at,
       };
@@ -254,13 +285,34 @@ export async function fetchSavedWeeklyPlans(
   const templates = await loadSavedWeeklyTemplates(userId);
   let pastWeeks: WeeklyMealPlan[] = [];
 
+  const loadLocalPastWeeks = async () => {
+    const localMap = await readLocalPlanMap(userId);
+    return Object.values(localMap)
+      .filter((p) => p.meals.length > 0 && p.week_start_date !== excludeWeekStart)
+      .map((p) => ({
+        ...p,
+        title: normaliseWeekPlanTitle(p.title, p.week_start_date),
+      }))
+      .sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1));
+  };
+
+  if (await getIsDeviceOffline()) {
+    pastWeeks = await loadLocalPastWeeks();
+    return [...templates, ...pastWeeks];
+  }
+
   try {
-    const { data, error } = await (supabase as any)
-      .from("meal_plans")
-      .select("*")
-      .eq("user_id", userId)
-      .order("week_start_date", { ascending: false })
-      .limit(24);
+    const { data, error } = await Promise.race([
+      (supabase as any)
+        .from("meal_plans")
+        .select("*")
+        .eq("user_id", userId)
+        .order("week_start_date", { ascending: false })
+        .limit(24),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("fetchSavedWeeklyPlans timeout")), 6000)
+      ),
+    ]);
 
     if (!error && Array.isArray(data)) {
       pastWeeks = data
@@ -268,7 +320,7 @@ export async function fetchSavedWeeklyPlans(
           id: row.id,
           user_id: row.user_id,
           week_start_date: row.week_start_date,
-          title: row.title || formatWeekTitle(row.week_start_date),
+          title: normaliseWeekPlanTitle(row.title, row.week_start_date),
           meals: Array.isArray(row.meals) ? row.meals : [],
           updated_at: row.updated_at,
         }))
@@ -276,10 +328,7 @@ export async function fetchSavedWeeklyPlans(
     }
   } catch (err) {
     console.warn("[mealPlannerService] Failed fetching saved weekly plans:", err);
-    const localMap = await readLocalPlanMap(userId);
-    pastWeeks = Object.values(localMap)
-      .filter((p) => p.meals.length > 0 && p.week_start_date !== excludeWeekStart)
-      .sort((a, b) => (a.week_start_date < b.week_start_date ? 1 : -1));
+    pastWeeks = await loadLocalPastWeeks();
   }
 
   return [...templates, ...pastWeeks];

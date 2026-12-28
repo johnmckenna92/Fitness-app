@@ -197,8 +197,12 @@ export default function PersonalDetailsScreen() {
     setSaveError(null);
 
     try {
-      setIsSaving(true);
       const parsedAge = age.trim() ? parseInt(age.trim(), 10) : null;
+      if (parsedAge !== null && (!Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120)) {
+        setSaveError("Enter an age between 18 and 120.");
+        return;
+      }
+      setIsSaving(true);
       const parsedHeight = height.trim() ? parseFloat(height.trim()) : null;
       const parsedWeight = weight.trim() ? parseFloat(weight.trim()) : null;
 

@@ -253,7 +253,7 @@ export default function MonthlyReviewScreen() {
       }
     } catch {
       if (requestSeqRef.current !== seq) return;
-      setLoadError("Unable to load monthly statement right now. Please try again.");
+      setLoadError("Unable to load your monthly review right now. Please try again.");
     } finally {
       if (requestSeqRef.current === seq) {
         setIsLoading(false);
@@ -403,7 +403,7 @@ export default function MonthlyReviewScreen() {
                     {daysLogged} logged days recorded
                   </AppText>
                   <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
-                    Ready in {daysUntilRelease} {dayWord} ({releaseFormatted}). Your full 5-card statement unlocks on the 1st once the month closes.
+                    Ready in {daysUntilRelease} {dayWord} ({releaseFormatted}). Your full 5-card review unlocks on the 1st once the month closes.
                   </AppText>
                   <View style={[styles.countdownPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
                     <Clock size={14} color={colors.primaryText} />
@@ -416,6 +416,8 @@ export default function MonthlyReviewScreen() {
             }
 
             if (reviewStatus === "in_progress_qualifying") {
+              const cannotQualifyThisMonth =
+                daysLogged + Math.max(0, daysUntilRelease) < requiredDays;
               return (
                 <View style={[styles.lockedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
                   <View style={[styles.lockCircle, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
@@ -425,7 +427,9 @@ export default function MonthlyReviewScreen() {
                     {daysLogged} of {requiredDays} logged days recorded
                   </AppText>
                   <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
-                    Log meals on at least {requiredDays} days in {monthLabel} to qualify. Statement ready in {daysUntilRelease} {dayWord} ({releaseFormatted}).
+                    {cannotQualifyThisMonth
+                      ? `Fewer than ${requiredDays - daysLogged} days remain in ${monthLabel}, so this month won't reach ${requiredDays} logged days. Keep logging and your next full completed month will unlock your review automatically on the 1st.`
+                      : `Log meals on at least ${requiredDays} days in ${monthLabel} to qualify. Statement ready in ${daysUntilRelease} ${dayWord} (${releaseFormatted}).`}
                   </AppText>
                   <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                     <View style={[styles.progressFill, { width: `${unlockPct}%`, backgroundColor: colors.primary }]} />
@@ -446,7 +450,7 @@ export default function MonthlyReviewScreen() {
                   {daysLogged} of {requiredDays} logged days recorded in {monthLabel}
                 </AppText>
                 <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
-                  At least {requiredDays} logged days are required in a completed calendar month to unlock your 5-card MacroStack statement.
+                  At least {requiredDays} logged days are required in a completed calendar month to unlock your 5-card MacroStack review.
                 </AppText>
                 <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                   <View style={[styles.progressFill, { width: `${unlockPct}%`, backgroundColor: colors.primary }]} />
@@ -1065,7 +1069,7 @@ export default function MonthlyReviewScreen() {
                     </AppText>
                   </View>
                   <AppText style={[styles.mutedBody, { color: colors.textSecondary }]}>
-                    Export a clean, stats-only statement card. Progress photos are never included.
+                    Export a clean, stats-only review card. Progress photos are never included.
                   </AppText>
                   <TouchableOpacity
                     activeOpacity={0.85}

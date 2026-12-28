@@ -173,39 +173,43 @@ export default function MealSlotsAndTrainingScreen() {
             onToggleDay={toggleTrainingDay}
             disabled={isCoachLocked}
           />
-          <View style={[styles.adaptiveRow, { borderTopColor: colors.borderSubtle, opacity: isCoachLocked ? 0.55 : 1 }]}>
-            <View style={{ flex: 1, marginRight: 12 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <AppText style={[styles.adaptiveTitle, { color: colors.text }]}>Adaptive Training Blueprint</AppText>
-                {!canUseAdaptive && (
-                  <View style={[styles.badge, { backgroundColor: colors.primarySoft }]}>
-                    <AppText style={[styles.badgeText, { color: colors.primaryText }]}>{isActiveTrainerLinked ? "ADD-ON" : "PRO"}</AppText>
+          {(!isActiveTrainerLinked || canUseAdaptive) && (
+            <>
+              <View style={[styles.adaptiveRow, { borderTopColor: colors.borderSubtle, opacity: isCoachLocked ? 0.55 : 1 }]}>
+                <View style={{ flex: 1, marginRight: 12 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <AppText style={[styles.adaptiveTitle, { color: colors.text }]}>Adaptive Training Blueprint</AppText>
+                    {!canUseAdaptive && !isActiveTrainerLinked && (
+                      <View style={[styles.badge, { backgroundColor: colors.primarySoft }]}>
+                        <AppText style={[styles.badgeText, { color: colors.primaryText }]}>PRO</AppText>
+                      </View>
+                    )}
                   </View>
-                )}
+                  <AppText style={[styles.adaptiveSub, { color: colors.textSecondary }]}>
+                    Auto-detect training days from your on-device wearable activity
+                  </AppText>
+                </View>
+                <Switch
+                  value={canUseAdaptive && trainingDayMode === "adaptive"}
+                  onValueChange={handleToggleAdaptiveMode}
+                  disabled={isCoachLocked}
+                  trackColor={{ false: colors.surfaceSubtle, true: colors.primary }}
+                  thumbColor={
+                    canUseAdaptive && trainingDayMode === "adaptive"
+                      ? isDark
+                        ? colors.text
+                        : colors.onPrimary
+                      : colors.textMuted
+                  }
+                />
               </View>
-              <AppText style={[styles.adaptiveSub, { color: colors.textSecondary }]}>
-                Auto-detect training days from your on-device wearable activity
-              </AppText>
-            </View>
-            <Switch
-              value={canUseAdaptive && trainingDayMode === "adaptive"}
-              onValueChange={handleToggleAdaptiveMode}
-              disabled={isCoachLocked}
-              trackColor={{ false: colors.surfaceSubtle, true: colors.primary }}
-              thumbColor={
-                canUseAdaptive && trainingDayMode === "adaptive"
-                  ? isDark
-                    ? colors.text
-                    : colors.onPrimary
-                  : colors.textMuted
-              }
-            />
-          </View>
-          {adaptiveNote ? (
-            <AppText style={[styles.inlineError, { color: colors.textSecondary }]}>
-              {adaptiveNote}
-            </AppText>
-          ) : null}
+              {adaptiveNote ? (
+                <AppText style={[styles.inlineError, { color: colors.textSecondary }]}>
+                  {adaptiveNote}
+                </AppText>
+              ) : null}
+            </>
+          )}
           {!isCoachLocked && (
             <>
               <TouchableOpacity

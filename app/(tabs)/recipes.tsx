@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ScrollView,
   StyleSheet,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -56,8 +57,9 @@ function isStackRecipe(recipe: Recipe): boolean {
 type ViewMode = "catalog" | "saved";
 
 const FILTER_CHIPS = [
+  { id: "my_recipes", label: "My Recipes", group: "mine", value: "my_recipes" },
   { id: "fewest_ingredients", label: "Fewest Ingredients", group: "sort", value: "fewest_ingredients" },
-  { id: "under_30_mins", label: "Under 30 Mins", group: "sort", value: "under_30_mins" },
+  { id: "under_30_mins", label: "Under 30 Mins", group: "time", value: "under_30_mins" },
   { id: "highest_protein", label: "Highest Protein", group: "sort", value: "highest_protein" },
   { id: "chicken", label: "Chicken", group: "protein", value: "chicken" },
   { id: "beef", label: "Beef", group: "protein", value: "beef" },
@@ -101,20 +103,43 @@ export default function RecipesCatalogScreen() {
     mealType: null,
     protein: null,
     sortBy: "recommended",
+    under30Mins: false,
     dietaryPreference: null,
   });
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [myRecipesOnly, setMyRecipesOnly] = useState(false);
+  const [coachPicksOnly, setCoachPicksOnly] = useState(false);
   const catalogPoolRef = useRef<Recipe[]>([]);
 
   // Bookmarks & Saved Stacks State
   const [bookmarkedRecipes, setBookmarkedRecipes] = useState<Recipe[]>([]);
   const [savedStacks, setSavedStacks] = useState<Recipe[]>([]);
 
-  const { profile } = useAuth();
+  const { profile, session } = useAuth();
+  const hasActiveSession = Boolean(session?.access_token);
+  const [prevHasSession, setPrevHasSession] = useState(hasActiveSession);
+  const isMountedRef = useRef(true);
+  const hasSessionRef = useRef(hasActiveSession);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    hasSessionRef.current = hasActiveSession;
+  }, [hasActiveSession]);
   const {
     limits: tierLimits,
     hasProAccess,
+    hasFeature,
+    isActiveTrainerLinked,
     getLimitReachedMessage,
   } = useEntitlements();
+  const hasStackPlannerAccess = hasFeature("flex_stack_builder");
   const { effectiveTargets: dailyTargets } = useDailyBlueprint();
   const dietaryPreferences = profile?.dietary_preferences ?? null;
   const hardExclusions = profile?.hard_exclusions ?? null;
@@ -161,16 +186,28 @@ export default function RecipesCatalogScreen() {
   // Custom Alert State (Zero native OS alerts)
   const [alert, setAlert] = useState({ visible: false, title: "", message: "" });
 
+  if (hasActiveSession !== prevHasSession) {
+    setPrevHasSession(hasActiveSession);
+    if (!hasActiveSession) {
+      if (alert.visible) setAlert({ visible: false, title: "", message: "" });
+      if (catalogError !== null) setCatalogError(null);
+      if (recipes.length > 0) setRecipes([]);
+      if (isLoading) setIsLoading(false);
+    }
+  }
+
   useFocusEffect(
     useCallback(() => {
-      if (!profile?.id) {
+      if (!profile?.id || !hasSessionRef.current) {
         setBookmarkedRecipes([]);
         setSavedStacks([]);
         return;
       }
-      void loadBookmarkedRecipes(profile.id).then(setBookmarkedRecipes);
+      void loadBookmarkedRecipes(profile.id).then((list) => {
+        if (isMountedRef.current && hasSessionRef.current) setBookmarkedRecipes(list);
+      });
       void fetchUserSavedStacks().then((res) => {
-        if (!res.error) setSavedStacks(res.stacks);
+        if (isMountedRef.current && hasSessionRef.current && !res.error) setSavedStacks(res.stacks);
       });
     }, [profile])
   );
@@ -201,23 +238,31 @@ export default function RecipesCatalogScreen() {
   // 1. Hydrate Catalog (24h lazy local cache for instant default feed)
   const loadCatalog = useCallback(
     async (targetPage: number, currentFilters: FilterState, isRefresh = false) => {
+      if (!hasSessionRef.current) {
+        setIsLoading(false);
+        setIsFetchingMore(false);
+        isLoadingRef.current = false;
+        isFetchingMoreRef.current = false;
+        return;
+      }
       const requestId = ++catalogRequestIdRef.current;
       const isReset = targetPage === 0;
       const isDefaultFeed =
         !currentFilters.mealType &&
         !currentFilters.protein &&
         currentFilters.sortBy === "recommended" &&
+        !currentFilters.under30Mins &&
         !currentFilters.dietaryPreference;
 
       if (isReset && !isRefresh && isDefaultFeed && profile?.id) {
         const cached = await getCachedRecipes(profile.id);
-        if (requestId !== catalogRequestIdRef.current) return;
+        if (!isMountedRef.current || !hasSessionRef.current || requestId !== catalogRequestIdRef.current) return;
         if (cached && cached.length > 0) {
           const filteredCached = cached.filter((r) => !isStackRecipe(r));
           catalogPoolRef.current = filteredCached;
           setRecipes(filteredCached);
           setPage(0);
-          setHasMore(filteredCached.length >= 150);
+          setHasMore(filteredCached.length >= 200);
           setCatalogError(null);
           setIsLoading(false);
           isLoadingRef.current = false;
@@ -237,19 +282,20 @@ export default function RecipesCatalogScreen() {
 
       try {
         const prefs = await getUserPreferences(profile?.id);
-        if (requestId !== catalogRequestIdRef.current) return;
+        if (!isMountedRef.current || !hasSessionRef.current || requestId !== catalogRequestIdRef.current) return;
         const sortOptions = buildSortOptions(prefs, currentFilters.dietaryPreference || null);
 
         const result = await fetchRecipesCatalog({
           mealType: currentFilters.mealType,
           protein: currentFilters.protein,
           sortBy: currentFilters.sortBy,
+          under30Mins: Boolean(currentFilters.under30Mins),
           page: targetPage,
-          pageSize: 150,
+          pageSize: 200,
           sortOptions,
         });
 
-        if (requestId !== catalogRequestIdRef.current) return;
+        if (!isMountedRef.current || !hasSessionRef.current || requestId !== catalogRequestIdRef.current) return;
 
         if (result.error) {
           setCatalogError(result.error);
@@ -326,14 +372,19 @@ export default function RecipesCatalogScreen() {
     }
   }, [loadCatalog, filters]);
 
-  // Debounced catalog refresh on filter changes (prevents network flooding)
+  // Debounced catalog refresh on filter changes (prevents network flooding & sign-out race)
   useEffect(() => {
+    if (!hasActiveSession) {
+      catalogRequestIdRef.current += 1;
+      isLoadingRef.current = false;
+      return;
+    }
     const handler = setTimeout(() => {
       setPage(0);
       void loadCatalog(0, filters);
     }, 250);
     return () => clearTimeout(handler);
-  }, [filters, loadCatalog]);
+  }, [filters, loadCatalog, hasActiveSession]);
 
   const handleEndReached = useCallback(() => {
     if (isFetchingMoreRef.current || isLoadingRef.current || !hasMore) {
@@ -369,6 +420,18 @@ export default function RecipesCatalogScreen() {
   const [plannerTargetRecipe, setPlannerTargetRecipe] = useState<Recipe | null>(null);
 
   const handleAddToProtocol = (recipe: Recipe) => {
+    if (isStackRecipe(recipe) && !hasStackPlannerAccess) {
+      if (isActiveTrainerLinked) {
+        setAlert({
+          visible: true,
+          title: "Tool Unavailable",
+          message: "This tool is not currently enabled on your account.",
+        });
+      } else {
+        router.push({ pathname: "/subscription", params: { feature: "stack_planner" } } as any);
+      }
+      return;
+    }
     setPlannerTargetRecipe(recipe);
   };
 
@@ -432,6 +495,33 @@ export default function RecipesCatalogScreen() {
     }
   };
 
+  const hasCoachPicks = useMemo(
+    () => isActiveTrainerLinked && recipes.some((r) => Boolean(r.is_coach_curated)),
+    [isActiveTrainerLinked, recipes]
+  );
+
+  const displayedCatalogRecipes = useMemo(() => {
+    let list = recipes;
+    if (coachPicksOnly && isActiveTrainerLinked) {
+      list = list.filter((r) => Boolean(r.is_coach_curated));
+    }
+    if (myRecipesOnly) {
+      list = list.filter(
+        (r) => r.source === "user_custom" || (profile?.id && r.user_id === profile.id)
+      );
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter((r) => {
+        const titleMatch = String(r.title || r.name || "").toLowerCase().includes(q);
+        if (titleMatch) return true;
+        const ings = Array.isArray(r.ingredients) ? r.ingredients : [];
+        return ings.some((ing) => String(ing).toLowerCase().includes(q));
+      });
+    }
+    return list;
+  }, [recipes, coachPicksOnly, isActiveTrainerLinked, myRecipesOnly, searchQuery, profile]);
+
   const isRateLimited =
     catalogError === "429 Too Many Requests" ||
     catalogError?.includes("429") ||
@@ -470,25 +560,70 @@ export default function RecipesCatalogScreen() {
             <Ionicons name="shield-checkmark-outline" size={16} color={colors.primary} />
           </TouchableOpacity>
 
+          {mode === "catalog" && (
+            <TouchableOpacity
+              style={[
+                s.btn,
+                {
+                  backgroundColor: searchOpen || searchQuery.length > 0 ? colors.primarySoft : colors.surfaceSubtle,
+                  borderColor: searchOpen || searchQuery.length > 0 ? colors.primaryBorder : colors.cardBorder,
+                  width: 34,
+                  height: 34,
+                  alignItems: "center",
+                  justifyContent: "center",
+                },
+              ]}
+              onPress={() => setSearchOpen((prev) => !prev)}
+              accessibilityLabel="Search Recipes"
+              accessibilityRole="button"
+            >
+              <Ionicons name="search-outline" size={16} color={colors.primaryText} />
+            </TouchableOpacity>
+          )}
+
           <TouchableOpacity
             style={[s.btn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10 }]}
             onPress={() => setIsImportMenuOpen(true)}
             accessibilityLabel="Import Recipe"
             accessibilityRole="button"
           >
-            <Ionicons name="add" size={16} color={colors.primary} />
             <AppText style={{ fontSize: 11, fontWeight: "800", color: colors.text }}>Import</AppText>
           </TouchableOpacity>
 
-          {mode === "catalog" && (
-            <TouchableOpacity
-              style={[s.btn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
-              onPress={() => setIsFilterOpen(true)}
-              accessibilityLabel="Filter Recipes"
-            >
-              <Ionicons name="filter-outline" size={16} color={colors.primary} />
-            </TouchableOpacity>
-          )}
+          {mode === "catalog" && (() => {
+            const activeFilterCount =
+              (filters.mealType ? 1 : 0) +
+              (filters.protein ? 1 : 0) +
+              (filters.under30Mins ? 1 : 0) +
+              (filters.sortBy !== "recommended" ? 1 : 0);
+            return (
+              <TouchableOpacity
+                style={[
+                  s.btn,
+                  {
+                    backgroundColor: activeFilterCount > 0 ? colors.primarySoft : colors.surfaceSubtle,
+                    borderColor: activeFilterCount > 0 ? colors.primaryBorder : colors.cardBorder,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 4,
+                    paddingHorizontal: activeFilterCount > 0 ? 10 : 0,
+                    width: activeFilterCount > 0 ? undefined : 34,
+                    height: 34,
+                  },
+                ]}
+                onPress={() => setIsFilterOpen(true)}
+                accessibilityLabel="Filter Recipes"
+              >
+                <Ionicons name="filter-outline" size={16} color={colors.primaryText} />
+                {activeFilterCount > 0 ? (
+                  <AppText style={{ fontSize: 11, fontWeight: "800", color: colors.primaryText, fontVariant: ["tabular-nums"] }}>
+                    {activeFilterCount}
+                  </AppText>
+                ) : null}
+              </TouchableOpacity>
+            );
+          })()}
         </View>
         <ProfileAvatarButton />
       </View>
@@ -529,20 +664,15 @@ export default function RecipesCatalogScreen() {
             {
               backgroundColor: colors.surface,
               borderBottomColor: colors.borderSubtle,
-              paddingVertical: 8,
+              paddingVertical: 7,
             },
           ]}
         >
           <View style={s.tasteCtaLeft}>
-            <Ionicons name="layers-outline" size={16} color={colors.primaryText} />
-            <View style={{ flex: 1 }}>
-              <AppText style={[s.tasteCtaTitle, { color: colors.text }]} numberOfLines={1}>
-                Build Your Stack
-              </AppText>
-              <AppText style={[s.tasteCtaSub, { color: colors.textSecondary }]} numberOfLines={1}>
-                Customise burgers, bowls &amp; flatbreads to fit your macros
-              </AppText>
-            </View>
+            <Ionicons name="layers-outline" size={15} color={colors.primaryText} />
+            <AppText style={[s.tasteCtaTitle, { color: colors.text, flex: 1 }]} numberOfLines={1}>
+              Build Your Stack
+            </AppText>
           </View>
           <View style={[s.tasteCtaPill, { backgroundColor: colors.primary }]}>
             <AppText style={[s.tasteCtaPillText, { color: colors.onPrimary }]}>Build</AppText>
@@ -554,72 +684,135 @@ export default function RecipesCatalogScreen() {
       {(mode === "catalog" || mode === "saved") && (
         <>
           {mode === "catalog" && (
-            <View style={[s.chipBarContainer, { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle }]}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={s.chipScrollContent}
-              >
-                {FILTER_CHIPS.map((chip) => {
-                  const isActive =
-                    chip.group === "protein"
-                      ? filters.protein === chip.value
-                      : chip.group === "mealType"
-                      ? filters.mealType === chip.value
-                      : filters.sortBy === chip.value;
-
-                  return (
+            <>
+              {(searchOpen || searchQuery.length > 0) && (
+                <View style={[s.searchBarWrap, { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle }]}>
+                  <View style={[s.searchInputBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>
+                    <Ionicons name="search-outline" size={16} color={colors.textMuted} />
+                    <TextInput
+                      value={searchQuery}
+                      onChangeText={setSearchQuery}
+                      placeholder="Search recipes or ingredients..."
+                      placeholderTextColor={colors.textMuted}
+                      maxLength={80}
+                      returnKeyType="search"
+                      autoFocus={searchOpen}
+                      style={[s.searchInputField, { color: colors.text }]}
+                    />
+                    {searchQuery.length > 0 && (
+                      <TouchableOpacity
+                        onPress={() => setSearchQuery("")}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityLabel="Clear search"
+                      >
+                        <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </View>
+              )}
+              <View style={[s.chipBarContainer, { backgroundColor: colors.surface, borderBottomColor: colors.borderSubtle }]}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={s.chipScrollContent}
+                >
+                  {(hasCoachPicks || coachPicksOnly) && (
                     <TouchableOpacity
-                      key={chip.id}
+                      key="coach_picks"
                       style={[
                         s.filterChip,
                         { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                        isActive && { backgroundColor: colors.primary, borderColor: colors.primary },
+                        coachPicksOnly && { backgroundColor: colors.primary, borderColor: colors.primary },
                       ]}
                       activeOpacity={0.7}
-                      onPress={() => {
-                        if (chip.group === "protein") {
-                          setFilters((prev) => ({
-                            ...prev,
-                            protein: prev.protein === chip.value ? null : chip.value,
-                          }));
-                        } else if (chip.group === "mealType") {
-                          setFilters((prev) => ({
-                            ...prev,
-                            mealType: prev.mealType === chip.value ? null : chip.value,
-                          }));
-                        } else {
-                          setFilters((prev) => ({
-                            ...prev,
-                            sortBy: prev.sortBy === chip.value ? "recommended" : (chip.value as FilterState["sortBy"]),
-                          }));
-                        }
-                      }}
+                      onPress={() => setCoachPicksOnly((prev) => !prev)}
                     >
                       <AppText
                         style={[
                           s.filterChipText,
                           { color: colors.textSecondary },
-                          isActive && { color: activeAccentTextColor, fontWeight: "800" },
+                          coachPicksOnly && { color: activeAccentTextColor, fontWeight: "800" },
                         ]}
                       >
-                        {chip.label}
+                        Coach Picks
                       </AppText>
                     </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
+                  )}
+                  {FILTER_CHIPS.map((chip) => {
+                    const isActive =
+                      chip.group === "mine"
+                        ? myRecipesOnly
+                        : chip.group === "protein"
+                        ? filters.protein === chip.value
+                        : chip.group === "mealType"
+                        ? filters.mealType === chip.value
+                        : chip.group === "time"
+                        ? Boolean(filters.under30Mins)
+                        : filters.sortBy === chip.value;
+
+                    return (
+                      <TouchableOpacity
+                        key={chip.id}
+                        style={[
+                          s.filterChip,
+                          { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                          isActive && { backgroundColor: colors.primary, borderColor: colors.primary },
+                        ]}
+                        activeOpacity={0.7}
+                        onPress={() => {
+                          if (chip.group === "mine") {
+                            setMyRecipesOnly((prev) => !prev);
+                          } else if (chip.group === "protein") {
+                            setFilters((prev) => ({
+                              ...prev,
+                              protein: prev.protein === chip.value ? null : chip.value,
+                            }));
+                          } else if (chip.group === "mealType") {
+                            setFilters((prev) => ({
+                              ...prev,
+                              mealType: prev.mealType === chip.value ? null : chip.value,
+                            }));
+                          } else if (chip.group === "time") {
+                            setFilters((prev) => ({
+                              ...prev,
+                              under30Mins: !prev.under30Mins,
+                            }));
+                          } else {
+                            setFilters((prev) => ({
+                              ...prev,
+                              sortBy: prev.sortBy === chip.value ? "recommended" : (chip.value as FilterState["sortBy"]),
+                            }));
+                          }
+                        }}
+                      >
+                        <AppText
+                          style={[
+                            s.filterChipText,
+                            { color: colors.textSecondary },
+                            isActive && { color: activeAccentTextColor, fontWeight: "800" },
+                          ]}
+                        >
+                          {chip.label}
+                        </AppText>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            </>
           )}
 
           {isLoading && mode === "catalog" ? (
             <RecipeCatalogSkeleton count={8} />
           ) : (
             <RecipeCatalog
-              recipes={mode === "saved" ? savedCombinedRecipes : recipes}
+              recipes={mode === "saved" ? savedCombinedRecipes : displayedCatalogRecipes}
               onAddToProtocol={handleAddToProtocol}
               bookmarkedIds={bookmarkedIds}
               onToggleBookmark={handleToggleBookmark}
+              hasStackPlannerAccess={hasStackPlannerAccess}
+              isActiveTrainerLinked={isActiveTrainerLinked}
               onEndReached={mode === "saved" ? undefined : handleEndReached}
               isFetchingMore={mode === "catalog" && isFetchingMore}
               refreshing={mode === "catalog" && isRefreshing}
@@ -655,7 +848,7 @@ export default function RecipesCatalogScreen() {
         onClose={() => setIsFilterOpen(false)}
         onApply={(f) => setFilters(f)}
         onReset={() =>
-          setFilters({ mealType: null, protein: null, sortBy: "recommended", dietaryPreference: null })
+          setFilters({ mealType: null, protein: null, sortBy: "recommended", under30Mins: false, dietaryPreference: null })
         }
         getMatchingCount={(candidate) => {
           const pool = catalogPoolRef.current.length > 0 ? catalogPoolRef.current : recipes;
@@ -693,37 +886,41 @@ export default function RecipesCatalogScreen() {
             style={[s.importOptionRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
             onPress={() => {
               setIsImportMenuOpen(false);
-              router.push("/recipe/import-url" as any);
+              router.push("/recipe/create" as any);
             }}
             activeOpacity={0.7}
           >
-            <Ionicons name="globe-outline" size={20} color={colors.primary} />
+            <Ionicons name="create-outline" size={20} color={colors.primary} />
             <View style={{ flex: 1 }}>
-              <AppText style={[s.importOptionTitle, { color: colors.text }]}>Extract from Web URL</AppText>
+              <AppText style={[s.importOptionTitle, { color: colors.text }]}>Create Recipe</AppText>
               <AppText style={[s.importOptionSub, { color: colors.textSecondary }]}>
-                Paste any recipe URL to extract ingredients, macros & instructions.
+                {isActiveTrainerLinked && !hasFeature("smart_label_scanner")
+                  ? "Build from UK foods or barcode scan."
+                  : "Build from UK foods, barcode scan, or voice dictation."}
               </AppText>
             </View>
             <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[s.importOptionRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
-            onPress={() => {
-              setIsImportMenuOpen(false);
-              router.push("/recipe/import-ocr" as any);
-            }}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="camera-outline" size={20} color={colors.primary} />
-            <View style={{ flex: 1 }}>
-              <AppText style={[s.importOptionTitle, { color: colors.text }]}>Scan Recipe Image / Label</AppText>
-              <AppText style={[s.importOptionSub, { color: colors.textSecondary }]}>
-                Snap photos of cookbook pages, printouts, or packaging.
-              </AppText>
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-          </TouchableOpacity>
+          {(!isActiveTrainerLinked || hasFeature("smart_label_scanner")) && (
+            <TouchableOpacity
+              style={[s.importOptionRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
+              onPress={() => {
+                setIsImportMenuOpen(false);
+                router.push("/recipe/import-ocr" as any);
+              }}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="camera-outline" size={20} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <AppText style={[s.importOptionTitle, { color: colors.text }]}>Smart Recipe Scanner</AppText>
+                <AppText style={[s.importOptionSub, { color: colors.textSecondary }]}>
+                  Scan nutrition labels, handwritten notes, or meal summaries.
+                </AppText>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          )}
         </View>
       </BottomSheetModal>
 
@@ -823,85 +1020,34 @@ const s = StyleSheet.create({
     gap: 6,
     minWidth: 78,
   },
-  modeBtnActive: {},
   modeText: { fontSize: 11, fontWeight: "800" },
-  modeTextActive: { color: "#0a0a0a" },
   btn: {
     padding: 8,
     borderRadius: 8,
     borderWidth: 1,
   },
-  swipeContainer: { flex: 1 },
-  prefBar: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    backgroundColor: "#171717",
-    borderBottomWidth: 1,
-    borderBottomColor: "#262626",
-  },
-  prefInfo: { flexDirection: "row", alignItems: "center", gap: 6 },
-  prefText: { fontSize: 11, fontWeight: "700", color: "#cbd5e1" },
-  undoBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  undoBtnText: { fontSize: 11, fontWeight: "700" },
-  refreshBtn: { padding: 4 },
-  deckArea: { flex: 1, position: "relative" },
-  emptyDeck: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 32,
-  },
-  emptyIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    borderWidth: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 16,
-  },
-  emptyDeckTitle: {
-    fontSize: 18,
-    fontWeight: "800",
-    color: "#f8fafc",
-    marginBottom: 8,
-  },
-  emptyDeckSub: {
-    fontSize: 13,
-    color: "#94a3b8",
-    textAlign: "center",
-    lineHeight: 18,
-    marginBottom: 20,
-  },
-  reloadDeckBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 10,
-    gap: 6,
-  },
-  reloadDeckText: {
-    color: "#0a0a0a",
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 0.5,
-  },
   chipBarContainer: {
     borderBottomWidth: 1,
-    borderBottomColor: "#262626",
-    backgroundColor: "#0a0a0a",
+  },
+  searchBarWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+  },
+  searchInputBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 40,
+  },
+  searchInputField: {
+    flex: 1,
+    fontSize: 13.5,
+    paddingVertical: 0,
   },
   chipScrollContent: {
     paddingHorizontal: 16,
@@ -913,125 +1059,13 @@ const s = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
-    backgroundColor: "#171717",
     borderWidth: 1,
-    borderColor: "#262626",
   },
-  filterChipActive: {},
   filterChipText: {
     fontSize: 11,
     fontWeight: "700",
-    color: "#94a3b8",
     letterSpacing: 0.2,
   },
-  filterChipTextActive: {
-    color: "#0a0a0a",
-  },
-  pills: {
-    flexDirection: "row",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    gap: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: "#262626",
-  },
-  pill: {
-    borderWidth: 1,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  pText: { fontSize: 9, fontWeight: "700" },
-  list: { padding: 8, paddingBottom: 30 },
-  quotaBadge: {
-    backgroundColor: "#171717",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-    borderWidth: 1,
-  },
-  quotaText: {
-    color: "#cbd5e1",
-    fontSize: 10,
-    fontWeight: "700",
-  },
-  paywallContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 28,
-  },
-  paywallIconCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    borderWidth: 1.5,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 20,
-  },
-  paywallTitle: {
-    fontSize: 22,
-    fontWeight: "900",
-    color: "#f8fafc",
-    marginBottom: 10,
-    letterSpacing: -0.4,
-    textAlign: "center",
-  },
-  paywallSub: {
-    fontSize: 14,
-    color: "#94a3b8",
-    textAlign: "center",
-    lineHeight: 21,
-    marginBottom: 28,
-    maxWidth: 320,
-  },
-  paywallActions: {
-    width: "100%",
-    maxWidth: 340,
-    gap: 12,
-  },
-  upgradeProBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 14,
-    paddingHorizontal: 18,
-    borderRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  btnContentRow: {
-    flexDirection: "column",
-    alignItems: "flex-start",
-  },
-  upgradeProBtnText: {
-    color: "#0a0a0a",
-    fontSize: 15,
-    fontWeight: "800",
-    letterSpacing: -0.2,
-  },
-  btnSubText: {
-    color: "#1e1b4b",
-    fontSize: 11,
-    fontWeight: "700",
-    marginTop: 2,
-  },
-  viewPlansBtn: {
-    paddingVertical: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 4,
-  },
-  viewPlansText: {
-    fontSize: 12,
-    fontWeight: "700",
-    textDecorationLine: "underline",
-  },
-  footerLoading: { paddingVertical: 16, alignItems: "center" },
-  footerText: { fontSize: 11, fontWeight: "600" },
   tasteCtaBar: {
     flexDirection: "row",
     alignItems: "center",

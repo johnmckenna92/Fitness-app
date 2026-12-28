@@ -88,6 +88,120 @@ export function enforceHttps(url: unknown): string | null {
   return trimmed;
 }
 
+const SAFE_STORAGE_PATH_RE = /^[a-zA-Z0-9._/-]+$/;
+
+export function extractOwnedRecipeStoragePath(
+  value: unknown,
+  userId: string
+): string | null {
+  if (typeof value !== "string" || !userId) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  let candidate: string | null = null;
+  if (trimmed.startsWith("storage://pt-notes/")) {
+    candidate = trimmed.slice("storage://pt-notes/".length).split("?")[0];
+  } else {
+    const publicMarker = "/storage/v1/object/public/pt-notes/";
+    const idx = trimmed.indexOf(publicMarker);
+    if (idx !== -1) {
+      candidate = trimmed.slice(idx + publicMarker.length).split("?")[0];
+    }
+  }
+
+  if (!candidate) return null;
+  if (
+    candidate.startsWith("/") ||
+    candidate.includes("..") ||
+    !SAFE_STORAGE_PATH_RE.test(candidate) ||
+    !candidate.startsWith(`${userId}/recipes/`)
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
+export function normalizeStoredRecipeImageValue(
+  value: unknown,
+  userId: string
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("/storage/v1/object/sign/")) {
+    return null;
+  }
+  const ownedPath = extractOwnedRecipeStoragePath(trimmed, userId);
+  if (ownedPath) {
+    return `storage://pt-notes/${ownedPath}`;
+  }
+  // Reject local device URIs (file://, content://) or non-HTTPS URLs
+  if (!trimmed.toLowerCase().startsWith("https://")) {
+    return null;
+  }
+  return enforceHttps(trimmed);
+}
+
+export async function signPrivateRecipeImages<T extends Record<string, any>>(
+  supabase: SupabaseClient,
+  recipes: T[],
+  userId: string | null
+): Promise<T[]> {
+  if (!userId || !Array.isArray(recipes) || recipes.length === 0) {
+    return recipes;
+  }
+
+  const pathsToSign = new Set<string>();
+  for (const r of recipes) {
+    if (!r || r.user_id !== userId) continue;
+    const mainPath = extractOwnedRecipeStoragePath(r.image_url, userId);
+    if (mainPath) pathsToSign.add(mainPath);
+    if (Array.isArray(r.images)) {
+      for (const img of r.images) {
+        const imgPath = extractOwnedRecipeStoragePath(img, userId);
+        if (imgPath) pathsToSign.add(imgPath);
+      }
+    }
+  }
+
+  if (pathsToSign.size === 0) return recipes;
+
+  const uniquePaths = Array.from(pathsToSign);
+  const signedMap = new Map<string, string>();
+  const { data: signedRows, error: signErr } = await supabase.storage
+    .from("pt-notes")
+    .createSignedUrls(uniquePaths, 3600);
+
+  if (!signErr && Array.isArray(signedRows)) {
+    for (let i = 0; i < uniquePaths.length; i++) {
+      const signedUrl = signedRows[i]?.signedUrl;
+      if (typeof signedUrl === "string" && signedUrl.startsWith("https://")) {
+        signedMap.set(uniquePaths[i], signedUrl);
+      }
+    }
+  }
+
+  return recipes.map((r) => {
+    if (!r || r.user_id !== userId) return r;
+    const mainPath = extractOwnedRecipeStoragePath(r.image_url, userId);
+    const signedMain = mainPath ? signedMap.get(mainPath) ?? null : r.image_url;
+    const signedImages = Array.isArray(r.images)
+      ? r.images
+          .map((img: unknown) => {
+            const p = extractOwnedRecipeStoragePath(img, userId);
+            return p ? signedMap.get(p) ?? null : img;
+          })
+          .filter(Boolean)
+      : r.images;
+
+    return {
+      ...r,
+      image_url: signedMain,
+      images: signedImages,
+    };
+  });
+}
+
 export function parseStringArray(val: unknown): string[] {
   if (Array.isArray(val)) {
     return val.map((v) => String(v).trim()).filter(Boolean);
@@ -582,7 +696,7 @@ Deno.serve(async (req: Request) => {
 
     if (!supabaseUrl || !supabaseKey) {
       return new Response(
-        JSON.stringify({ error: "Missing Supabase environment variables." }),
+        JSON.stringify({ error: "Server configuration incomplete." }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -674,11 +788,12 @@ Deno.serve(async (req: Request) => {
         body,
         curatedLists
       );
+      const signedCatalog = await signPrivateRecipeImages(supabase, curatedRecipes, userId);
       return new Response(
         JSON.stringify({
-          data: curatedRecipes,
-          recipes: curatedRecipes,
-          count: curatedRecipes.length,
+          data: signedCatalog,
+          recipes: signedCatalog,
+          count: signedCatalog.length,
           curated_fallback_applied: curatedFallbackApplied,
         }),
         {
@@ -709,7 +824,11 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const mappedStacks = (stackRows ?? []).map(mapLocalRecipeToUnified);
+      const mappedStacks = await signPrivateRecipeImages(
+        supabase,
+        (stackRows ?? []).map(mapLocalRecipeToUnified),
+        userId
+      );
       return new Response(
         JSON.stringify({
           recipes: mappedStacks,
@@ -740,13 +859,16 @@ Deno.serve(async (req: Request) => {
         if (isActiveTrainerLinked) {
           const { data: licenseRow } = await supabase
             .from("trainer_licenses")
-            .select("add_ons")
+            .select("add_ons, expires_at")
             .eq("trainer_id", banProfile!.trainer_id)
             .eq("is_active", true)
             .maybeSingle();
-          const addOns = Array.isArray(licenseRow?.add_ons)
-            ? licenseRow.add_ons.map((a: unknown) => String(a))
-            : [];
+          const notExpired =
+            !licenseRow?.expires_at || new Date(licenseRow.expires_at).getTime() > Date.now();
+          const addOns =
+            notExpired && Array.isArray(licenseRow?.add_ons)
+              ? licenseRow.add_ons.map((a: unknown) => String(a))
+              : [];
           const smartKitchenKeys = [
             "smart_kitchen",
             "smart_label_scanner",
@@ -755,8 +877,20 @@ Deno.serve(async (req: Request) => {
             "cooking_mode",
             "ai_meal_planner",
             "grocery_analytics",
+            "flex_stack_builder",
           ];
-          hasUnlimitedStacks = smartKitchenKeys.some((k) => addOns.includes(k));
+          const trainerOwnsSmartKitchen = smartKitchenKeys.some((k) => addOns.includes(k));
+          if (trainerOwnsSmartKitchen) {
+            const { data: suiteAccess } = await supabase
+              .from("trainer_client_suite_access")
+              .select("enabled")
+              .eq("trainer_id", banProfile!.trainer_id)
+              .eq("client_id", userId)
+              .eq("suite_key", "smart_kitchen")
+              .eq("enabled", true)
+              .maybeSingle();
+            hasUnlimitedStacks = Boolean(suiteAccess?.enabled);
+          }
         } else {
           const tier = String(banProfile?.subscription_tier || "free").toLowerCase();
           const expiresAtMs = banProfile?.subscription_expires_at
@@ -800,8 +934,7 @@ Deno.serve(async (req: Request) => {
               return new Response(
                 JSON.stringify({
                   code: "STACK_LIMIT_COACH_LOCKED",
-                  error:
-                    "Your current coaching plan includes 1 saved Stack. Contact your coach in Coach Hub to unlock unlimited Stacks.",
+                  error: "Your account currently includes 1 saved Stack.",
                 }),
                 { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
               );
@@ -845,11 +978,15 @@ Deno.serve(async (req: Request) => {
         fiber: Math.round(Number(r.fiber) || 0),
         sugar: Math.round(Number(r.sugar) || 0),
         servings: Math.max(1, Number(r.servings) || 1),
-        image_url: enforceHttps(r.image_url ?? null),
+        image_url: normalizeStoredRecipeImageValue(r.image_url ?? null, userId),
         images: Array.isArray(r.images)
-          ? r.images.map((img: unknown) => enforceHttps(img)).filter(Boolean)
+          ? r.images
+              .map((img: unknown) => normalizeStoredRecipeImageValue(img, userId))
+              .filter(Boolean)
           : [],
-        has_valid_image: Boolean(r.has_valid_image ?? r.image_url),
+        has_valid_image: Boolean(
+          r.has_valid_image ?? normalizeStoredRecipeImageValue(r.image_url ?? null, userId)
+        ),
       };
 
       const { data: created, error: createErr } = await supabase
@@ -866,8 +1003,9 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const [signedCreated] = await signPrivateRecipeImages(supabase, [created], userId);
       return new Response(
-        JSON.stringify({ data: created, recipe: created }),
+        JSON.stringify({ data: signedCreated, recipe: signedCreated }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -890,7 +1028,7 @@ Deno.serve(async (req: Request) => {
       // Verify ownership before applying updates
       const { data: existingRecipe, error: lookupErr } = await supabase
         .from("recipes")
-        .select("id, user_id")
+        .select("id, user_id, image_url")
         .eq("id", numericId)
         .maybeSingle();
 
@@ -929,8 +1067,16 @@ Deno.serve(async (req: Request) => {
       if (Array.isArray(u.tags)) safeUpdates.tags = parseStringArray(u.tags);
       if (Array.isArray(u.meal_types)) safeUpdates.meal_types = parseStringArray(u.meal_types);
       if (Array.isArray(u.allergens)) safeUpdates.allergens = parseStringArray(u.allergens);
-      if (typeof u.image_url === "string" && u.image_url.trim()) {
-        const safeImageUrl = enforceHttps(u.image_url.trim());
+      if (u.image_url === null) {
+        const oldPath = extractOwnedRecipeStoragePath(existingRecipe.image_url, userId);
+        if (oldPath) {
+          await supabase.storage.from("pt-notes").remove([oldPath]).catch(() => {});
+        }
+        safeUpdates.image_url = null;
+        safeUpdates.images = [];
+        safeUpdates.has_valid_image = false;
+      } else if (typeof u.image_url === "string" && u.image_url.trim()) {
+        const safeImageUrl = normalizeStoredRecipeImageValue(u.image_url.trim(), userId);
         if (safeImageUrl) {
           safeUpdates.image_url = safeImageUrl;
           safeUpdates.images = [safeImageUrl];
@@ -954,8 +1100,16 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      if (safeUpdates.image_url && existingRecipe.image_url !== safeUpdates.image_url) {
+        const oldPath = extractOwnedRecipeStoragePath(existingRecipe.image_url, userId);
+        if (oldPath) {
+          await supabase.storage.from("pt-notes").remove([oldPath]).catch(() => {});
+        }
+      }
+
+      const [signedUpdated] = await signPrivateRecipeImages(supabase, [updated], userId);
       return new Response(
-        JSON.stringify({ data: updated, recipe: updated }),
+        JSON.stringify({ data: signedUpdated, recipe: signedUpdated }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -973,6 +1127,34 @@ Deno.serve(async (req: Request) => {
           JSON.stringify({ error: "Invalid recipe ID" }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
+      }
+
+      const { data: existingToDelete, error: lookupErr } = await supabase
+        .from("recipes")
+        .select("id, image_url")
+        .eq("id", numericId)
+        .eq("user_id", userId)
+        .eq("source", "user_custom")
+        .maybeSingle();
+
+      if (lookupErr) {
+        console.error("[get-recipes] delete_recipe lookup error:", lookupErr.message);
+        return new Response(
+          JSON.stringify({ error: "Could not delete recipe right now." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (!existingToDelete) {
+        return new Response(
+          JSON.stringify({ error: "Recipe not found." }),
+          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const storagePath = extractOwnedRecipeStoragePath(existingToDelete.image_url, userId);
+      if (storagePath) {
+        await supabase.storage.from("pt-notes").remove([storagePath]).catch(() => {});
       }
 
       const { data: deletedRows, error: deleteErr } = await supabase
@@ -1024,8 +1206,9 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const [signedRecipe] = await signPrivateRecipeImages(supabase, [recipe], userId);
       return new Response(
-        JSON.stringify({ data: recipe, recipe }),
+        JSON.stringify({ data: signedRecipe, recipe: signedRecipe }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -1061,11 +1244,13 @@ Deno.serve(async (req: Request) => {
         ? seedDeckOrder(combined, userId).slice(0, Math.min(Math.max(body.limit ?? 30, 1), 150))
         : shuffleArray(combined);
 
+    const signedMerged = await signPrivateRecipeImages(supabase, mergedRecipes, userId);
+
     return new Response(
       JSON.stringify({
-        data: mergedRecipes,
-        recipes: mergedRecipes,
-        count: mergedRecipes.length,
+        data: signedMerged,
+        recipes: signedMerged,
+        count: signedMerged.length,
       }),
       {
         status: 200,

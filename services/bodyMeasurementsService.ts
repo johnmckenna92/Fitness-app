@@ -1,3 +1,4 @@
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import { supabase } from "../lib/supabase";
 import {
   BodyMeasurement,
@@ -110,14 +111,24 @@ export async function fetchBodyMeasurements(
 ): Promise<BodyMeasurement[]> {
   if (!userId) return [];
 
+  if (await getIsDeviceOffline()) {
+    const cached = await getOfflineReadCache<BodyMeasurement[]>(userId, "body_measurements");
+    return cached ?? [];
+  }
+
   try {
-    const { data, error } = await (supabase as any)
-      .from("body_measurements")
-      .select("*")
-      .eq("user_id", userId)
-      .order("measured_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(limit);
+    const { data, error } = await Promise.race([
+      (supabase as any)
+        .from("body_measurements")
+        .select("*")
+        .eq("user_id", userId)
+        .order("measured_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(limit),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("body_measurements timeout")), 6000)
+      ),
+    ]);
 
     if (error) {
       throw error;
@@ -132,7 +143,7 @@ export async function fetchBodyMeasurements(
         userId,
         "body_measurements"
       );
-      if (cached) return cached;
+      return cached ?? [];
     }
     throw err;
   }
@@ -261,18 +272,44 @@ export async function fetchActiveMeasurementRequests(
 ): Promise<CoachMeasurementRequest[]> {
   if (!userId) return [];
 
-  const { data, error } = await (supabase as any)
-    .from("coach_measurement_requests")
-    .select("*")
-    .eq("client_id", userId)
-    .eq("status", "active")
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    throw error;
+  if (await getIsDeviceOffline()) {
+    const cached = await getOfflineReadCache<CoachMeasurementRequest[]>(
+      userId,
+      "coach_measurement_requests"
+    );
+    return cached ?? [];
   }
 
-  return (data ?? []) as CoachMeasurementRequest[];
+  try {
+    const { data, error } = await Promise.race([
+      (supabase as any)
+        .from("coach_measurement_requests")
+        .select("*")
+        .eq("client_id", userId)
+        .eq("status", "active")
+        .order("created_at", { ascending: false }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("coach_measurement_requests timeout")), 6000)
+      ),
+    ]);
+
+    if (error) {
+      throw error;
+    }
+
+    const rows = (data ?? []) as CoachMeasurementRequest[];
+    void setOfflineReadCache(userId, "coach_measurement_requests", rows);
+    return rows;
+  } catch (err) {
+    if (isNetworkOrTimeoutError(err)) {
+      const cached = await getOfflineReadCache<CoachMeasurementRequest[]>(
+        userId,
+        "coach_measurement_requests"
+      );
+      return cached ?? [];
+    }
+    throw err;
+  }
 }
 
 export async function dismissMeasurementRequest(requestId: string): Promise<boolean> {

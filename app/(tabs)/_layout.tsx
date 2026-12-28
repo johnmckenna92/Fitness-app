@@ -4,8 +4,8 @@ import React from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
+import { TrainerPortalHoldingView } from "../../components/trainer/TrainerPortalHoldingView";
 import { ActiveWorkoutBar } from "../../components/training/ActiveWorkoutBar";
-import { AppText } from "../../components/ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
@@ -56,6 +56,12 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab }: ExpoTabBar
     return true;
   });
   const focusedRouteKey = state.routes[state.index]?.key;
+  const focusedTabBarStyle = focusedRouteKey
+    ? (descriptors[focusedRouteKey]?.options?.tabBarStyle as { display?: string } | undefined)
+    : undefined;
+  if (focusedTabBarStyle?.display === "none") {
+    return null;
+  }
 
   const createPressHandlers = (
     routeKey: string,
@@ -191,57 +197,11 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab }: ExpoTabBar
 
 export default function TabLayout() {
   const { colors } = useTheme();
-  const { role, signOut } = useAuth();
+  const { role } = useAuth();
 
   // Mobile Dashboard Access Gate: strictly client-only (trainers use the web)
   if (role === "trainer") {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: colors.background,
-          justifyContent: "center",
-          alignItems: "center",
-          padding: 24,
-        }}
-      >
-        <AppText
-          style={{
-            fontSize: 20,
-            fontFamily: FONT_FAMILY.bold,
-            color: colors.text,
-            textAlign: "center",
-            marginBottom: 12,
-          }}
-        >
-          Trainer Web Portal Access
-        </AppText>
-        <AppText
-          style={{
-            fontSize: 14,
-            color: colors.textSecondary,
-            textAlign: "center",
-            lineHeight: 20,
-            marginBottom: 24,
-          }}
-        >
-          Trainers must access the MacroStack Web Admin Dashboard to manage clients and programmes. The mobile dashboard is reserved for client accounts.
-        </AppText>
-        <TouchableOpacity
-          onPress={() => signOut()}
-          style={{
-            backgroundColor: colors.primary,
-            paddingVertical: 12,
-            paddingHorizontal: 24,
-            borderRadius: 12,
-          }}
-        >
-          <AppText style={{ color: colors.onPrimary, fontFamily: FONT_FAMILY.bold }}>
-            Sign Out
-          </AppText>
-        </TouchableOpacity>
-      </View>
-    );
+    return <TrainerPortalHoldingView />;
   }
 
   return (

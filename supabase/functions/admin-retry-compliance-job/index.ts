@@ -54,7 +54,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Unauthorised: Invalid session token" }, 401);
     }
 
-    if (Deno.env.get("REQUIRE_ADMIN_MFA") === "true") {
+    if (Deno.env.get("REQUIRE_ADMIN_MFA") !== "false") {
       const claims = decodeJwtPayload(token);
       if (claims?.aal !== "aal2") {
         return jsonResponse(
@@ -62,6 +62,8 @@ Deno.serve(async (req: Request) => {
           403
         );
       }
+    } else {
+      console.warn("[admin-retry-compliance-job] REQUIRE_ADMIN_MFA is explicitly set to 'false'; AAL2 enforcement disabled.");
     }
 
     const { data: callerProfile, error: profileErr } = await adminDb

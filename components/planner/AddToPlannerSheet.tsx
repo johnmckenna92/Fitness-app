@@ -11,14 +11,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
-import { WEEKDAY_LABELS } from "../../services/mealPlannerService";
+import { getTodayMonIndex, getWeekDays, getWeekStartDate } from "../../services/mealPlannerService";
 import {
   capitalizeBaseCategory,
   DEFAULT_USER_MEAL_SLOTS,
 } from "../../services/mealSlotsService";
 import { useAppStore } from "../../store/useAppStore";
 import { MealType, Recipe, UserMealSlot } from "../../types/database";
-import { getMacrosPerServing } from "../../utils/formatters";
+import { formatUkInt, getMacrosPerServing } from "../../utils/formatters";
 import { BottomSheetModal } from "../BottomSheetModal";
 import { AppText as Text } from "../ui/AppText";
 
@@ -98,7 +98,8 @@ export function AddToPlannerSheet({
   const { profile } = useAuth();
   const userMealSlots = useAppStore((s) => s.userMealSlots);
   const loadUserMealSlots = useAppStore((s) => s.loadUserMealSlots);
-  const todayMonIndex = (new Date().getDay() + 6) % 7;
+  const todayMonIndex = getTodayMonIndex();
+  const weekDays = useMemo(() => getWeekDays(getWeekStartDate()), []);
 
   const activeSlots = useMemo<UserMealSlot[]>(() => {
     const filtered = userMealSlots
@@ -190,7 +191,7 @@ export function AddToPlannerSheet({
             <Text style={[styles.eyebrow, { color: colors.primaryText }]}>
               WEEKLY MEAL PLANNER
             </Text>
-            <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+            <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
               {recipe?.title || "Add Recipe"}
             </Text>
           </View>
@@ -204,12 +205,12 @@ export function AddToPlannerSheet({
             DAYS OF WEEK ({selectedDays.length} SELECTED)
           </Text>
           <View style={styles.dayRow}>
-            {WEEKDAY_LABELS.map((label, idx) => {
-              const active = selectedDays.includes(idx);
+            {weekDays.map((d) => {
+              const active = selectedDays.includes(d.dayIndex);
               return (
                 <TouchableOpacity
-                  key={label}
-                  onPress={() => toggleDay(idx)}
+                  key={d.dateStr}
+                  onPress={() => toggleDay(d.dayIndex)}
                   activeOpacity={0.8}
                   style={[
                     styles.dayChip,
@@ -220,7 +221,15 @@ export function AddToPlannerSheet({
                   ]}
                 >
                   <Text style={[styles.dayChipText, { color: active ? ctaTextColor : colors.text }]}>
-                    {label}
+                    {d.shortLabel}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.dayChipNum,
+                      { color: active ? ctaTextColor : colors.textSecondary },
+                    ]}
+                  >
+                    {d.dayNum}
                   </Text>
                 </TouchableOpacity>
               );
@@ -256,8 +265,8 @@ export function AddToPlannerSheet({
 
         <View style={styles.section}>
           <Text style={[styles.label, { color: colors.textSecondary }]}>
-            SERVINGS · {Math.round(macros.calories * servings)} KCAL ·{" "}
-            {Math.round(macros.protein * servings)}G PROTEIN
+            SERVINGS · {formatUkInt(macros.calories * servings)} KCAL ·{" "}
+            {formatUkInt(macros.protein * servings)}G PROTEIN
           </Text>
           <View style={styles.slotRow}>
             {SERVING_PRESETS.map((preset) => {
@@ -325,8 +334,9 @@ const styles = StyleSheet.create({
   section: { gap: 8 },
   label: { fontFamily: FONT_FAMILY.extrabold, fontSize: 11, letterSpacing: 0.6 },
   dayRow: { flexDirection: "row", gap: 6 },
-  dayChip: { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  dayChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
+  dayChip: { flex: 1, minHeight: 46, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center", paddingVertical: 4, gap: 1 },
+  dayChipText: { fontFamily: FONT_FAMILY.bold, fontSize: 11 },
+  dayChipNum: { fontFamily: FONT_FAMILY.semibold, fontSize: 10, fontVariant: ["tabular-nums"] },
   slotRow: { flexDirection: "row", gap: 8 },
   slotWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   slotPill: { minHeight: 40, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },

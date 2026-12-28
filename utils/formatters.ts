@@ -112,6 +112,13 @@ export function getMacrosPerServing(recipe?: {
 }
 
 /**
+ * Format an integer using UK thousands grouping (e.g. 2007 -> "2,007").
+ */
+export function formatUkInt(value?: number | null): string {
+  return Math.round(Number(value) || 0).toLocaleString("en-GB");
+}
+
+/**
  * Format numeric metric amounts cleanly by stripping trailing decimal zeros (e.g. "237.000" -> "237").
  */
 export function formatMetricAmount(value?: string | number | null): string {

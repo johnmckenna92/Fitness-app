@@ -129,7 +129,9 @@ export default function WidgetRenderer() {
       if (w.type === "MeetCoachWidget" || w.type === "NotesFromCoachWidget") {
         return isActiveTrainerLinked;
       }
-      if (w.type === "CookingModeBanner") return true;
+      if (w.type === "CookingModeBanner") {
+        return isActiveTrainerLinked ? hasFeature("cooking_mode") : true;
+      }
       if (w.requiredAddon === "bespoke_tile_editor") return true;
       if (w.requiredAddon) {
         const mappedFeature = ADDON_ALIAS_MAP[w.requiredAddon];

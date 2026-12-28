@@ -31,6 +31,8 @@ import { AppText } from "../components/ui/AppText";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { PendingSyncPill } from "../components/ui/PendingSyncPill";
+import { OfflineNoticeBanner } from "../components/ui/OfflineNoticeBanner";
+import { useNetworkStatus } from "../hooks/useNetworkStatus";
 import {
   BODY_MAP_FIGURE_PREFIX,
   BodyMapFigure,
@@ -89,6 +91,7 @@ export default function BodyMeasurementsScreen() {
   const { requestId } = useLocalSearchParams<{ requestId?: string }>();
   const { profile, session } = useAuth();
   const { colors } = useTheme();
+  const { isOffline } = useNetworkStatus();
   const userId = session?.user?.id || profile?.id || "";
 
   const defaultFigureFromProfile: BodyMapFigure =
@@ -622,7 +625,7 @@ export default function BodyMeasurementsScreen() {
                 style={styles.addNoteToggle}
               >
                 <AppText style={[styles.addNoteToggleText, { color: colors.primaryText }]}>
-                  + Add note
+                  Add note
                 </AppText>
               </TouchableOpacity>
             )}
@@ -744,7 +747,7 @@ export default function BodyMeasurementsScreen() {
                     ]}
                   >
                     <AppText style={[styles.nextDueBtnText, { color: colors.textSecondary }]}>
-                      Next Zone: {MEASUREMENT_SITE_MAP[nextSingleSite]?.label || nextSingleSite}
+                      Next Site: {MEASUREMENT_SITE_MAP[nextSingleSite]?.label || nextSingleSite}
                     </AppText>
                   </TouchableOpacity>
                 )}
@@ -789,6 +792,17 @@ export default function BodyMeasurementsScreen() {
           contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 28 }]}
           showsVerticalScrollIndicator={false}
         >
+          {isOffline && (
+            <OfflineNoticeBanner
+              title="You're offline"
+              message={
+                measurements.length > 0
+                  ? "Showing saved measurements. New entries will sync automatically when you're back online."
+                  : "You can still log measurements offline. They'll sync automatically when you reconnect."
+              }
+            />
+          )}
+          <PendingSyncPill userId={userId} />
           <View style={[styles.summaryBar, { backgroundColor: colors.card, borderColor: requestProgress ? colors.primaryBorder : colors.cardBorder }]}>
             <View style={styles.summaryBarTop}>
               <View style={styles.summaryBarLeft}>
@@ -800,7 +814,7 @@ export default function BodyMeasurementsScreen() {
                 <AppText style={[styles.summaryBarText, { color: colors.text }]} numberOfLines={1}>
                   {requestProgress
                     ? `${requestProgress.completedCount}/${requestProgress.totalCount} ${CADENCE_LABELS[requestProgress.request.cadence].toLowerCase()} check-in logged`
-                    : `${progressSummary.trackedCount}/11 zones tracked`}
+                    : `${progressSummary.trackedCount}/11 sites tracked`}
                   {progressSummary.latest
                     ? ` · ${progressSummary.siteLabel} ${formatMeasurementValue(progressSummary.latest.value_cm, unit)}`
                     : ""}

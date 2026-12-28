@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   RefreshControl,
   ScrollView,
@@ -18,13 +18,18 @@ import {
   ExerciseVisualModal,
   type ExerciseVisualPreviewTarget,
 } from "../../components/training/ExerciseVisualModal";
+import { LogCardioClassModal } from "../../components/training/LogCardioClassModal";
 import { TrainingSkeleton } from "../../components/training/TrainingSkeleton";
 import { WorkoutShareModal } from "../../components/training/WorkoutShareModal";
 import { AppText } from "../../components/ui/AppText";
 import { ProfileAvatarButton } from "../../components/ui/ProfileAvatarButton";
 import { PendingSyncPill } from "../../components/ui/PendingSyncPill";
-import { CONDITIONING_PRESETS, type ConditioningPreset } from "../../constants/conditioningPresets";
-import { flushOfflineQueue } from "../../services/offlineSyncEngine";
+import { OfflineNoticeBanner } from "../../components/ui/OfflineNoticeBanner";
+import { getIsDeviceOffline, useNetworkStatus } from "../../hooks/useNetworkStatus";
+import {
+  flushOfflineQueue,
+  subscribeOfflineQueueChanges,
+} from "../../services/offlineSyncEngine";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useAuth } from "../../ctx/AuthContext";
@@ -34,23 +39,42 @@ import { getWorkoutsRange, toLocalHealthDateKey } from "../../services/localHeal
 import {
   type ActiveWorkoutDraft,
   getActiveWorkoutDraft,
-  queueCompletedWorkoutSession,
+  getLocalCompletedWorkouts,
 } from "../../services/localWorkoutStore";
-import { generateClientMutationId, getUkTodayIsoDate } from "../../services/offlineStore";
+import { getUkTodayIsoDate } from "../../services/offlineStore";
 import { getUnreadCount } from "../../services/notificationService";
 import {
   deleteStandaloneRoutine,
   deleteWorkoutSession,
   fetchAccessibleExercisesForMobile,
   fetchUserTrainingOverview,
+  fetchWorkoutSessionsPage,
   isValidExternalFormUrl,
   saveStandaloneRoutine,
+  type SessionHistoryFilter,
   type StandaloneDayInput,
   type UserTrainingOverview,
 } from "../../services/trainingService";
 import { useAppStore } from "../../store/useAppStore";
-import type { Exercise, HydratedWorkoutProgramme } from "../../types/training";
+import type { Exercise, HydratedWorkoutProgramme, WorkoutSessionSummary } from "../../types/training";
 import { setIsIntentionalBackground } from "../_layout";
+
+function formatProgrammeExercisePrescription(item: {
+  target_sets: number;
+  rep_range_min: number;
+  rep_range_max: number;
+  rest_seconds: number;
+  exercise?: { equipment?: string | null } | null;
+}): string {
+  if (item.exercise?.equipment === "cardio" && item.rep_range_min === item.rep_range_max) {
+    const mins = `${item.rep_range_min} min`;
+    if (item.target_sets > 1) {
+      return `${item.target_sets} × ${mins} · ${item.rest_seconds}s rest`;
+    }
+    return mins;
+  }
+  return `${item.target_sets}×${item.rep_range_min}–${item.rep_range_max} · ${item.rest_seconds}s`;
+}
 
 function formatUkSessionDate(isoDate: string): string {
   if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || "—";
@@ -71,6 +95,7 @@ export default function TrainingHubScreen() {
   const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { colors } = useTheme();
+  const { isOffline } = useNetworkStatus();
   const { isActiveTrainerLinked, hasProAccess } = useEntitlements();
 
   const userId = profile?.id;
@@ -105,22 +130,21 @@ export default function TrainingHubScreen() {
   } | null>(null);
   const [deletingSession, setDeletingSession] = useState(false);
   const [wearableWorkouts, setWearableWorkouts] = useState<
-    { id: string; title: string; date: string; durationMins: number; activeKcal: number | null }[]
+    { id: string; title: string; date: string; durationMins: number; activeKcal: number | null; source: "health_connect" | "manual" }[]
   >([]);
+
+  // Recent Sessions filter & pagination state
+  const [sessionFilter, setSessionFilter] = useState<SessionHistoryFilter | "wearable">("all");
+  const [extraAllCloudSessions, setExtraAllCloudSessions] = useState<WorkoutSessionSummary[]>([]);
+  const [hasMoreAllCloud, setHasMoreAllCloud] = useState(false);
+  const [filteredCloudSessions, setFilteredCloudSessions] = useState<WorkoutSessionSummary[]>([]);
+  const [hasMoreFilteredCloud, setHasMoreFilteredCloud] = useState(false);
+  const [loadingFilterPage, setLoadingFilterPage] = useState(false);
+  const [loadingMoreSessions, setLoadingMoreSessions] = useState(false);
+  const [wearablePageLimit, setWearablePageLimit] = useState(10);
 
   // Class & Conditioning modal state
   const [classModalOpen, setClassModalOpen] = useState(false);
-  const [classTitle, setClassTitle] = useState(CONDITIONING_PRESETS[0].title);
-  const [classType, setClassType] = useState<"class_conditioning" | "cardio">(
-    CONDITIONING_PRESETS[0].sessionType
-  );
-  const [classDurationMins, setClassDurationMins] = useState(
-    String(CONDITIONING_PRESETS[0].defaultMinutes)
-  );
-  const [classKcal, setClassKcal] = useState("");
-  const [classRpe, setClassRpe] = useState("");
-  const [classNotes, setClassNotes] = useState("");
-  const [savingClass, setSavingClass] = useState(false);
   const [shareSession, setShareSession] = useState<{
     title: string;
     dateLabel: string;
@@ -156,20 +180,21 @@ export default function TrainingHubScreen() {
         fetchUserTrainingOverview(userId, isActiveTrainerLinked),
         getUnreadCount(userId).catch(() => 0),
         getActiveWorkoutDraft(userId).catch(() => null),
-        getWorkoutsRange(userId, 30).catch(() => []),
+        getWorkoutsRange(userId, 90).catch(() => []),
       ]);
       setOverview(res);
+      setExtraAllCloudSessions([]);
+      setHasMoreAllCloud(Boolean(res.hasMoreSessions));
       setActiveDraft(draftRes);
       setWearableWorkouts(
-        hcWorkouts
-          .filter((w) => w.source === "health_connect")
-          .map((w) => ({
-            id: w.id,
-            title: w.title,
-            date: toLocalHealthDateKey(w.start_time),
-            durationMins: w.duration_minutes,
-            activeKcal: w.active_kcal,
-          }))
+        hcWorkouts.map((w) => ({
+          id: w.id,
+          title: w.title,
+          date: toLocalHealthDateKey(w.start_time),
+          durationMins: w.duration_minutes,
+          activeKcal: w.active_kcal,
+          source: w.source,
+        }))
       );
       useAppStore.getState().setUnreadNotificationCount(unread);
     } catch {
@@ -185,6 +210,36 @@ export default function TrainingHubScreen() {
       void loadData();
     }, [loadData])
   );
+
+  // Reconcile pending sync status in React state as soon as flushOfflineQueue finishes
+  useEffect(() => {
+    if (!userId) return;
+    const unsub = subscribeOfflineQueueChanges(() => {
+      void getLocalCompletedWorkouts(userId).then((localRows) => {
+        const localByOfflineId = new Map<string, WorkoutSessionSummary>();
+        for (const r of localRows) {
+          if (r.client_offline_id) localByOfflineId.set(r.client_offline_id, r);
+          if (r.id) localByOfflineId.set(r.id, r);
+        }
+        const reconcile = (list: WorkoutSessionSummary[]) =>
+          list.map((s) => {
+            if (!s.is_pending_sync) return s;
+            const match =
+              (s.client_offline_id ? localByOfflineId.get(s.client_offline_id) : undefined) ||
+              localByOfflineId.get(s.id);
+            if (match && !match.is_pending_sync) {
+              return { ...s, id: match.id, is_pending_sync: false };
+            }
+            return s;
+          });
+        setOverview((prev) =>
+          prev ? { ...prev, recentSessions: reconcile(prev.recentSessions) } : prev
+        );
+        setFilteredCloudSessions((prev) => reconcile(prev));
+      });
+    });
+    return unsub;
+  }, [userId]);
 
   const activeProgramme: HydratedWorkoutProgramme | null = isActiveTrainerLinked
     ? overview?.activeCoachProgramme || overview?.standaloneProgrammes?.[0] || null
@@ -286,55 +341,94 @@ export default function TrainingHubScreen() {
     return ex.name.toLowerCase().includes(q) || ex.primary_muscle.toLowerCase().includes(q);
   });
 
-  const handleSaveClassSession = async () => {
-    if (!userId || !classTitle.trim() || savingClass) return;
-    const mins = Math.max(1, Math.min(480, Math.round(Number(classDurationMins) || 45)));
-    const kcalVal = classKcal.trim()
-      ? Math.max(0, Math.min(5000, Math.round(Number(classKcal) || 0)))
-      : null;
-    const rpeVal = classRpe.trim()
-      ? Math.max(1, Math.min(10, Math.round(Number(classRpe) * 10) / 10))
-      : null;
+  const handleSelectSessionFilter = async (
+    nextFilter: SessionHistoryFilter | "wearable"
+  ) => {
+    setSessionFilter(nextFilter);
+    if (nextFilter === "wearable") {
+      setWearablePageLimit(10);
+      return;
+    }
+    if (nextFilter === "all" || !userId) return;
+    if (await getIsDeviceOffline()) return;
 
-    setSavingClass(true);
+    setLoadingFilterPage(true);
     try {
-      const nowIso = new Date().toISOString();
-      const startedIso = new Date(Date.now() - mins * 60_000).toISOString();
-      await queueCompletedWorkoutSession({
+      const { sessions, hasMore } = await fetchWorkoutSessionsPage({
         userId,
-        session: {
-          client_offline_id: generateClientMutationId(),
-          programme_id: null,
-          programme_day_id: null,
-          trainer_id: isActiveTrainerLinked ? profile?.trainer_id ?? null : null,
-          title: classTitle.trim().slice(0, 60),
-          session_type: classType,
-          status: "completed",
-          started_at: startedIso,
-          completed_at: nowIso,
-          session_date: getUkTodayIsoDate(),
-          duration_seconds: mins * 60,
-          estimated_kcal: kcalVal,
-          rpe: rpeVal,
-          notes: classNotes.trim() ? classNotes.trim().slice(0, 500) : null,
-        },
-        sets: [],
+        offset: 0,
+        limit: 10,
+        filter: nextFilter,
       });
-      setClassModalOpen(false);
-      setClassKcal("");
-      setClassRpe("");
-      setClassNotes("");
-      triggerSaveTick();
-      await loadData();
+      setFilteredCloudSessions(sessions);
+      setHasMoreFilteredCloud(hasMore);
     } catch {
-      setErrorMsg("Could not log class session.");
+      // Offline / transient error falls back gracefully to local cache filtering
     } finally {
-      setSavingClass(false);
+      setLoadingFilterPage(false);
+    }
+  };
+
+  const allCloudCount = useMemo(() => {
+    const base = (overview?.recentSessions ?? []).filter((s) => !s.is_pending_sync);
+    const seen = new Set(base.map((s) => s.id));
+    let count = base.length;
+    for (const s of extraAllCloudSessions) {
+      if (!seen.has(s.id)) {
+        seen.add(s.id);
+        count += 1;
+      }
+    }
+    return count;
+  }, [overview?.recentSessions, extraAllCloudSessions]);
+
+  const handleLoadMoreSessions = async () => {
+    if (!userId || loadingMoreSessions) return;
+    if (sessionFilter === "wearable") {
+      setWearablePageLimit((prev) => prev + 10);
+      return;
+    }
+    if (await getIsDeviceOffline()) return;
+
+    setLoadingMoreSessions(true);
+    try {
+      if (sessionFilter === "all") {
+        const { sessions, hasMore } = await fetchWorkoutSessionsPage({
+          userId,
+          offset: allCloudCount,
+          limit: 10,
+          filter: "all",
+        });
+        setExtraAllCloudSessions((prev) => {
+          const existingIds = new Set([
+            ...(overview?.recentSessions ?? []).map((x) => x.id),
+            ...prev.map((x) => x.id),
+          ]);
+          return [...prev, ...sessions.filter((x) => !existingIds.has(x.id))];
+        });
+        setHasMoreAllCloud(hasMore);
+      } else {
+        const { sessions, hasMore } = await fetchWorkoutSessionsPage({
+          userId,
+          offset: filteredCloudSessions.length,
+          limit: 10,
+          filter: sessionFilter,
+        });
+        setFilteredCloudSessions((prev) => {
+          const existingIds = new Set(prev.map((x) => x.id));
+          return [...prev, ...sessions.filter((x) => !existingIds.has(x.id))];
+        });
+        setHasMoreFilteredCloud(hasMore);
+      }
+    } catch {
+      // Keep current list on transient error
+    } finally {
+      setLoadingMoreSessions(false);
     }
   };
 
   const unifiedRecentSessions = useMemo(() => {
-    const cloudAndLocal = (overview?.recentSessions ?? []).map((s) => ({
+    const mapSummary = (s: WorkoutSessionSummary) => ({
       id: s.id,
       clientOfflineId: s.client_offline_id ?? null,
       title: s.title,
@@ -345,40 +439,113 @@ export default function TrainingHubScreen() {
       rpe: s.rpe ?? null,
       isPendingSync: Boolean(s.is_pending_sync),
       isWearable: false,
+      localSource: null as "health_connect" | "manual" | null,
       setsCount: s.sets_count ?? 0,
       workingSetsCount: s.working_sets_count ?? s.sets_count ?? 0,
       totalVolumeKg: s.total_volume_kg ?? 0,
       pbCount: s.pb_count ?? 0,
       exercisesCount: s.exercises_count ?? 0,
-    }));
+    });
+
+    const mapWearable = (w: {
+      id: string;
+      title: string;
+      date: string;
+      durationMins: number;
+      activeKcal: number | null;
+      source: "health_connect" | "manual";
+    }) => ({
+      id: w.id,
+      clientOfflineId: null,
+      title: w.title,
+      date: w.date,
+      sessionType: w.source === "manual" ? "local_manual" : "wearable",
+      durationMinutes: w.durationMins,
+      estimatedKcal: w.activeKcal,
+      rpe: null,
+      isPendingSync: false,
+      isWearable: true,
+      localSource: w.source,
+      setsCount: 0,
+      workingSetsCount: 0,
+      totalVolumeKg: 0,
+      pbCount: 0,
+      exercisesCount: 0,
+    });
+
+    if (sessionFilter === "wearable") {
+      return wearableWorkouts
+        .map(mapWearable)
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, wearablePageLimit);
+    }
+
+    if (sessionFilter === "strength" || sessionFilter === "cardio_classes") {
+      const matchesFilter = (s: WorkoutSessionSummary) => {
+        const st = s.session_type || "resistance";
+        return sessionFilter === "strength"
+          ? st === "resistance"
+          : st === "cardio" || st === "class_conditioning";
+      };
+
+      const pendingFromOverview = (overview?.recentSessions ?? []).filter(
+        (s) => s.is_pending_sync && matchesFilter(s)
+      );
+      const baseCloud =
+        filteredCloudSessions.length > 0
+          ? filteredCloudSessions
+          : (overview?.recentSessions ?? []).filter(
+              (s) => !s.is_pending_sync && matchesFilter(s)
+            );
+
+      const seenIds = new Set<string>();
+      const seenOfflineIds = new Set<string>();
+      const combined: ReturnType<typeof mapSummary>[] = [];
+
+      for (const s of [...pendingFromOverview, ...baseCloud]) {
+        if (seenIds.has(s.id)) continue;
+        if (s.client_offline_id && seenOfflineIds.has(s.client_offline_id)) continue;
+        seenIds.add(s.id);
+        if (s.client_offline_id) seenOfflineIds.add(s.client_offline_id);
+        combined.push(mapSummary(s));
+      }
+
+      return combined.sort((a, b) => b.date.localeCompare(a.date));
+    }
+
+    const seenIds = new Set<string>();
+    const seenOfflineIds = new Set<string>();
+    const cloudAndLocal: ReturnType<typeof mapSummary>[] = [];
+    for (const s of [...(overview?.recentSessions ?? []), ...extraAllCloudSessions]) {
+      if (seenIds.has(s.id)) continue;
+      if (s.client_offline_id && seenOfflineIds.has(s.client_offline_id)) continue;
+      seenIds.add(s.id);
+      if (s.client_offline_id) seenOfflineIds.add(s.client_offline_id);
+      cloudAndLocal.push(mapSummary(s));
+    }
 
     const existingKeys = new Set(
       cloudAndLocal.map((s) => `${s.date}:${s.title.toLowerCase().slice(0, 12)}`)
     );
     const hcFiltered = wearableWorkouts
       .filter((w) => !existingKeys.has(`${w.date}:${w.title.toLowerCase().slice(0, 12)}`))
-      .map((w) => ({
-        id: w.id,
-        clientOfflineId: null,
-        title: w.title,
-        date: w.date,
-        sessionType: "wearable",
-        durationMinutes: w.durationMins,
-        estimatedKcal: w.activeKcal,
-        rpe: null,
-        isPendingSync: false,
-        isWearable: true,
-        setsCount: 0,
-        workingSetsCount: 0,
-        totalVolumeKg: 0,
-        pbCount: 0,
-        exercisesCount: 0,
-      }));
+      .map(mapWearable);
 
-    return [...cloudAndLocal, ...hcFiltered]
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .slice(0, 12);
-  }, [overview?.recentSessions, wearableWorkouts]);
+    return [...cloudAndLocal, ...hcFiltered].sort((a, b) => b.date.localeCompare(a.date));
+  }, [
+    sessionFilter,
+    overview?.recentSessions,
+    extraAllCloudSessions,
+    filteredCloudSessions,
+    wearableWorkouts,
+    wearablePageLimit,
+  ]);
+
+  const showLoadMoreSessions = useMemo(() => {
+    if (sessionFilter === "wearable") return wearableWorkouts.length > wearablePageLimit;
+    if (sessionFilter === "all") return hasMoreAllCloud;
+    return hasMoreFilteredCloud;
+  }, [sessionFilter, wearableWorkouts.length, wearablePageLimit, hasMoreAllCloud, hasMoreFilteredCloud]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, backgroundColor: colors.background }]}>
@@ -400,14 +567,28 @@ export default function TrainingHubScreen() {
             refreshing={refreshing}
             onRefresh={() => {
               setRefreshing(true);
-              if (userId) void flushOfflineQueue(userId);
-              void loadData();
+              void (async () => {
+                if (userId) {
+                  await flushOfflineQueue(userId);
+                }
+                await loadData();
+              })();
             }}
             tintColor={colors.primary}
           />
         }
       >
         <PendingSyncPill userId={userId} />
+        {isOffline && (
+          <OfflineNoticeBanner
+            title="You're offline"
+            message={
+              activeProgramme || (overview?.recentSessions?.length ?? 0) > 0
+                ? "Showing your saved programmes and sessions. Completed workouts will sync automatically when you reconnect."
+                : "No cached training programme yet. Connect to load your programme, or log a workout offline."
+            }
+          />
+        )}
         {activeDraft ? (
           <TouchableOpacity
             activeOpacity={0.85}
@@ -563,7 +744,7 @@ export default function TrainingHubScreen() {
                               {item.exercise?.name || "Exercise"}
                             </AppText>
                             <AppText style={[styles.exerciseMeta, { color: colors.primaryText, fontVariant: ["tabular-nums"] }]}>
-                              {item.target_sets}×{item.rep_range_min}–{item.rep_range_max} · {item.rest_seconds}s
+                              {formatProgrammeExercisePrescription(item)}
                             </AppText>
                           </View>
                           {hasExtra ? (
@@ -615,9 +796,9 @@ export default function TrainingHubScreen() {
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <View style={{ flex: 1 }}>
-              <AppText style={[styles.sectionTitle, { color: colors.text }]}>Classes &amp; Conditioning</AppText>
+              <AppText style={[styles.sectionTitle, { color: colors.text }]}>Cardio &amp; Classes</AppText>
               <AppText style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>
-                Log studio classes, circuits, or cardio sessions.
+                Log runs, cycling, studio classes, or conditioning.
               </AppText>
             </View>
             <TouchableOpacity
@@ -626,12 +807,12 @@ export default function TrainingHubScreen() {
               style={[styles.secondaryBtn, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
             >
               <AppText style={{ fontSize: 12, fontFamily: FONT_FAMILY.bold, color: colors.primaryText }}>
-                + Log Class
+                Log Activity
               </AppText>
             </TouchableOpacity>
           </View>
         </View>
-        {!isActiveTrainerLinked && (
+        {!isActiveTrainerLinked && standaloneCount > 0 && (
           <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
               <View style={{ flex: 1 }}>
@@ -648,7 +829,7 @@ export default function TrainingHubScreen() {
                 style={[styles.secondaryBtn, { borderColor: colors.primary, backgroundColor: colors.primarySoft }]}
               >
                 <AppText style={{ fontSize: 12, fontFamily: FONT_FAMILY.bold, color: colors.primaryText }}>
-                  {canCreateStandaloneRoutine ? "+ New Routine" : "Unlock Unlimited"}
+                  {canCreateStandaloneRoutine ? "New Routine" : "Unlock Unlimited"}
                 </AppText>
               </TouchableOpacity>
             </View>
@@ -691,16 +872,67 @@ export default function TrainingHubScreen() {
         )}
 
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <AppText style={[styles.sectionTitle, { color: colors.text, marginBottom: 8 }]}>Recent Sessions</AppText>
-          {unifiedRecentSessions.length === 0 ? (
+          <AppText style={[styles.sectionTitle, { color: colors.text, marginBottom: 10 }]}>Recent Sessions</AppText>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6, marginBottom: 12 }}
+          >
+            {(
+              [
+                { key: "all", label: "All" },
+                { key: "strength", label: "Strength" },
+                { key: "cardio_classes", label: "Cardio & Classes" },
+                { key: "wearable", label: "Wearable" },
+              ] as const
+            ).map((f) => {
+              const active = sessionFilter === f.key;
+              return (
+                <TouchableOpacity
+                  key={f.key}
+                  activeOpacity={0.8}
+                  onPress={() => void handleSelectSessionFilter(f.key)}
+                  style={[
+                    styles.dayChip,
+                    {
+                      backgroundColor: active ? colors.primary : colors.surfaceSubtle,
+                      borderColor: active ? colors.primary : colors.borderSubtle,
+                    },
+                  ]}
+                >
+                  <AppText
+                    style={[
+                      styles.dayChipText,
+                      { color: active ? colors.onPrimary : colors.text },
+                    ]}
+                  >
+                    {f.label}
+                  </AppText>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+          {loadingFilterPage ? (
+            <AppText style={{ fontSize: 13, color: colors.textSecondary, paddingVertical: 8 }}>
+              Loading sessions...
+            </AppText>
+          ) : unifiedRecentSessions.length === 0 ? (
             <AppText style={{ fontSize: 13, color: colors.textSecondary }}>
-              Completed workouts will appear here once you log your first session.
+              {sessionFilter === "strength"
+                ? "No strength sessions logged yet."
+                : sessionFilter === "cardio_classes"
+                ? "No cardio or class sessions logged yet."
+                : sessionFilter === "wearable"
+                ? "No Health Connect workouts synced on this device yet."
+                : "Completed workouts will appear here once you log your first session."}
             </AppText>
           ) : (
             <View style={{ gap: 8 }}>
               {unifiedRecentSessions.map((sess) => {
                 const typeBadge = sess.isWearable
-                  ? "Wearable Sync"
+                  ? sess.localSource === "manual"
+                    ? "Local Log"
+                    : "Wearable · On-device"
                   : sess.sessionType === "class_conditioning"
                   ? "Class"
                   : sess.sessionType === "cardio"
@@ -758,17 +990,50 @@ export default function TrainingHubScreen() {
                   </TouchableOpacity>
                 );
               })}
+              {showLoadMoreSessions ? (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  disabled={loadingMoreSessions}
+                  onPress={() => void handleLoadMoreSessions()}
+                  style={[
+                    styles.secondaryBtn,
+                    {
+                      borderColor: colors.borderSubtle,
+                      backgroundColor: colors.surfaceSubtle,
+                      alignItems: "center",
+                      marginTop: 4,
+                    },
+                  ]}
+                >
+                  <AppText style={{ fontSize: 12.5, fontFamily: FONT_FAMILY.bold, color: colors.text }}>
+                    {loadingMoreSessions ? "Loading..." : "Show more"}
+                  </AppText>
+                </TouchableOpacity>
+              ) : null}
             </View>
           )}
         </View>
       </ScrollView>
       <BottomSheetModal visible={builderOpen} onClose={() => setBuilderOpen(false)}>
-        <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+            },
+          ]}
+        >
           <View style={styles.sheetHeader}>
             <AppText style={[styles.sectionTitle, { color: colors.text }]}>
               {editingRoutineId ? "Edit Routine" : "New Routine"}
             </AppText>
-            <TouchableOpacity onPress={() => setBuilderOpen(false)}>
+            <TouchableOpacity
+              onPress={() => setBuilderOpen(false)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Close routine builder"
+            >
               <Ionicons name="close" size={22} color={colors.textMuted} />
             </TouchableOpacity>
           </View>
@@ -816,7 +1081,23 @@ export default function TrainingHubScreen() {
             </ScrollView>
           </View>
           {showPicker ? (
-            <View style={{ marginTop: 12, maxHeight: 240 }}>
+            <View style={{ marginTop: 12 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                <AppText style={{ fontSize: 12, fontFamily: FONT_FAMILY.extrabold, color: colors.textSecondary, letterSpacing: 0.5 }}>
+                  CHOOSE EXERCISE
+                </AppText>
+                <TouchableOpacity
+                  onPress={() => {
+                    setShowPicker(false);
+                    setExerciseSearch("");
+                  }}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <AppText style={{ fontSize: 13, fontFamily: FONT_FAMILY.bold, color: colors.primaryText }}>
+                    Cancel
+                  </AppText>
+                </TouchableOpacity>
+              </View>
               <TextInput
                 value={exerciseSearch}
                 onChangeText={setExerciseSearch}
@@ -825,7 +1106,7 @@ export default function TrainingHubScreen() {
                 placeholderTextColor={colors.textMuted}
                 style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text, marginBottom: 8 }]}
               />
-              <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }}>
+              <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 320 }}>
                 {filteredExercises.slice(0, 40).map((ex) => (
                   <TouchableOpacity
                     key={ex.id}
@@ -846,13 +1127,14 @@ export default function TrainingHubScreen() {
                       setShowPicker(false);
                       setExerciseSearch("");
                     }}
-                    style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 64, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle }}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 10, paddingHorizontal: 4, borderBottomWidth: 1, borderBottomColor: colors.borderSubtle }}
                   >
                     <ExerciseThumbnail uri={ex.image_url} size="sm" alt={ex.name} />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <AppText numberOfLines={1} style={{ fontSize: 13.5, fontFamily: FONT_FAMILY.semibold, color: colors.text }}>{ex.name}</AppText>
                       <AppText numberOfLines={1} style={{ fontSize: 11.5, color: colors.textMuted, textTransform: "capitalize" }}>{ex.primary_muscle} · {ex.equipment}</AppText>
                     </View>
+                    <Ionicons name="add-circle-outline" size={20} color={colors.primaryText} />
                   </TouchableOpacity>
                 ))}
               </ScrollView>
@@ -861,152 +1143,80 @@ export default function TrainingHubScreen() {
             <View style={{ marginTop: 12, gap: 8 }}>
               <TouchableOpacity
                 onPress={() => setShowPicker(true)}
-                style={[styles.secondaryBtn, { borderColor: colors.primary, backgroundColor: colors.primarySoft, alignSelf: "flex-start" }]}
+                style={[styles.secondaryBtn, { borderColor: colors.primary, backgroundColor: colors.primarySoft, alignSelf: "flex-start", minHeight: 40, justifyContent: "center" }]}
               >
-                <AppText style={{ fontSize: 12, fontFamily: FONT_FAMILY.bold, color: colors.primaryText }}>+ Add Exercise</AppText>
+                <AppText style={{ fontSize: 12.5, fontFamily: FONT_FAMILY.bold, color: colors.primaryText }}>Add Exercise</AppText>
               </TouchableOpacity>
-              {(routineDays[activeBuilderDayIdx]?.exercises || []).map((ex, eIdx) => {
-                const match = exerciseLibrary.find((item) => item.id === ex.exercise_id);
-                return (
-                  <View key={`${ex.exercise_id}-${eIdx}`} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 60, paddingVertical: 6 }}>
-                    <ExerciseThumbnail uri={match?.image_url} size="sm" alt={match?.name || "Exercise"} />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <AppText numberOfLines={1} style={{ fontSize: 13.5, fontFamily: FONT_FAMILY.semibold, color: colors.text }}>
-                        {match?.name || "Exercise"}
-                      </AppText>
-                      <AppText style={{ fontSize: 11.5, color: colors.textMuted, fontVariant: ["tabular-nums"] }}>
-                        {ex.target_sets}×{ex.rep_range_min}–{ex.rep_range_max}
-                      </AppText>
-                    </View>
-                    <TouchableOpacity
-                      onPress={() =>
-                        setRoutineDays((prev) =>
-                          prev.map((d, i) =>
-                            i !== activeBuilderDayIdx ? d : { ...d, exercises: d.exercises.filter((_, j) => j !== eIdx) }
+              <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 240 }}>
+                {(routineDays[activeBuilderDayIdx]?.exercises || []).map((ex, eIdx) => {
+                  const match = exerciseLibrary.find((item) => item.id === ex.exercise_id);
+                  return (
+                    <View key={`${ex.exercise_id}-${eIdx}`} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, paddingVertical: 6 }}>
+                      <ExerciseThumbnail uri={match?.image_url} size="sm" alt={match?.name || "Exercise"} />
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <AppText numberOfLines={1} style={{ fontSize: 13.5, fontFamily: FONT_FAMILY.semibold, color: colors.text }}>
+                          {match?.name || "Exercise"}
+                        </AppText>
+                        <AppText style={{ fontSize: 11.5, color: colors.textMuted, fontVariant: ["tabular-nums"] }}>
+                          {ex.target_sets}×{ex.rep_range_min}–{ex.rep_range_max}
+                        </AppText>
+                      </View>
+                      <TouchableOpacity
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityLabel="Remove exercise"
+                        onPress={() =>
+                          setRoutineDays((prev) =>
+                            prev.map((d, i) =>
+                              i !== activeBuilderDayIdx ? d : { ...d, exercises: d.exercises.filter((_, j) => j !== eIdx) }
+                            )
                           )
-                        )
-                      }
-                    >
-                      <Ionicons name="trash-outline" size={16} color={colors.destructive} />
-                    </TouchableOpacity>
-                  </View>
-                );
-              })}
+                        }
+                      >
+                        <Ionicons name="trash-outline" size={18} color={colors.destructive} />
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </ScrollView>
             </View>
           )}
           <TouchableOpacity
             disabled={!routineTitle.trim() || savingRoutine}
             onPress={() => void handleSaveRoutine()}
-            style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 16, opacity: !routineTitle.trim() || savingRoutine ? 0.5 : 1 }]}
+            style={[
+              styles.primaryBtn,
+              { marginTop: 16 },
+              !routineTitle.trim() || savingRoutine
+                ? {
+                    backgroundColor: colors.surfaceSubtle,
+                    borderWidth: 1,
+                    borderColor: colors.border,
+                  }
+                : { backgroundColor: colors.primary },
+            ]}
           >
-            <AppText style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
+            <AppText
+              style={[
+                styles.primaryBtnText,
+                { color: !routineTitle.trim() || savingRoutine ? colors.textMuted : colors.onPrimary },
+              ]}
+            >
               {savingRoutine ? "Saving..." : "Save Routine"}
             </AppText>
           </TouchableOpacity>
         </View>
       </BottomSheetModal>
 
-      <BottomSheetModal visible={classModalOpen} onClose={() => setClassModalOpen(false)}>
-        <View style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.cardBorder, paddingBottom: Math.max(insets.bottom, 16) + 8 }]}>
-          <View style={styles.sheetHeader}>
-            <AppText style={[styles.sectionTitle, { color: colors.text }]}>Log Class / Conditioning</AppText>
-            <TouchableOpacity onPress={() => setClassModalOpen(false)}>
-              <Ionicons name="close" size={22} color={colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 12 }}>
-            {CONDITIONING_PRESETS.map((preset: ConditioningPreset) => {
-              const active = classTitle === preset.title;
-              return (
-                <TouchableOpacity
-                  key={preset.id}
-                  onPress={() => {
-                    setClassTitle(preset.title);
-                    setClassType(preset.sessionType);
-                    setClassDurationMins(String(preset.defaultMinutes));
-                  }}
-                  style={[
-                    styles.dayChip,
-                    {
-                      backgroundColor: active ? colors.primary : colors.surfaceSubtle,
-                      borderColor: active ? colors.primary : colors.borderSubtle,
-                    },
-                  ]}
-                >
-                  <AppText style={[styles.dayChipText, { color: active ? colors.onPrimary : colors.text }]}>
-                    {preset.title}
-                  </AppText>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-          <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>CLASS / ACTIVITY</AppText>
-          <TextInput
-            value={classTitle}
-            onChangeText={setClassTitle}
-            maxLength={60}
-            placeholder="Session title"
-            placeholderTextColor={colors.textMuted}
-            style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text, marginBottom: 12 }]}
-          />
-          <View style={{ flexDirection: "row", gap: 8, marginBottom: 12 }}>
-            <View style={{ flex: 1 }}>
-              <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>DURATION (MIN)</AppText>
-              <TextInput
-                value={classDurationMins}
-                onChangeText={setClassDurationMins}
-                keyboardType="number-pad"
-                maxLength={3}
-                placeholder="45"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>EST. KCAL (OPT)</AppText>
-              <TextInput
-                value={classKcal}
-                onChangeText={setClassKcal}
-                keyboardType="number-pad"
-                maxLength={4}
-                placeholder="—"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>RPE (1–10)</AppText>
-              <TextInput
-                value={classRpe}
-                onChangeText={setClassRpe}
-                keyboardType="decimal-pad"
-                maxLength={4}
-                placeholder="—"
-                placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
-              />
-            </View>
-          </View>
-          <AppText style={[styles.fieldLabel, { color: colors.textMuted }]}>NOTES (OPT)</AppText>
-          <TextInput
-            value={classNotes}
-            onChangeText={setClassNotes}
-            maxLength={500}
-            placeholder="Optional session notes..."
-            placeholderTextColor={colors.textMuted}
-            style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, color: colors.text }]}
-          />
-          <TouchableOpacity
-            disabled={!classTitle.trim() || savingClass}
-            onPress={() => void handleSaveClassSession()}
-            style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: 14, opacity: !classTitle.trim() || savingClass ? 0.5 : 1 }]}
-          >
-            <AppText style={[styles.primaryBtnText, { color: colors.onPrimary }]}>
-              {savingClass ? "Saving..." : "Save Session"}
-            </AppText>
-          </TouchableOpacity>
-        </View>
-      </BottomSheetModal>
+      <LogCardioClassModal
+        visible={classModalOpen}
+        userId={userId || ""}
+        trainerId={isActiveTrainerLinked ? profile?.trainer_id ?? null : null}
+        onClose={() => setClassModalOpen(false)}
+        onSaved={() => {
+          triggerSaveTick();
+          void loadData();
+        }}
+      />
 
       {shareSession ? (
         <WorkoutShareModal
@@ -1050,6 +1260,13 @@ export default function TrainingHubScreen() {
               {selectedSession.estimatedKcal ? ` · ${selectedSession.estimatedKcal} kcal` : ""}
               {selectedSession.rpe ? ` · RPE ${selectedSession.rpe.toFixed(1)}` : ""}
             </AppText>
+            {selectedSession.isWearable ? (
+              <AppText style={{ fontSize: 12, color: colors.textMuted }}>
+                {selectedSession.sessionType === "local_manual"
+                  ? "Saved locally on this device."
+                  : "Synced from Health Connect · Stored on this device only."}
+              </AppText>
+            ) : null}
             <TouchableOpacity
               onPress={() => {
                 const target = selectedSession;

@@ -30,11 +30,25 @@ export default function MetricsScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
 
+  const [prevDefaults, setPrevDefaults] = useState({
+    heightState: data.heightState,
+    weightState: data.weightState,
+  });
   const [heightState, setHeightState] = useState<HeightInputState>(data.heightState);
   const [weightState, setWeightState] = useState<WeightInputState>(data.weightState);
+  const [hasEditedMetrics, setHasEditedMetrics] = useState<boolean>(data.hasEditedMetrics);
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>(data.activityLevel);
   const [trainingDays, setTrainingDays] = useState<number[]>(data.trainingDays);
   const scrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+
+  if (
+    !data.hasEditedMetrics &&
+    (prevDefaults.heightState !== data.heightState || prevDefaults.weightState !== data.weightState)
+  ) {
+    setPrevDefaults({ heightState: data.heightState, weightState: data.weightState });
+    setHeightState(data.heightState);
+    setWeightState(data.weightState);
+  }
   const [fieldErrors, setFieldErrors] = useState<{
     height?: string;
     weight?: string;
@@ -71,7 +85,7 @@ export default function MetricsScreen() {
     }
 
     setFieldErrors({});
-    updateData({ heightState, weightState, activityLevel, trainingDays });
+    updateData({ heightState, weightState, hasEditedMetrics, activityLevel, trainingDays });
     router.push("/(onboarding)/dietary" as any);
   };
 
@@ -100,6 +114,7 @@ export default function MetricsScreen() {
         <HybridMetricInput
           heightState={heightState}
           setHeightState={(next) => {
+            setHasEditedMetrics(true);
             if (fieldErrors.height) {
               setFieldErrors((prev) => ({ ...prev, height: undefined }));
             }
@@ -107,6 +122,7 @@ export default function MetricsScreen() {
           }}
           weightState={weightState}
           setWeightState={(next) => {
+            setHasEditedMetrics(true);
             if (fieldErrors.weight) {
               setFieldErrors((prev) => ({ ...prev, weight: undefined }));
             }

@@ -16,6 +16,7 @@ export interface OnboardingData {
   // Step 2: Body Metrics, Activity & Training Days
   heightState: HeightInputState;
   weightState: WeightInputState;
+  hasEditedMetrics: boolean;
   activityLevel: ActivityLevel;
   trainingDays: number[];
 
@@ -55,6 +56,7 @@ const initialData: OnboardingData = {
     stone: "11",
     pounds: "4",
   },
+  hasEditedMetrics: false,
   activityLevel: "active",
   trainingDays: [1, 3, 5],
   dietaryPreferences: [],

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { ArrowLeftRight, BookmarkPlus, Calendar, History, Minus, Plus, RefreshCw, SlidersHorizontal, Trash2, Zap } from "lucide-react-native";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -12,13 +12,14 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { AppText } from "../ui/AppText";
+import { OfflineNoticeBanner } from "../ui/OfflineNoticeBanner";
 import { showAppAlert } from "../CustomAlert";
 import { FONT_FAMILY } from "../../constants/Typography";
 import { useTheme } from "../../ctx/ThemeContext";
+import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { fetchCategorySwapCandidates, SwapCandidate } from "../../services/mealEngineService";
-import { getWeekDays } from "../../services/mealPlannerService";
+import { getTodayMonIndex, getWeekDays, normaliseWeekPlanTitle } from "../../services/mealPlannerService";
 import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
 import { useAppStore } from "../../store/useAppStore";
 import { PlannedMealItem, WeeklyMealPlan } from "../../types/database";
@@ -38,6 +39,7 @@ interface PlannerViewProps {
   onSyncAndOptimiseToShop: () => Promise<void> | void;
   onAutoFillDay: (dayIndex: number, dateStr: string) => Promise<void> | void;
   onSwapMeal: (mealId: string, candidate: SwapCandidate) => Promise<void> | void;
+  onClearWeek?: () => void;
 }
 
 export function PlannerView({
@@ -55,9 +57,11 @@ export function PlannerView({
   onSyncAndOptimiseToShop,
   onAutoFillDay,
   onSwapMeal,
+  onClearWeek,
 }: PlannerViewProps) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
+  const { isOffline } = useNetworkStatus();
   const userMealSlots = useAppStore((s) => s.userMealSlots);
   const activeSlots = useMemo(
     () =>
@@ -68,8 +72,16 @@ export function PlannerView({
   );
   void isSyncingToShop;
   void onSyncAndOptimiseToShop;
-  const todayMonIndex = (new Date().getDay() + 6) % 7;
+  const todayMonIndex = getTodayMonIndex();
+  const lastTodayMonIndexRef = useRef<number>(todayMonIndex);
   const [selectedDay, setSelectedDay] = useState<number>(todayMonIndex);
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (lastTodayMonIndexRef.current !== todayMonIndex) {
+      lastTodayMonIndexRef.current = todayMonIndex;
+      setSelectedDay(todayMonIndex);
+    }
+  }, [todayMonIndex]);
   const [savedModalOpen, setSavedModalOpen] = useState(false);
   const [saveWeekModalOpen, setSaveWeekModalOpen] = useState(false);
   const [saveWeekTitle, setSaveWeekTitle] = useState("");
@@ -112,8 +124,8 @@ export function PlannerView({
         excludeRecipeId: item.recipeId,
       });
       setSwapCandidates(list);
-    } catch (err: any) {
-      Toast.show({ type: "error", text1: "Swap Unavailable", text2: err?.message || "Could not load alternatives." });
+    } catch {
+      setInlineNotice("Could not load meal alternatives right now. Please try again.");
       setSwapCandidates([]);
     } finally {
       setSwapLoading(false);
@@ -190,23 +202,48 @@ export function PlannerView({
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 24 }]}
         showsVerticalScrollIndicator={false}
       >
+        {isOffline && (
+          <OfflineNoticeBanner
+            title="You're offline"
+            message={
+              plan.meals.length > 0
+                ? "Showing your saved weekly plan. Edits stay on your device until you reconnect."
+                : "No cached plan for this week yet. Connect to load or auto-fill meals."
+            }
+          />
+        )}
+        {inlineNotice ? (
+          <View
+            style={[
+              styles.inlineNoticeBanner,
+              { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle },
+            ]}
+          >
+            <AppText style={[styles.inlineNoticeText, { color: colors.textSecondary }]}>
+              {inlineNotice}
+            </AppText>
+            <TouchableOpacity
+              onPress={() => setInlineNotice(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Ionicons name="close" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+        ) : null}
         {/* Top Week Summary Card */}
         <View style={[styles.weekHeaderCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.weekHeaderTop}>
             <AppText style={[styles.weekTitle, { color: colors.text }]} numberOfLines={1}>
-              {plan.title}
+              {normaliseWeekPlanTitle(plan.title, plan.week_start_date)}
             </AppText>
             <View style={styles.weekHeaderActions}>
               <TouchableOpacity
                 onPress={() => {
                   if (plan.meals.length === 0) {
-                    Toast.show({
-                      type: "info",
-                      text1: "Plan Empty",
-                      text2: "Add or auto-fill meals before saving a weekly template.",
-                    });
+                    setInlineNotice("Add or auto-fill meals before saving a weekly template.");
                     return;
                   }
+                  setInlineNotice(null);
                   setSaveWeekTitle(plan.title || "My Weekly Plan");
                   setSaveWeekModalOpen(true);
                 }}
@@ -238,6 +275,19 @@ export function PlannerView({
                   Saved ({savedPlans.length})
                 </AppText>
               </TouchableOpacity>
+              {plan.meals.length > 0 && onClearWeek && (
+                <TouchableOpacity
+                  onPress={onClearWeek}
+                  activeOpacity={0.75}
+                  accessibilityLabel="Clear Week"
+                  style={[styles.savedBtn, { backgroundColor: colors.destructiveBg, borderColor: colors.borderSubtle }]}
+                >
+                  <Trash2 size={14} color={colors.destructive} />
+                  <AppText style={[styles.savedBtnText, { color: colors.destructive }]} numberOfLines={1}>
+                    Clear Week
+                  </AppText>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
 
@@ -291,7 +341,7 @@ export function PlannerView({
             <View style={{ flex: 1 }}>
               <AppText style={[styles.macroSummaryText, { color: colors.textSecondary }]} numberOfLines={1}>
                 <AppText style={{ color: colors.text, fontFamily: FONT_FAMILY.bold }}>
-                  {dayTotals.calories.toLocaleString()} kcal
+                  {Math.round(dayTotals.calories).toLocaleString("en-GB")} kcal
                 </AppText>{" "}
                 · {dayTotals.protein}g P · {dayTotals.carbs}g C · {dayTotals.fats}g F
               </AppText>
@@ -299,27 +349,29 @@ export function PlannerView({
                 {weekDays[selectedDay]?.shortLabel} · {plan.meals.length} {plan.meals.length === 1 ? "meal" : "meals"} this week
               </AppText>
             </View>
-            <TouchableOpacity
-              onPress={handleConfirmAutoFill}
-              disabled={isAutoFilling}
-              activeOpacity={0.85}
-              style={[
-                styles.autoFillBtn,
-                { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
-                isAutoFilling && { opacity: 0.6 },
-              ]}
-            >
-              {isAutoFilling ? (
-                <ActivityIndicator size="small" color={colors.primaryText} />
-              ) : (
-                <>
-                  <Zap size={13} color={colors.primaryText} />
-                  <AppText style={[styles.autoFillBtnText, { color: colors.primaryText }]} numberOfLines={1}>
-                    Auto-Fill
-                  </AppText>
-                </>
-              )}
-            </TouchableOpacity>
+            {hasMealPlannerAccess && (
+              <TouchableOpacity
+                onPress={handleConfirmAutoFill}
+                disabled={isAutoFilling}
+                activeOpacity={0.85}
+                style={[
+                  styles.autoFillBtn,
+                  { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+                  isAutoFilling && { opacity: 0.6 },
+                ]}
+              >
+                {isAutoFilling ? (
+                  <ActivityIndicator size="small" color={colors.primaryText} />
+                ) : (
+                  <>
+                    <Zap size={13} color={colors.primaryText} />
+                    <AppText style={[styles.autoFillBtnText, { color: colors.primaryText }]} numberOfLines={1}>
+                      Auto-Fill
+                    </AppText>
+                  </>
+                )}
+              </TouchableOpacity>
+            )}
           </View>
         </View>
         {/* Meal Slots for Selected Day (driven by userMealSlots) */}
@@ -379,7 +431,16 @@ export function PlannerView({
                             <TouchableOpacity
                               style={styles.mealInfo}
                               activeOpacity={0.75}
-                              onPress={() => router.push(`/recipe/${item.recipeId}` as any)}
+                              onPress={() => {
+                                const isSuper = String(item.title || "").includes("(Supercharged)");
+                                router.push({
+                                  pathname: "/recipe/[id]",
+                                  params: {
+                                    id: String(item.recipeId),
+                                    ...(isSuper ? { supercharged: "1" } : {}),
+                                  },
+                                } as any);
+                              }}
                             >
                               <AppText style={[styles.mealTitle, { color: colors.text }]} numberOfLines={2}>
                                 {item.title}
@@ -557,7 +618,7 @@ export function PlannerView({
                 <AppText style={[styles.savedTitle, { color: colors.text }]}>
                   Swap {capitalizeBaseCategory(swapBaseCategory as any)} Meal
                 </AppText>
-                <AppText style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }} numberOfLines={1}>
+                <AppText style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }} numberOfLines={2}>
                   Replacing {swapTargetMeal?.title}
                 </AppText>
               </View>
@@ -605,7 +666,7 @@ export function PlannerView({
                       style={[styles.savedPlanCard, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
                     >
                       <View style={{ flex: 1 }}>
-                        <AppText style={[styles.savedPlanTitle, { color: colors.text }]} numberOfLines={1}>
+                        <AppText style={[styles.savedPlanTitle, { color: colors.text }]} numberOfLines={2}>
                           {cand.title}
                         </AppText>
                         <AppText style={[styles.savedPlanMeta, { color: colors.textSecondary }]}>
@@ -674,18 +735,20 @@ export function PlannerView({
                 </View>
               </View>
 
-              <TouchableOpacity
-                activeOpacity={0.8}
-                onPress={() => {
-                  const target = actionTarget;
-                  setActionTarget(null);
-                  void handleOpenSwap(target.meal, target.baseCategory);
-                }}
-                style={[styles.sheetActionBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
-              >
-                <ArrowLeftRight size={16} color={colors.primaryText} />
-                <AppText style={[styles.sheetActionBtnText, { color: colors.primaryText }]}>Swap Meal</AppText>
-              </TouchableOpacity>
+              {hasMealPlannerAccess && (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => {
+                    const target = actionTarget;
+                    setActionTarget(null);
+                    void handleOpenSwap(target.meal, target.baseCategory);
+                  }}
+                  style={[styles.sheetActionBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
+                >
+                  <ArrowLeftRight size={16} color={colors.primaryText} />
+                  <AppText style={[styles.sheetActionBtnText, { color: colors.primaryText }]}>Swap Meal</AppText>
+                </TouchableOpacity>
+              )}
 
               <TouchableOpacity
                 activeOpacity={0.8}
@@ -710,9 +773,9 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   scrollContent: { paddingHorizontal: 16, paddingTop: 4, gap: 12 },
   weekHeaderCard: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10 },
-  weekHeaderTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" },
-  weekTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 15, flex: 1, minWidth: 120 },
-  weekHeaderActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  weekHeaderTop: { gap: 8 },
+  weekTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 15 },
+  weekHeaderActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6 },
   savedBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, borderWidth: 1, flexShrink: 0 },
   savedBtnText: { fontFamily: FONT_FAMILY.bold, fontSize: 12 },
   dayStrip: { flexDirection: "row", gap: 4 },
@@ -766,4 +829,15 @@ const styles = StyleSheet.create({
   deleteTplBtn: { width: 34, height: 34, borderRadius: 10, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   reuseBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10 },
   reuseBtnText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 12 },
+  inlineNoticeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  inlineNoticeText: { fontFamily: FONT_FAMILY.medium, fontSize: 12.5, flex: 1, lineHeight: 17 },
 });

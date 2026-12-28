@@ -1,13 +1,22 @@
 import { createClient } from "jsr:@supabase/supabase-js@^2";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
-const NOTIFICATION_BODY = "Time to train your feed! Swipe 5 recipes to lock in tomorrow's meal plan.";
-const NOTIFICATION_TITLE = "MacroStack";
+const NOTIFICATION_BODY = "Rate 5 recipes to keep your meal suggestions sharp.";
+const NOTIFICATION_TITLE = "Taste Check-In";
+const TASTE_CHECK_IN_ROUTE = "/(onboarding)/taste-profile?mode=weekly";
 
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
+async function timingSafeEqual(a: string, b: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [hashA, hashB] = await Promise.all([
+    crypto.subtle.digest("SHA-256", encoder.encode(a)),
+    crypto.subtle.digest("SHA-256", encoder.encode(b)),
+  ]);
+  const viewA = new Uint8Array(hashA);
+  const viewB = new Uint8Array(hashB);
   let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  for (let i = 0; i < viewA.length; i++) {
+    diff |= viewA[i] ^ viewB[i];
+  }
   return diff === 0;
 }
 
@@ -28,7 +37,10 @@ Deno.serve(async (req: Request) => {
 
     const authHeader = req.headers.get("Authorization") ?? "";
     const providedCron = req.headers.get("x-cron-secret") ?? authHeader.replace(/^Bearer\s+/i, "").trim();
-    const isValidCron = providedCron.length > 0 && (timingSafeEqual(providedCron, cronSecret) || timingSafeEqual(providedCron, serviceRoleKey));
+    const isValidCron =
+      providedCron.length > 0 &&
+      ((await timingSafeEqual(providedCron, cronSecret)) ||
+        (await timingSafeEqual(providedCron, serviceRoleKey)));
     if (!isValidCron) {
       return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
@@ -42,7 +54,8 @@ Deno.serve(async (req: Request) => {
 
     const { data: rawProfiles, error: fetchError } = await supabaseAdmin
       .from("profiles")
-      .select("id, expo_push_token, account_status")
+      .select("id")
+      .eq("role", "client")
       .eq("account_status", "active")
       .eq("is_banned", false);
 
@@ -51,7 +64,7 @@ Deno.serve(async (req: Request) => {
       return Response.json({ error: "Failed to query active profiles." }, { status: 500 });
     }
 
-    const profiles = (rawProfiles || []) as Array<{ id: string; expo_push_token: string | null; account_status: string }>;
+    const profiles = (rawProfiles || []) as Array<{ id: string }>;
     if (profiles.length === 0) {
       return Response.json({ success: true, eligibleCount: 0, sentCount: 0 });
     }
@@ -73,13 +86,6 @@ Deno.serve(async (req: Request) => {
         tokenMap.get(row.user_id)!.add(t);
       }
     }
-    for (const p of profiles) {
-      const legacy = String(p.expo_push_token || "").trim();
-      if (legacy.startsWith("ExponentPushToken[") || legacy.startsWith("ExpoPushToken[")) {
-        if (!tokenMap.has(p.id)) tokenMap.set(p.id, new Set());
-        tokenMap.get(p.id)!.add(legacy);
-      }
-    }
 
     const eligibleUsers = profiles.filter((profile) => {
       if (!tokenMap.get(profile.id)?.size) return false;
@@ -94,8 +100,11 @@ Deno.serve(async (req: Request) => {
 
     const messages = eligibleUsers.flatMap((u) =>
       Array.from(tokenMap.get(u.id) ?? []).map((to) => ({
-        to, sound: "default", title: NOTIFICATION_TITLE, body: NOTIFICATION_BODY,
-        data: { route: "/(tabs)/recipes", action: "swipe_feed" },
+        to,
+        sound: "default",
+        title: NOTIFICATION_TITLE,
+        body: NOTIFICATION_BODY,
+        data: { route: TASTE_CHECK_IN_ROUTE, action: "taste_check_in" },
       }))
     );
 
@@ -113,7 +122,7 @@ Deno.serve(async (req: Request) => {
       try {
         const expoRes = await fetch(EXPO_PUSH_URL, {
           method: "POST",
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(8000),
           headers: expoHeaders,
           body: JSON.stringify(batch),
         });
@@ -124,16 +133,19 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    await supabaseAdmin.from("notifications").insert(
-      eligibleUsers.map((u) => ({
-        user_id: u.id,
-        type: "swipe_reminder",
-        title: NOTIFICATION_TITLE,
-        message: NOTIFICATION_BODY,
-        action_payload: { route: "/(tabs)/recipes" },
-        is_read: false,
-      }))
-    ).then(() => {}, (e) => console.warn("[swipe-reminder-push] In-app log skipped:", e));
+    await supabaseAdmin
+      .from("notifications")
+      .insert(
+        eligibleUsers.map((u) => ({
+          user_id: u.id,
+          type: "swipe_reminder",
+          title: NOTIFICATION_TITLE,
+          message: NOTIFICATION_BODY,
+          action_payload: { route: TASTE_CHECK_IN_ROUTE },
+          is_read: false,
+        }))
+      )
+      .then(() => {}, (e) => console.warn("[swipe-reminder-push] In-app log skipped:", e));
 
     return Response.json({
       success: true,

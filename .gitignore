@@ -52,5 +52,8 @@ scripts/recipes/.generated-embeddings/
 # Phase 2 local exercise visual sources
 scripts/exercises/.source-visuals/
 
+# Pass 12B local Open Food Facts UK seed exports & parquet
+scripts/foods/.off-export/
+*.parquet
 
 *firebase-adminsdk*.json

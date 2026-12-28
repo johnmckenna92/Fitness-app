@@ -10,6 +10,7 @@ export type HealthConsentMode = "enhanced_context" | "coach_share";
 interface ConsentDisclosureModalProps {
   visible: boolean;
   mode: HealthConsentMode;
+  coachName?: string | null;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -17,15 +18,17 @@ interface ConsentDisclosureModalProps {
 export function ConsentDisclosureModal({
   visible,
   mode,
+  coachName,
   onConfirm,
   onCancel,
 }: ConsentDisclosureModalProps) {
   const { colors, isDark } = useTheme();
 
   const isEnhanced = mode === "enhanced_context";
+  const resolvedCoachLabel = coachName?.trim() || "Your Coach";
   const title = isEnhanced
     ? "Enable Enhanced Context in MacroStack Coach?"
-    : "Share Daily Activity Summaries with Your Coach?";
+    : `Share Daily Activity Summaries with ${resolvedCoachLabel}?`;
 
   const points = isEnhanced
     ? [
@@ -77,7 +80,9 @@ export function ConsentDisclosureModal({
             activeOpacity={0.8}
             style={[styles.btn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, borderWidth: 1 }]}
           >
-            <Text style={[styles.btnText, { color: colors.textSecondary }]}>Keep Off</Text>
+            <Text style={[styles.btnText, { color: colors.textSecondary }]}>
+              {isEnhanced ? "Keep Off" : "Keep Private"}
+            </Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={onConfirm}
@@ -85,7 +90,7 @@ export function ConsentDisclosureModal({
             style={[styles.btn, { backgroundColor: colors.primary }]}
           >
             <Text style={[styles.btnText, { color: isDark ? colors.background : colors.onPrimary }]}>
-              Enable Opt-In
+              {isEnhanced ? "Enable Opt-In" : `Share with ${resolvedCoachLabel.split(/\s+/)[0]}`}
             </Text>
           </TouchableOpacity>
         </View>

@@ -142,6 +142,18 @@ export function verifyAuthDeepLinkOnce(urlString: string | null | undefined): Pr
           type: parsed.type,
         });
         if (error) {
+          if (parsed.type === 'signup' || parsed.type === 'email') {
+            const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+            if (sessionData?.session?.user?.email_confirmed_at) {
+              return { ok: true, type: parsed.type };
+            }
+            return {
+              ok: false,
+              type: parsed.type,
+              errorMessage:
+                'This confirmation link has already been used or has expired. If you already confirmed your email, sign in below.',
+            };
+          }
           return {
             ok: false,
             type: parsed.type,

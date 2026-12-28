@@ -30,6 +30,7 @@ import {
   STACK_CATALOGUE,
   STACK_SLOT_META,
   STACK_SLOT_ORDER,
+  STACK_STUDIO_ASSETS,
   StackArchetypeId,
   StackLayerSlot,
   StackSelectionItem,
@@ -73,19 +74,6 @@ const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
   weekend_flex: "Weekend Flex",
 };
 
-const STACK_STUDIO_ASSETS: Record<StackArchetypeId, number> = {
-  burger: require("../assets/images/stack-burger.webp"),
-  loaded_bowl: require("../assets/images/stack-bowl.webp"),
-  flatbread: require("../assets/images/stack-flatbread.webp"),
-  wrap: require("../assets/images/stack-wrap.webp"),
-  fries: require("../assets/images/stack-fries.webp"),
-  curry: require("../assets/images/stack-curry.webp"),
-  chinese: require("../assets/images/stack-chinese.webp"),
-  sweet_stack: require("../assets/images/stack-sweet.webp"),
-  chocolate: require("../assets/images/stack-chocolate.webp"),
-  cookie_dough: require("../assets/images/stack-cookie-dough.webp"),
-};
-
 const ALLOWED_ARCHETYPE_IDS = new Set<StackArchetypeId>(
   STACK_ARCHETYPES.map((a) => a.id)
 );
@@ -99,6 +87,7 @@ const CAROUSEL_SNAP_INTERVAL = CAROUSEL_ITEM_WIDTH + CAROUSEL_ITEM_GAP;
 
 export default function BuildStackScreen() {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const { stackId } = useLocalSearchParams<{ stackId?: string }>();
   const { colors } = useTheme();
   const { profile } = useAuth();
@@ -162,7 +151,6 @@ export default function BuildStackScreen() {
   const [fitResult, setFitResult] = useState<StackSolveResult | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [inlineInfo, setInlineInfo] = useState<string | null>(null);
-  const [gateNotice, setGateNotice] = useState<string | null>(null);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isSendingToShop, setIsSendingToShop] = useState(false);
@@ -289,7 +277,7 @@ export default function BuildStackScreen() {
     const kcalDelta = Math.round(totals.calories - classicTotals.calories);
     const layerLabel = `${layers.length} ${layers.length === 1 ? "layer" : "layers"}`;
     if (swappedCount === 0 && kcalDelta === 0) {
-      return `${layerLabel} · Classic build · Tap any layer to customise`;
+      return `${layerLabel} · Classic build`;
     }
     const parts = [layerLabel];
     if (swappedCount > 0) parts.push(`${swappedCount} swapped`);
@@ -299,18 +287,31 @@ export default function BuildStackScreen() {
     return parts.join(" · ");
   }, [classicStarter, selection, totals.calories, classicTotals.calories, layers.length]);
 
+  const FEATURE_PARAM_MAP: Record<string, string> = {
+    "Fit My Limits": "fit_limits",
+    "Weekly Flex Reserve": "flex_reserve",
+    "Planner Export": "stack_planner",
+    "Shopping List Export": "stack_planner",
+    "Share Card": "stack_planner",
+    "Unlimited Saved Stacks": "saved_stacks",
+  };
+
   const showEntitlementNotice = (featureLabel: string) => {
     setInlineError(null);
     if (isActiveTrainerLinked) {
-      setGateNotice(
-        `${featureLabel} is included with the Smart Kitchen coaching suite. Contact your coach in Coach Hub to enable it.`
+      showAppAlert(
+        "Smart Kitchen Suite",
+        `${featureLabel} is included with the Smart Kitchen coaching suite. Speak with your coach in Coach Hub to enable it.`
       );
     } else {
-      setGateNotice(
-        `${featureLabel} is a Pro feature. Upgrade to Pro to unlock Fit My Limits, Weekly Flex Reserve, Planner export, and unlimited Stacks.`
-      );
+      router.push({
+        pathname: "/subscription",
+        params: { feature: FEATURE_PARAM_MAP[featureLabel] || "stack_planner" },
+      } as any);
     }
   };
+
+  const showProBadges = !hasFullStackAccess && !isActiveTrainerLinked;
 
   const handleSelectArchetype = (nextId: StackArchetypeId) => {
     setArchetype(nextId);
@@ -322,7 +323,6 @@ export default function BuildStackScreen() {
     setFitResult(null);
     setInlineError(null);
     setInlineInfo(null);
-    setGateNotice(null);
   };
 
   const handleSelectIngredient = (slot: StackLayerSlot, ingredientId: string) => {
@@ -371,7 +371,6 @@ export default function BuildStackScreen() {
       return;
     }
     setInlineError(null);
-    setGateNotice(null);
     const snapshot = selection.map((s) => ({ ...s }));
     const res = fitStackToBudget(
       selection,
@@ -406,7 +405,6 @@ export default function BuildStackScreen() {
     setIsSaving(true);
     setInlineError(null);
     setInlineInfo(null);
-    setGateNotice(null);
     try {
       const res = await saveStackAsRecipe({
         existingRecipeId: targetExistingId,
@@ -415,7 +413,7 @@ export default function BuildStackScreen() {
         layers,
       });
       if (res.limitCode) {
-        setGateNotice(res.error || null);
+        showEntitlementNotice("Saving more than 1 Stack");
         return null;
       }
       if (res.error || !res.recipe) {
@@ -688,7 +686,7 @@ export default function BuildStackScreen() {
                 </AppText>
                 <ChevronDown size={13} color={colors.textSecondary} />
               </TouchableOpacity>
-              {canConfigureFlexReserve ? (
+              {(!isActiveTrainerLinked || hasFullStackAccess) && canConfigureFlexReserve ? (
                 <TouchableOpacity
                   onPress={() => setFlexSheetVisible(true)}
                   activeOpacity={0.8}
@@ -711,11 +709,14 @@ export default function BuildStackScreen() {
                   >
                     {isFlexReserveActive ? `Flex +${weekendFlexBudgetKcal}` : "Flex Reserve"}
                   </AppText>
+                  {showProBadges ? (
+                    <Ionicons name="lock-closed" size={11} color={colors.primaryText} />
+                  ) : null}
                 </TouchableOpacity>
               ) : null}
             </View>
             <AppText style={[styles.budgetKcal, { color: budgetTextColor }]}>
-              {totals.calories} / {currentBudget.calories} kcal
+              {totals.calories.toLocaleString("en-GB")} / {currentBudget.calories.toLocaleString("en-GB")} kcal
             </AppText>
             <AppText style={[styles.budgetMacros, { color: colors.textSecondary }]}>
               {totals.protein}g P · {totals.carbs}g C · {totals.fats}g F
@@ -737,7 +738,7 @@ export default function BuildStackScreen() {
               </TouchableOpacity>
             ) : null}
 
-            {isOverBudget ? (
+            {isOverBudget && (!isActiveTrainerLinked || hasFullStackAccess) ? (
               <TouchableOpacity
                 onPress={handleFitMyLimits}
                 activeOpacity={0.85}
@@ -747,8 +748,13 @@ export default function BuildStackScreen() {
                 <AppText style={[styles.fitBtnText, { color: colors.onPrimary }]}>
                   Fit My Limits
                 </AppText>
+                {showProBadges ? (
+                  <View style={[styles.miniProTag, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
+                    <AppText style={[styles.miniProTagText, { color: colors.text }]}>PRO</AppText>
+                  </View>
+                ) : null}
               </TouchableOpacity>
-            ) : (
+            ) : !isOverBudget ? (
               <View
                 style={[
                   styles.withinBudgetPill,
@@ -760,7 +766,7 @@ export default function BuildStackScreen() {
                   Within Budget
                 </AppText>
               </View>
-            )}
+            ) : null}
           </View>
         </View>
 
@@ -954,33 +960,6 @@ export default function BuildStackScreen() {
           />
         </View>
 
-        {gateNotice ? (
-          <View
-            style={[
-              styles.noticeCard,
-              {
-                backgroundColor: colors.primarySoft,
-                borderColor: colors.primaryBorder,
-              },
-            ]}
-          >
-            <AppText style={[styles.noticeText, { color: colors.text }]}>
-              {gateNotice}
-            </AppText>
-            {!isActiveTrainerLinked ? (
-              <TouchableOpacity
-                onPress={() => router.push("/subscription" as any)}
-                activeOpacity={0.85}
-                style={[styles.noticeBtn, { backgroundColor: colors.primary }]}
-              >
-                <AppText style={[styles.noticeBtnText, { color: colors.onPrimary }]}>
-                  Upgrade to Pro
-                </AppText>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        ) : null}
-
         {inlineError ? (
           <AppText style={[styles.inlineError, { color: colors.destructive }]}>
             {inlineError}
@@ -1016,59 +995,70 @@ export default function BuildStackScreen() {
           </AppText>
         </TouchableOpacity>
 
-        <View style={styles.secondaryFooterRow}>
-          <TouchableOpacity
-            onPress={() => void handleOpenPlanner()}
-            activeOpacity={0.8}
-            style={[
-              styles.secondaryFooterBtn,
-              {
-                backgroundColor: colors.surfaceSubtle,
-                borderColor: colors.borderSubtle,
-              },
-            ]}
-          >
-            <Ionicons name="calendar-outline" size={15} color={colors.text} />
-            <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
-              Planner
-            </AppText>
-          </TouchableOpacity>
+        {(!isActiveTrainerLinked || hasFullStackAccess) && (
+          <View style={styles.secondaryFooterRow}>
+            <TouchableOpacity
+              onPress={() => void handleOpenPlanner()}
+              activeOpacity={0.8}
+              style={[
+                styles.secondaryFooterBtn,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.borderSubtle,
+                },
+              ]}
+            >
+              <Ionicons name="calendar-outline" size={15} color={colors.text} />
+              <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
+                Planner
+              </AppText>
+              {showProBadges ? (
+                <Ionicons name="lock-closed" size={11} color={colors.primaryText} />
+              ) : null}
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={() => void handleSendToShop()}
-            disabled={isSendingToShop}
-            activeOpacity={0.8}
-            style={[
-              styles.secondaryFooterBtn,
-              {
-                backgroundColor: colors.surfaceSubtle,
-                borderColor: colors.borderSubtle,
-              },
-            ]}
-          >
-            <Ionicons name="cart-outline" size={15} color={colors.text} />
-            <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
-              Shop List
-            </AppText>
-          </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => void handleSendToShop()}
+              disabled={isSendingToShop}
+              activeOpacity={0.8}
+              style={[
+                styles.secondaryFooterBtn,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.borderSubtle,
+                },
+              ]}
+            >
+              <Ionicons name="cart-outline" size={15} color={colors.text} />
+              <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
+                Shop List
+              </AppText>
+              {showProBadges ? (
+                <Ionicons name="lock-closed" size={11} color={colors.primaryText} />
+              ) : null}
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            onPress={handleOpenShare}
-            activeOpacity={0.8}
-            style={[
-              styles.secondaryFooterBtn,
-              {
-                backgroundColor: colors.surfaceSubtle,
-                borderColor: colors.borderSubtle,
-              },
-            ]}
-          >
-            <Ionicons name="share-social-outline" size={15} color={colors.text} />
-            <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
-              Share
-            </AppText>
-          </TouchableOpacity>
-        </View>
+            <TouchableOpacity
+              onPress={handleOpenShare}
+              activeOpacity={0.8}
+              style={[
+                styles.secondaryFooterBtn,
+                {
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.borderSubtle,
+                },
+              ]}
+            >
+              <Ionicons name="share-social-outline" size={15} color={colors.text} />
+              <AppText style={[styles.secondaryFooterText, { color: colors.text }]}>
+                Share
+              </AppText>
+              {showProBadges ? (
+                <Ionicons name="lock-closed" size={11} color={colors.primaryText} />
+              ) : null}
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
 
       <AddToPlannerSheet
@@ -1091,7 +1081,7 @@ export default function BuildStackScreen() {
         onClose={() => setFlexSheetVisible(false)}
         onUpgradePress={() => {
           setFlexSheetVisible(false);
-          router.push("/subscription" as any);
+          router.push({ pathname: "/subscription", params: { feature: "flex_reserve" } } as any);
         }}
       />
 
@@ -1213,7 +1203,8 @@ export default function BuildStackScreen() {
               backgroundColor: colors.surface,
               borderColor: colors.cardBorder,
               paddingBottom: Math.max(insets.bottom, 16) + 8,
-              maxHeight: 420,
+              minHeight: 340,
+              maxHeight: Math.round(windowHeight * 0.72),
             },
           ]}
         >
@@ -1764,6 +1755,17 @@ const styles = StyleSheet.create({
   secondaryFooterText: {
     fontFamily: FONT_FAMILY.bold,
     fontSize: 12,
+  },
+  miniProTag: {
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  miniProTagText: {
+    fontFamily: FONT_FAMILY.extrabold,
+    fontSize: 8.5,
+    letterSpacing: 0.4,
   },
 });
 

@@ -68,19 +68,34 @@ export async function validateImageSafety(
   }
 }
 
+export interface FixMealStructuredResult {
+  meal_title: string;
+  prep_time_mins: number;
+  the_problem: string[];
+  the_fix: string[];
+  upgraded_macros: {
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fats_g: number;
+    summary_note: string;
+  };
+  quick_instructions: string[];
+}
+
 /**
- * Re-engineers a user's meal idea to maximize protein and optimize macros for
+ * Re-engineers a user's meal idea to increase protein and balance macros for
  * body recomposition with prep time under 20 minutes using Supabase Edge Function 'fix-meal'.
  *
  * @param input - The meal description provided by the user.
- * @returns Markdown-formatted nutritionist breakdown.
+ * @returns Structured JSON breakdown.
  */
 export async function fixMyMeal(
   input: string,
   imageBase64?: string | null,
   mimeType: string = "image/jpeg",
   enhancedContext?: unknown
-): Promise<string> {
+): Promise<FixMealStructuredResult> {
   const trimmed = input?.trim();
   if (!trimmed && !imageBase64) {
     throw new Error("Please enter a meal idea or attach a shop meal photo to fix.");
@@ -105,20 +120,26 @@ export async function fixMyMeal(
       throw new EdgeFunctionError(parsed);
     }
 
-    const output = data?.markdown?.trim();
-    if (!output) {
-      throw new Error("No response received. Please try again.");
+    const res = data?.result;
+    if (
+      !res ||
+      typeof res !== "object" ||
+      typeof res.meal_title !== "string" ||
+      !Array.isArray(res.the_problem) ||
+      !Array.isArray(res.the_fix) ||
+      !res.upgraded_macros ||
+      !Array.isArray(res.quick_instructions)
+    ) {
+      throw new Error("Could not format meal breakdown. Please try again.");
     }
 
-    return output;
+    return res as FixMealStructuredResult;
   } catch (err: any) {
     if (err instanceof EdgeFunctionError) {
       throw err;
     }
     console.error("fixMyMeal failed:", err);
-    throw new Error(
-      err?.message || "Failed to re-engineer meal. Please try again."
-    );
+    throw new Error("Failed to re-engineer meal. Please try again.");
   }
 }
 

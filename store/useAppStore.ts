@@ -121,6 +121,7 @@ interface AppState {
   invalidateDateCache: (dateStr?: string) => void;
   loadDailyLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<DailyLog[]>;
   loadWeightLogsForDate: (userId: string, dateStr?: string, forceRefresh?: boolean) => Promise<WeightLogEntry[]>;
+  applyOptimisticWeightLog: (userId: string, dateStr: string, weightKg: number, loggedAtIso: string) => void;
   prefetchAdjacentDays: (userId: string, dateStr: string) => void;
   removeDailyLogOptimistic: (userId: string, dateStr: string, logId: string) => Promise<void>;
   updateDailyLogOptimistic: (
@@ -374,6 +375,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  applyOptimisticWeightLog: (userId: string, dateStr: string, weightKg: number, loggedAtIso: string) => {
+    const targetDate = dateStr || get().selectedDate || getLocalDateString();
+    const safeWeight = Math.round(weightKg * 10) / 10;
+    const optimisticEntry: WeightLogEntry = {
+      id: `offline_${targetDate}`,
+      user_id: userId,
+      weight_kg: safeWeight,
+      logged_at: loggedAtIso,
+    };
+    set((state) => {
+      const prev = state.weightLogsByDate[targetDate] ?? [];
+      const filtered = prev.filter((item) => getLocalDateString(new Date(item.logged_at)) !== targetDate);
+      return {
+        weightLogsByDate: {
+          ...state.weightLogsByDate,
+          [targetDate]: [optimisticEntry, ...filtered],
+        },
+        loadedWeightDates: {
+          ...state.loadedWeightDates,
+          [targetDate]: true,
+        },
+      };
+    });
+  },
+
   prefetchAdjacentDays: (userId: string, dateStr: string) => {
     if (!userId || !dateStr) return;
     const todayStr = getLocalDateString();
@@ -456,17 +482,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     try {
-      // Fetch trainer license add-ons (home layout always uses DEFAULT_HOME_LAYOUT)
-      const { data: licenseData, error: licenseError } = await supabase
-        .from("trainer_licenses")
-        .select("add_ons")
-        .eq("trainer_id", effectiveTrainerId)
-        .maybeSingle();
+      // Fetch client's effective enabled suites (trainer_owns AND client_enabled)
+      const { data: effectiveSuites, error: suitesError } = await supabase.rpc(
+        "get_my_effective_coach_suites"
+      );
 
-      if (licenseError) throw licenseError;
+      if (suitesError) throw suitesError;
 
-      const addOns = Array.isArray(licenseData?.add_ons)
-        ? (licenseData.add_ons as unknown as string[])
+      const addOns = Array.isArray(effectiveSuites)
+        ? effectiveSuites.map((item) => String(item))
         : [];
 
       set({

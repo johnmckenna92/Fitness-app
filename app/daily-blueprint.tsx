@@ -6,13 +6,14 @@ import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } fro
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../components/ui/AppText";
 import { FONT_FAMILY } from "../constants/Typography";
-import { useAuth } from "../ctx/AuthContext";
+import { useAuth, getDailyTargets } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { useDailyBlueprint } from "../hooks/useDailyBlueprint";
 import { useEntitlements } from "../hooks/useEntitlements";
 import { fetchDailyLogsRange, getLocalDateString, parseLocalDateString, summarizeDailyLogs } from "../services/dailyLogsService";
 import { useAppStore } from "../store/useAppStore";
 import { DailyLog } from "../types/database";
+import { formatUkInt } from "../utils/formatters";
 
 interface DaySummary {
   dateStr: string;
@@ -79,6 +80,9 @@ export default function DailyBlueprintScreen() {
   const consumedPro = Math.round(consumed.protein);
   const consumedCarbs = Math.round(consumed.carbs);
   const consumedFats = Math.round(consumed.fats);
+  const trainingBaselineCal = Math.round(getDailyTargets(profile, true).calories) || 2000;
+  const restDayDelta = trainingStatus === "rest" ? targetCal - trainingBaselineCal : 0;
+  const variance = (profile?.macro_variance ?? 20) / 100;
   const dailySummaries = useMemo<DaySummary[]>(() => {
     const map = new Map<string, { calories: number; protein: number }>();
     for (const log of trendLogs) {
@@ -97,7 +101,7 @@ export default function DailyBlueprintScreen() {
       const totals = map.get(dateStr) || { calories: 0, protein: 0 };
       result.push({
         dateStr,
-        label: d.toLocaleDateString("en-GB", { weekday: "short" }).slice(0, 1),
+        label: d.toLocaleDateString("en-GB", { weekday: "short" }),
         calories: Math.round(totals.calories),
         protein: Math.round(totals.protein),
       });
@@ -110,7 +114,6 @@ export default function DailyBlueprintScreen() {
     const count = loggedDays.length || 1;
     const avgCal = Math.round(loggedDays.reduce((s, d) => s + d.calories, 0) / count);
     const avgPro = Math.round(loggedDays.reduce((s, d) => s + d.protein, 0) / count);
-    const variance = (profile?.macro_variance ?? 20) / 100;
     const onTargetDays = loggedDays.filter(
       (d) => targetCal > 0 && Math.abs(d.calories - targetCal) / targetCal <= variance
     ).length;
@@ -119,7 +122,7 @@ export default function DailyBlueprintScreen() {
       avgPro,
       adherencePct: loggedDays.length > 0 ? Math.round((onTargetDays / loggedDays.length) * 100) : 0,
     };
-  }, [dailySummaries, profile?.macro_variance, targetCal]);
+  }, [dailySummaries, variance, targetCal]);
 
   const handleSelectRange = (next: 7 | 30) => {
     if (next === 30 && !hasProAccess) {
@@ -172,9 +175,14 @@ export default function DailyBlueprintScreen() {
               </Text>
             </View>
           </View>
+          {trainingStatus === "rest" && restDayDelta !== 0 && (
+            <Text style={[styles.restNote, { color: colors.textSecondary }]}>
+              Rest day: {restDayDelta > 0 ? `+${formatUkInt(restDayDelta)}` : `-${formatUkInt(Math.abs(restDayDelta))}`} kcal vs {formatUkInt(trainingBaselineCal)} kcal Macros &amp; Goals baseline
+            </Text>
+          )}
           {isDynamicActivityActive && dynamicKcalDelta !== 0 && (
             <Text style={[styles.dynamicNote, { color: colors.primaryText }]}>
-              Dynamic Activity: {dynamicKcalDelta > 0 ? `+${dynamicKcalDelta}` : dynamicKcalDelta} kcal (7-day avg {rollingAvgSteps.toLocaleString()} steps)
+              Dynamic Activity: {dynamicKcalDelta > 0 ? `+${formatUkInt(dynamicKcalDelta)}` : `-${formatUkInt(Math.abs(dynamicKcalDelta))}`} kcal (7-day avg {formatUkInt(rollingAvgSteps)} steps)
             </Text>
           )}
           <View style={styles.macroGrid}>
@@ -188,8 +196,8 @@ export default function DailyBlueprintScreen() {
               return (
                 <View key={m.label} style={[styles.macroBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                   <Text style={[styles.macroLabel, { color: colors.textMuted }]}>{m.label.toUpperCase()}</Text>
-                  <Text style={[styles.macroRem, { color: colors.text }]}>{rem} {m.unit} left</Text>
-                  <Text style={[styles.macroSub, { color: colors.textSecondary }]}>{m.consumed} / {m.target} {m.unit}</Text>
+                  <Text style={[styles.macroRem, { color: colors.text }]}>{formatUkInt(rem)} {m.unit} left</Text>
+                  <Text style={[styles.macroSub, { color: colors.textSecondary }]}>{formatUkInt(m.consumed)} / {formatUkInt(m.target)} {m.unit}</Text>
                 </View>
               );
             })}
@@ -229,13 +237,24 @@ export default function DailyBlueprintScreen() {
                   <View style={styles.barsRow}>
                     {dailySummaries.map((d) => {
                       const pct = Math.min(100, Math.round((d.calories / maxCal) * 100));
-                      const barColor = d.calories === 0 ? colors.surfaceSubtle : d.calories > targetCal * 1.15 ? colors.warning : colors.primary;
+                      const barColor =
+                        d.calories === 0
+                          ? colors.surfaceSubtle
+                          : d.calories > targetCal * (1 + variance)
+                          ? colors.warning
+                          : d.calories < targetCal * (1 - variance)
+                          ? colors.textMuted
+                          : colors.primary;
                       return (
                         <View key={`cal-${d.dateStr}`} style={styles.barCol}>
                           <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
                             <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: barColor }]} />
                           </View>
-                          {rangeDays === 7 && <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.label}</Text>}
+                          {rangeDays === 7 && (
+                            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={[styles.barLabel, { color: colors.textMuted }]}>
+                              {d.label}
+                            </Text>
+                          )}
                         </View>
                       );
                     })}
@@ -250,8 +269,12 @@ export default function DailyBlueprintScreen() {
                     <Text style={[styles.legendText, { color: colors.textMuted }]}>Within target</Text>
                   </View>
                   <View style={styles.legendItem}>
+                    <View style={[styles.legendDot, { backgroundColor: colors.textMuted }]} />
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Under target</Text>
+                  </View>
+                  <View style={styles.legendItem}>
                     <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
-                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Over 15%</Text>
+                    <Text style={[styles.legendText, { color: colors.textMuted }]}>Over target</Text>
                   </View>
                   <View style={styles.legendItem}>
                     <View style={[styles.legendDash, { borderColor: colors.textMuted }]} />
@@ -276,7 +299,11 @@ export default function DailyBlueprintScreen() {
                           <View style={[styles.barTrack, { backgroundColor: colors.surfaceSubtle }]}>
                             <View style={[styles.barFill, { height: `${Math.max(6, pct)}%`, backgroundColor: barColor }]} />
                           </View>
-                          {rangeDays === 7 && <Text style={[styles.barLabel, { color: colors.textMuted }]}>{d.label}</Text>}
+                          {rangeDays === 7 && (
+                            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72} style={[styles.barLabel, { color: colors.textMuted }]}>
+                              {d.label}
+                            </Text>
+                          )}
                         </View>
                       );
                     })}
@@ -321,7 +348,8 @@ const styles = StyleSheet.create({
   cardTitle: { fontFamily: FONT_FAMILY.extrabold, fontSize: 15 },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, borderWidth: 1 },
   badgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.4 },
-  dynamicNote: { fontFamily: FONT_FAMILY.semibold, fontSize: 12 },
+  dynamicNote: { fontFamily: FONT_FAMILY.semibold, fontSize: 12, fontVariant: ["tabular-nums"] },
+  restNote: { fontFamily: FONT_FAMILY.medium, fontSize: 12, lineHeight: 17, fontVariant: ["tabular-nums"] },
   macroGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   macroBox: { width: "48%", borderRadius: 14, borderWidth: 1, padding: 12, gap: 3 },
   macroLabel: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.5 },
@@ -342,7 +370,7 @@ const styles = StyleSheet.create({
   targetLineOverlay: { position: "absolute", left: 0, right: 0 },
   targetDashedLine: { position: "absolute", left: 0, right: 0, borderTopWidth: 1, borderStyle: "dashed", opacity: 0.7 },
   targetTag: { position: "absolute", right: 0, top: -15, fontFamily: FONT_FAMILY.bold, fontSize: 10, paddingHorizontal: 4, fontVariant: ["tabular-nums"] },
-  legendRow: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: 6 },
+  legendRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 14, rowGap: 6, marginTop: 6 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 5 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendDash: { width: 12, height: 0, borderTopWidth: 1.5, borderStyle: "dashed" },

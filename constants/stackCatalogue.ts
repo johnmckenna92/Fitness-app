@@ -10,6 +10,28 @@ export type StackArchetypeId =
   | "chocolate"
   | "cookie_dough";
 
+export const STACK_STUDIO_ASSETS: Record<StackArchetypeId, number> = {
+  burger: require("../assets/images/stack-burger.webp"),
+  loaded_bowl: require("../assets/images/stack-bowl.webp"),
+  flatbread: require("../assets/images/stack-flatbread.webp"),
+  wrap: require("../assets/images/stack-wrap.webp"),
+  fries: require("../assets/images/stack-fries.webp"),
+  curry: require("../assets/images/stack-curry.webp"),
+  chinese: require("../assets/images/stack-chinese.webp"),
+  sweet_stack: require("../assets/images/stack-sweet.webp"),
+  chocolate: require("../assets/images/stack-chocolate.webp"),
+  cookie_dough: require("../assets/images/stack-cookie-dough.webp"),
+};
+
+export function getStackAssetForTags(tags?: string[] | null): number {
+  const archTag = (tags || []).find((t) => typeof t === "string" && t.startsWith("stack_"));
+  const rawArch = archTag ? archTag.replace("stack_", "") : "";
+  if (rawArch in STACK_STUDIO_ASSETS) {
+    return STACK_STUDIO_ASSETS[rawArch as StackArchetypeId];
+  }
+  return STACK_STUDIO_ASSETS.burger;
+}
+
 export type StackLayerSlot =
   | "base"
   | "protein"

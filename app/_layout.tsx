@@ -20,7 +20,9 @@ import Toast, { BaseToast, ErrorToast, ToastConfig } from 'react-native-toast-me
 import { BottomSheetModal } from '../components/BottomSheetModal';
 import { GlobalAlert } from '../components/CustomAlert';
 import { AppLockModal } from '../components/security/AppLockModal';
+import { OfflineGraceExpiredView } from '../components/security/OfflineGraceExpiredView';
 import { SaveTickOverlay, triggerSaveTick } from '../components/ui/SaveTickOverlay';
+import { getIsDeviceOffline } from '../hooks/useNetworkStatus';
 import { Ionicons } from '@expo/vector-icons';
 import { ShieldCheck } from 'lucide-react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -53,6 +55,7 @@ import {
   isAuthRevocationError,
   isNetworkOrTimeoutError,
   subscribeNetInfoAutoFlush,
+  triggerVerifiedAutoFlush,
 } from '../services/offlineSyncEngine';
 import { getCalibrationEligibility } from '../services/tasteCalibrationService';
 import {
@@ -245,7 +248,22 @@ const createToastConfig = (colors: any, isDark: boolean): ToastConfig => ({
 });
 
 function RootLayoutNav() {
-  const { session, profile, role, isLocked, isLoading, isProLoading, unlock, signOut, isPickerSuppressed } = useAuth();
+  const {
+    session,
+    profile,
+    role,
+    isLocked,
+    isLoading,
+    isProLoading,
+    isOfflineMode,
+    offlineGraceExpired,
+    offlineGraceReason,
+    reverifyOnlineSession,
+    unlock,
+    signOut,
+    isPickerSuppressed,
+  } = useAuth();
+  const [retryingOfflineGrace, setRetryingOfflineGrace] = useState(false);
   const { status: systemStatus, loading: systemStatusLoading, refreshStatus } = useSystemStatus();
   const segments = useSegments();
   const rootNavigationState = useRootNavigationState();
@@ -530,34 +548,29 @@ function RootLayoutNav() {
     }
 
     const userRole = role ?? profile?.role ?? 'client';
-    if (userRole !== 'trainer') {
-      const hasHeight = profile?.height !== null && profile?.height !== undefined;
-      const hasWeight = profile?.weight !== null && profile?.weight !== undefined;
-      const hasGoals = Array.isArray(profile?.goals) && profile?.goals.length > 0;
-      if (!hasHeight || !hasWeight || !hasGoals) {
-        pendingNotificationRouteRef.current = null;
-        return;
+    if (userRole === 'trainer') {
+      pendingNotificationRouteRef.current = null;
+      if (rootSegment !== 'trainer-portal') {
+        router.replace('/trainer-portal' as any);
       }
+      return;
     }
 
-    let target = pendingRoute;
-    if (userRole === 'trainer' && (target === '/(tabs)' || target.startsWith('/(tabs)/'))) {
-      target = '/(trainer-tabs)';
+    const hasHeight = profile?.height !== null && profile?.height !== undefined;
+    const hasWeight = profile?.weight !== null && profile?.weight !== undefined;
+    const hasGoals = Array.isArray(profile?.goals) && profile?.goals.length > 0;
+    if (!hasHeight || !hasWeight || !hasGoals) {
+      pendingNotificationRouteRef.current = null;
+      return;
     }
 
+    const target = pendingRoute;
     pendingNotificationRouteRef.current = null;
 
     try {
       if (target === '/(tabs)') {
         if (rootSegment !== '(tabs)') {
           router.replace('/(tabs)' as any);
-        }
-        return;
-      }
-
-      if (target === '/(trainer-tabs)') {
-        if (rootSegment !== '(trainer-tabs)') {
-          router.replace('/(trainer-tabs)' as any);
         }
         return;
       }
@@ -598,12 +611,15 @@ function RootLayoutNav() {
         }
         const uid = session?.user?.id;
         if (uid) {
-          void flushOfflineQueue(uid).then((outcome) => {
-            if (outcome.status === 'revoked') {
+          void triggerVerifiedAutoFlush(uid, {
+            onBeforeFlush: reverifyOnlineSession,
+            onRevoked: () => {
               void signOut().then(() => {
                 router.replace('/(auth)/login');
               });
-            }
+            },
+            retryOnRemaining: true,
+            ignoreBackoff: true,
           });
         }
         if (uid && pushRegisteredRef.current !== uid) {
@@ -625,18 +641,39 @@ function RootLayoutNav() {
     return () => {
       subscription.remove();
     };
-  }, [isPickerSuppressed, session?.user?.id]);
+  }, [isPickerSuppressed, session?.user?.id, reverifyOnlineSession, signOut]);
+
+  // Authenticated startup auto-flush (independent of hasVerifiedSession)
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid || isLoading || isProLoading) return;
+    void triggerVerifiedAutoFlush(uid, {
+      onBeforeFlush: reverifyOnlineSession,
+      onRevoked: () => {
+        void signOut().then(() => {
+          router.replace('/(auth)/login');
+        });
+      },
+      delayMs: 400,
+      retryOnRemaining: true,
+      ignoreBackoff: true,
+    });
+  }, [session?.user?.id, isLoading, isProLoading, reverifyOnlineSession, signOut]);
 
   // TD-036: Auto-flush offline queue on network reconnection (offline -> online)
   useEffect(() => {
     const uid = session?.user?.id;
     if (!uid) return;
-    return subscribeNetInfoAutoFlush(uid, () => {
-      void signOut().then(() => {
-        router.replace('/(auth)/login');
-      });
-    });
-  }, [session?.user?.id, signOut]);
+    return subscribeNetInfoAutoFlush(
+      uid,
+      () => {
+        void signOut().then(() => {
+          router.replace('/(auth)/login');
+        });
+      },
+      reverifyOnlineSession
+    );
+  }, [session?.user?.id, signOut, reverifyOnlineSession]);
 
   // Route cold-start and warm auth deep links (macrostack://auth/callback or legacy macrostack://update-password)
   // into /auth/callback without duplicating token verification.
@@ -690,10 +727,7 @@ function RootLayoutNav() {
         rootSegment === 'update-password';
       const inOnboarding =
         rootSegment === 'onboarding' || rootSegment === '(onboarding)';
-      const inClientTabs = rootSegment === '(tabs)' || rootSegment === 'tabs';
-      const inTrainerTabs =
-        rootSegment === '(trainer-tabs)' || rootSegment === 'trainer-tabs';
-      const inProfile = rootSegment === 'profile';
+      const inTrainerPortal = rootSegment === 'trainer-portal';
       const isRoot = !rootSegment || (rootSegment as string) === 'index';
 
       // 1. Kick unauthenticated users to login if not already in auth flow or invite bridge
@@ -717,35 +751,43 @@ function RootLayoutNav() {
       // 1b. STRICT AUTH INTERCEPTOR: Validate local session against Supabase backend
       // Fail closed on any revocation/401/403; grant offline grace ONLY on network/timeout when cached profile exists.
       if (session && !hasVerifiedSession.current) {
-        try {
-          const getUserPromise = supabase.auth.getUser();
-          const timeoutPromise = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('getUser timeout')), 8000)
-          );
-          const { data: userData, error } = await Promise.race([getUserPromise, timeoutPromise]);
-          if (error) {
-            if (!isAuthRevocationError(error) && isNetworkOrTimeoutError(error) && profile) {
-              // Offline grace: keep cached non-banned session active until network returns
+        const deviceOffline = await getIsDeviceOffline();
+        if (deviceOffline && profile) {
+          // Offline boot: keep cached non-banned session active until network returns
+        } else {
+          try {
+            const getUserPromise = supabase.auth.getUser();
+            const timeoutPromise = new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('getUser timeout')), 8000)
+            );
+            const { data: userData, error } = await Promise.race([getUserPromise, timeoutPromise]);
+            if (error) {
+              if (!isAuthRevocationError(error) && isNetworkOrTimeoutError(error) && profile) {
+                // Offline grace: keep cached non-banned session active until network returns
+              } else {
+                console.warn('[RootLayout] Dead or revoked session detected. Kicking out.');
+                await signOut();
+                router.replace('/(auth)/login');
+                return;
+              }
+            } else if (!userData?.user) {
+              console.warn('[RootLayout] Missing user on session check. Kicking out.');
+              await signOut();
+              router.replace('/(auth)/login');
+              return;
             } else {
-              console.warn('[RootLayout] Dead or revoked session detected. Kicking out.');
+              hasVerifiedSession.current = true;
+              const verified = await reverifyOnlineSession();
+              if (verified) {
+                void flushOfflineQueue(userData.user.id);
+              }
+            }
+          } catch (err) {
+            if (isAuthRevocationError(err) || !isNetworkOrTimeoutError(err) || !profile) {
               await signOut();
               router.replace('/(auth)/login');
               return;
             }
-          } else if (!userData?.user) {
-            console.warn('[RootLayout] Missing user on session check. Kicking out.');
-            await signOut();
-            router.replace('/(auth)/login');
-            return;
-          } else {
-            hasVerifiedSession.current = true;
-            void flushOfflineQueue(userData.user.id);
-          }
-        } catch (err) {
-          if (isAuthRevocationError(err) || !isNetworkOrTimeoutError(err) || !profile) {
-            await signOut();
-            router.replace('/(auth)/login');
-            return;
           }
         }
       }
@@ -765,7 +807,7 @@ function RootLayoutNav() {
         }
         return;
       } else if (inSuspendedScreen) {
-        router.replace((userRole === 'trainer' ? '/(trainer-tabs)' : '/(tabs)') as any);
+        router.replace((userRole === 'trainer' ? '/trainer-portal' : '/(tabs)') as any);
         return;
       }
 
@@ -781,31 +823,20 @@ function RootLayoutNav() {
         }
         return;
       } else if (inLockScreen) {
-        router.replace('/(tabs)');
+        router.replace((userRole === 'trainer' ? '/trainer-portal' : '/(tabs)') as any);
         return;
       }
 
       // 2. Dynamic RBAC Routing Interceptor
       if (userRole === 'trainer') {
-        // Trainer boundary:
-        // - Block from auth group (except update-password)
-        // - Block from client onboarding and client tabs
-        if (inAuthGroup) {
-          if (segments[1] === 'update-password') {
-            return;
-          }
-          router.replace('/(trainer-tabs)' as any);
-          return;
-        }
-
-        if (inClientTabs || inOnboarding || inProfile) {
-          router.replace('/(trainer-tabs)' as any);
+        // Strict trainer allowlist: only trainer-portal, suspended, update-password, and auth callbacks
+        if (!inTrainerPortal && !inSuspendedScreen && !isUpdatePassword && !isAuthCallback) {
+          router.replace('/trainer-portal' as any);
           return;
         }
       } else {
-        // Client boundary:
-        // - Block from trainer tabs
-        if (inTrainerTabs) {
+        // Client boundary: block from trainer-portal holding screen
+        if (inTrainerPortal) {
           router.replace('/(tabs)');
           return;
         }
@@ -849,7 +880,7 @@ function RootLayoutNav() {
     };
 
     verifySessionAndRoute();
-  }, [session, profile, role, isLoading, isProLoading, segments, rootNavigationState?.key, signOut]);
+  }, [session, profile, role, isLoading, isProLoading, isOfflineMode, segments, rootNavigationState?.key, signOut, reverifyOnlineSession]);
 
   const { effectiveTheme, colors } = useTheme();
 
@@ -859,6 +890,31 @@ function RootLayoutNav() {
         <StatusBar style={effectiveTheme === 'dark' ? 'light' : 'dark'} />
         <ActivityIndicator size="large" color={colors.primary} />
       </View>
+    );
+  }
+
+  if (session && offlineGraceExpired) {
+    return (
+      <>
+        <StatusBar style={effectiveTheme === 'dark' ? 'light' : 'dark'} />
+        <OfflineGraceExpiredView
+          userId={session.user.id}
+          reason={offlineGraceReason}
+          checking={retryingOfflineGrace}
+          onRetry={() => {
+            if (retryingOfflineGrace) return;
+            setRetryingOfflineGrace(true);
+            void reverifyOnlineSession()
+              .then((ok) => {
+                if (ok) {
+                  void flushOfflineQueue(session.user.id);
+                }
+              })
+              .finally(() => setRetryingOfflineGrace(false));
+          }}
+          onSignOut={() => void signOut()}
+        />
+      </>
     );
   }
 
@@ -882,10 +938,10 @@ function RootLayoutNav() {
       <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right', contentStyle: { backgroundColor: colors.background } }}>
         <Stack.Screen name="index" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
-        <Stack.Screen name="(trainer-tabs)" options={{ animation: 'fade' }} />
+        <Stack.Screen name="trainer-portal" options={{ headerShown: false, animation: 'fade' }} />
         <Stack.Screen name="recipe/[id]" options={{ headerShown: false }} />
         <Stack.Screen name="recipe/cooking-mode" options={{ presentation: 'fullScreenModal', headerShown: false }} />
-        <Stack.Screen name="recipe/import-url" options={{ presentation: 'modal', headerShown: false }} />
+        <Stack.Screen name="recipe/create" options={{ headerShown: false }} />
         <Stack.Screen name="recipe/import-ocr" options={{ presentation: 'modal', headerShown: false }} />
 
         <Stack.Screen name="(auth)" options={{ animation: 'fade' }} />
@@ -905,6 +961,7 @@ function RootLayoutNav() {
         />
         <Stack.Screen name="upgrade" options={{ presentation: 'modal', headerShown: false }} />
         <Stack.Screen name="subscription" options={{ headerShown: false }} />
+        <Stack.Screen name="offer/[slug]" options={{ headerShown: false }} />
         <Stack.Screen name="daily-blueprint" options={{ headerShown: false }} />
         <Stack.Screen name="weekly-report" options={{ headerShown: false }} />
         <Stack.Screen name="monthly-review" options={{ headerShown: false }} />

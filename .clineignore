@@ -4,3 +4,7 @@ node_modules/
 android/build/
 dist/
 .generated-embeddings/
+.env
+.env.local
+.env.*.local
+*-firebase-adminsdk-*.json

@@ -183,15 +183,15 @@ Deno.serve(async (req: Request) => {
 
       if (tokens.size > 0) {
         const coachName = String(callerProfile?.full_name || "").trim() || "Your Coach";
-        const zoneLabel = sites.length === 1 ? "1 zone" : `${sites.length} zones`;
+        const siteLabel = sites.length === 1 ? "1 site" : `${sites.length} sites`;
         const body = rawDueDate
-          ? `${coachName} requested a body measurement check-in (${zoneLabel}) by ${rawDueDate}.`
-          : `${coachName} requested a body measurement check-in (${zoneLabel}).`;
+          ? `${coachName} requested a body measurement check-in (${siteLabel}) by ${rawDueDate}.`
+          : `${coachName} requested a body measurement check-in (${siteLabel}).`;
 
         const messages = Array.from(tokens).map((to) => ({
           to,
           sound: "default",
-          title: "Body Measurement Check-In Requested",
+          title: "Body measurement check-in requested",
           body,
           data: {
             route: "/body-measurements",

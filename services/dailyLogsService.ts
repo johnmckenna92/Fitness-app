@@ -1,5 +1,17 @@
 import { supabase } from "../lib/supabase";
 import { DailyLog, MealType } from "../types/database";
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
+import {
+  enqueueOfflineMutation,
+  getOfflineReadCache,
+  getUkTodayIsoDate,
+  setOfflineReadCache,
+} from "./offlineStore";
+import {
+  isAuthRevocationError,
+  isNetworkOrTimeoutError,
+  notifyOfflineQueueChanged,
+} from "./offlineSyncEngine";
 
 export interface MacroTotals {
   calories: number;
@@ -276,6 +288,15 @@ export async function fetchRecentWeightLogs(
   limit: number = 14
 ): Promise<WeightLogEntry[]> {
   if (!userId) return [];
+  const readCached = async () => {
+    const cached = await getOfflineReadCache<WeightLogEntry[]>(userId, "weight_logs_recent");
+    return Array.isArray(cached) ? cached.slice(0, limit) : [];
+  };
+
+  if (await getIsDeviceOffline()) {
+    return readCached();
+  }
+
   try {
     const { data, error } = await (supabase as any)
       .from("weight_logs")
@@ -285,10 +306,25 @@ export async function fetchRecentWeightLogs(
       .limit(limit);
 
     if (error) {
+      if (isNetworkOrTimeoutError(error)) {
+        return readCached();
+      }
       return [];
     }
-    return (data ?? []) as WeightLogEntry[];
-  } catch {
+    const rows = (data ?? []) as WeightLogEntry[];
+    if (rows.length > 0) {
+      const existingCached = await readCached();
+      const pendingRows = existingCached.filter((item) => item.id.startsWith("offline_"));
+      const merged = [...pendingRows, ...rows]
+        .sort((a, b) => new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime())
+        .slice(0, Math.max(limit, 60));
+      void setOfflineReadCache(userId, "weight_logs_recent", merged);
+    }
+    return rows;
+  } catch (err) {
+    if (isNetworkOrTimeoutError(err)) {
+      return readCached();
+    }
     return [];
   }
 }
@@ -374,9 +410,59 @@ export async function recordWeightLog(
   weightKg: number,
   loggedAtIso: string = new Date().toISOString(),
   options?: { updateProfileBaseline?: boolean }
-): Promise<void> {
+): Promise<{ queued: boolean }> {
   const safeWeight = Math.round(weightKg * 10) / 10;
   const shouldUpdateProfile = options?.updateProfileBaseline !== false;
+  const ukDay = getUkTodayIsoDate(new Date(loggedAtIso));
+
+  const queueLocally = async (): Promise<{ queued: boolean }> => {
+    await enqueueOfflineMutation({
+      userId,
+      entityType: "weight_log",
+      operation: "upsert",
+      capturedDateUk: ukDay,
+      payload: {
+        weight_kg: safeWeight,
+        logged_at: loggedAtIso,
+        update_profile_baseline: shouldUpdateProfile,
+      },
+    });
+
+    const cached =
+      (await getOfflineReadCache<WeightLogEntry[]>(userId, "weight_logs_recent")) || [];
+    const optimisticEntry: WeightLogEntry = {
+      id: `offline_${ukDay}`,
+      user_id: userId,
+      weight_kg: safeWeight,
+      logged_at: loggedAtIso,
+    };
+    const filtered = cached.filter((item) => {
+      if (item.id === optimisticEntry.id) return false;
+      const itemUkDay = getUkTodayIsoDate(new Date(item.logged_at));
+      return itemUkDay !== ukDay;
+    });
+    const nextCache = [optimisticEntry, ...filtered]
+      .sort((a, b) => new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime())
+      .slice(0, 60);
+    await setOfflineReadCache(userId, "weight_logs_recent", nextCache);
+
+    if (shouldUpdateProfile) {
+      const snap = await getOfflineReadCache<Record<string, unknown>>(userId, "profile_snapshot");
+      if (snap && snap.id === userId) {
+        await setOfflineReadCache(userId, "profile_snapshot", {
+          ...snap,
+          weight: safeWeight,
+        });
+      }
+    }
+
+    notifyOfflineQueueChanged();
+    return { queued: true };
+  };
+
+  if (await getIsDeviceOffline()) {
+    return queueLocally();
+  }
 
   try {
     const { error: rpcError } = await (supabase as any).rpc("upsert_daily_weight_log", {
@@ -385,54 +471,23 @@ export async function recordWeightLog(
       p_update_profile_baseline: shouldUpdateProfile,
     });
     if (!rpcError) {
-      return;
+      return { queued: false };
     }
-  } catch {
-    // Fallback below if RPC is not yet applied
-  }
-
-  if (shouldUpdateProfile) {
-    const { error: profileError } = await supabase
-      .from("profiles")
-      .update({
-        weight: safeWeight,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", userId);
-
-    if (profileError) {
-      throw profileError;
+    if (isAuthRevocationError(rpcError)) {
+      throw rpcError;
     }
-  }
-
-  // Fallback same-day update or insert into weight_logs
-  try {
-    const dateStr = getLocalDateString(new Date(loggedAtIso));
-    const { startIso, nextDayStartIso } = getLocalDayBoundsISO(dateStr);
-    const { data: existing } = await (supabase as any)
-      .from("weight_logs")
-      .select("id")
-      .eq("user_id", userId)
-      .gte("logged_at", startIso)
-      .lt("logged_at", nextDayStartIso)
-      .order("logged_at", { ascending: false })
-      .limit(1);
-
-    if (Array.isArray(existing) && existing.length > 0 && existing[0]?.id) {
-      await (supabase as any)
-        .from("weight_logs")
-        .update({ weight_kg: safeWeight, logged_at: loggedAtIso })
-        .eq("id", existing[0].id)
-        .eq("user_id", userId);
-    } else {
-      await (supabase as any).from("weight_logs").insert({
-        user_id: userId,
-        weight_kg: safeWeight,
-        logged_at: loggedAtIso,
-      });
+    if (isNetworkOrTimeoutError(rpcError)) {
+      return queueLocally();
     }
-  } catch {
-    // Non-blocking if weight_logs table is not yet provisioned
+    throw rpcError;
+  } catch (err) {
+    if (isAuthRevocationError(err)) {
+      throw err;
+    }
+    if (isNetworkOrTimeoutError(err)) {
+      return queueLocally();
+    }
+    throw err;
   }
 }
 

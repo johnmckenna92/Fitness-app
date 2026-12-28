@@ -439,27 +439,21 @@ verify_jwt = true
 import_map = "./functions/get-recipes/deno.json"
 entrypoint = "./functions/get-recipes/index.ts"
 
-[functions.fatsecret-lookup]
+[functions.food-lookup]
 enabled = true
 verify_jwt = true
-import_map = "./functions/fatsecret-lookup/deno.json"
-entrypoint = "./functions/fatsecret-lookup/index.ts"
+import_map = "./functions/food-lookup/deno.json"
+entrypoint = "./functions/food-lookup/index.ts"
 
 [functions.ai-coach-chat]
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/ai-coach-chat/index.ts"
 
-[functions.coach-chat]
+[functions.parse-recipe-ingredients]
 enabled = true
 verify_jwt = true
-import_map = "./functions/coach-chat/deno.json"
-entrypoint = "./functions/coach-chat/index.ts"
-
-[functions.extract-recipe-url]
-enabled = true
-verify_jwt = true
-entrypoint = "./functions/extract-recipe-url/index.ts"
+entrypoint = "./functions/parse-recipe-ingredients/index.ts"
 
 [functions.extract-recipe-ocr]
 enabled = true
@@ -481,11 +475,6 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/image-safety/index.ts"
 
-[functions.ingredient-scanner]
-enabled = true
-verify_jwt = true
-entrypoint = "./functions/ingredient-scanner/index.ts"
-
 [functions.pt-plan]
 enabled = true
 verify_jwt = true
@@ -506,6 +495,11 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/admin-ops-trigger/index.ts"
 
+[functions.admin-promo-campaigns]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/admin-promo-campaigns/index.ts"
+
 [functions.stripe-checkout]
 enabled = true
 verify_jwt = true
@@ -520,3 +514,98 @@ entrypoint = "./functions/stripe-webhook/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/swipe-reminder-push/index.ts"
+
+[functions.coach-update-client-access]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/coach-update-client-access/index.ts"
+
+[functions.supercharge-recipe]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/supercharge-recipe/index.ts"
+
+[functions.generate-roster-summary]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/generate-roster-summary/index.ts"
+
+[functions.coach-checkin-prep]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/coach-checkin-prep/index.ts"
+
+[functions.run-coach-automations]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/run-coach-automations/index.ts"
+
+[functions.coach-bulk-nudge]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/coach-bulk-nudge/index.ts"
+
+[functions.play-rtdn-webhook]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/play-rtdn-webhook/index.ts"
+
+[functions.purge-scheduled-accounts]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/purge-scheduled-accounts/index.ts"
+
+[functions.admin-retry-compliance-job]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/admin-retry-compliance-job/index.ts"
+
+[functions.coach-request-body-measurements]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/coach-request-body-measurements/index.ts"
+
+[functions.coach-request-progress-photos]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/coach-request-progress-photos/index.ts"
+
+[functions.coach-send-invite-email]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/coach-send-invite-email/index.ts"
+
+[functions.coach-send-nudge]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/coach-send-nudge/index.ts"
+
+[functions.get-client-progress-photo]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/get-client-progress-photo/index.ts"
+
+[functions.meal-engine]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/meal-engine/index.ts"
+
+[functions.monthly-review-headline]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/monthly-review-headline/index.ts"
+
+[functions.send-security-email]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/send-security-email/index.ts"
+
+[functions.stripe-portal]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/stripe-portal/index.ts"
+
+[functions.verify-play-purchase]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/verify-play-purchase/index.ts"

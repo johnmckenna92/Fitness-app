@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
+import { AppText as Text } from "../components/ui/AppText";
+import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
 import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
@@ -27,18 +28,30 @@ interface TierPlan {
   highlight?: boolean;
 }
 
+const FEATURE_HIGHLIGHT_MAP: Record<string, string> = {
+  flex_reserve: "Pro unlocks Weekly Flex Reserve so you can bank weekday calories for weekend Stacks.",
+  fit_limits: "Pro unlocks Fit My Limits to trim any Stack automatically to your macro budget.",
+  stack_planner: "Pro unlocks adding custom Stacks to your Weekly Planner, Shopping List, and Share Card.",
+  saved_stacks: "Pro unlocks unlimited Saved Stacks beyond your 1 free saved Stack.",
+  voice_recipe: "Pro unlocks Voice Recipe Creator for hands-free ingredient and step dictation.",
+  supercharge: "Pro unlocks Recipe Supercharge to boost protein while keeping calories steady.",
+  cooking_mode: "Pro unlocks hands-free Cook Mode with voice step playback.",
+  shopping_list: "Pro unlocks unlimited weekly meal plans and shopping list recipe additions.",
+  meal_planner: "Pro unlocks Weekly Planner Auto-Fill and instant meal swaps.",
+};
+
 const CANONICAL_TIERS: TierPlan[] = [
   {
     id: "free",
     name: "Free",
     price: "£0",
     period: "forever",
-    description: "Essential foundation for daily nutrition and fitness tracking.",
+    description: "Everything you need to track macros, weight, workouts, and progress every day.",
     features: [
-      "Macro Tracking & Barcode Scanning",
-      "Manual Weekly Training Days",
-      "Weekly Review Summary",
-      "2 Weekly Shopping List Recipe Additions",
+      "Macro tracking and barcode scanning",
+      "Manual weekly training days",
+      "Weekly and monthly progress reviews",
+      "2 weekly shopping list recipe additions",
     ],
   },
   {
@@ -46,16 +59,15 @@ const CANONICAL_TIERS: TierPlan[] = [
     name: "Pro",
     badge: "FULL ACCESS",
     price: "£9.99",
-    period: "per month",
-    description: "Adaptive training blueprints, smart scanning, rolling activity scaling, and coaching tools.",
+    period: "mo",
+    description: "Full access to smart meal planning, adaptive targets, recipe tools, and MacroStack Coach.",
     features: [
-      "5 Daily Discovery Swipes & Unlimited Weekly Recipes",
-      "Adaptive Training Blueprint",
-      "Dynamic Activity Level (7-Day Rolling Scaling)",
-      "Smart Label & Plan Scanner",
-      "Web Recipe URL Importer",
-      "Hands-Free Cooking Mode & MacroStack Coach",
-      "Full Weight Trends & Weekly Review Graphs",
+      "Unlimited weekly meal plans and shopping lists",
+      "Full Build Your Stack (Fit My Limits, Flex Reserve, unlimited saves)",
+      "Fix My Meal and 24/7 MacroStack Coach",
+      "Automatic training-day and activity target scaling",
+      "Label scanner, voice recipe creator, and Recipe Supercharge",
+      "Hands-free Cook Mode and 7-day rolling weight trends",
     ],
     highlight: true,
   },
@@ -63,11 +75,13 @@ const CANONICAL_TIERS: TierPlan[] = [
 
 export default function SubscriptionScreen() {
   const router = useRouter();
+  const { feature } = useLocalSearchParams<{ feature?: string }>();
   const insets = useSafeAreaInsets();
   const { refreshProfile, profile } = useAuth();
   const { colors, isDark } = useTheme();
   const { isActiveTrainerLinked, tier: currentTier, isTrial, trialEndsAt } = useEntitlements();
   const [inlineError, setInlineError] = useState<string | null>(null);
+  const [inlineSuccess, setInlineSuccess] = useState<string | null>(null);
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [storePrice, setStorePrice] = useState<string>("£9.99");
@@ -93,8 +107,9 @@ export default function SubscriptionScreen() {
   const handleUpgrade = async () => {
     if (isActiveTrainerLinked || isPurchasing) return;
     setInlineError(null);
+    setInlineSuccess(null);
     if (Platform.OS !== "android") {
-      setInlineError("In-app upgrades on this platform are managed via your App Store or web account.");
+      setInlineError("In-app upgrades on this platform are managed via your App Store account.");
       return;
     }
 
@@ -103,11 +118,8 @@ export default function SubscriptionScreen() {
       const result = await purchasePlayProSubscription();
       if (result.ok) {
         await refreshProfile();
-        Toast.show({
-          type: "success",
-          text1: "Pro Unlocked",
-          text2: "Your MacroStack Pro membership is now active.",
-        });
+        triggerSaveTick();
+        setInlineSuccess("Your MacroStack Pro membership is now active.");
       } else if (!result.cancelled && result.message) {
         setInlineError(result.message);
       }
@@ -119,16 +131,14 @@ export default function SubscriptionScreen() {
   const handleRestore = async () => {
     if (isActiveTrainerLinked || isRestoring) return;
     setInlineError(null);
+    setInlineSuccess(null);
     setIsRestoring(true);
     try {
       const result = await restorePlayPurchases();
       if (result.ok) {
         await refreshProfile();
-        Toast.show({
-          type: "success",
-          text1: "Purchases Restored",
-          text2: "Your Pro subscription has been restored.",
-        });
+        triggerSaveTick();
+        setInlineSuccess("Your Pro subscription has been restored.");
       } else if (result.message) {
         setInlineError(result.message);
       }
@@ -138,6 +148,10 @@ export default function SubscriptionScreen() {
   };
 
   const formattedTrialExpiry = formatTrialExpiryUk(trialEndsAt);
+  const featureHighlightText =
+    typeof feature === "string" && FEATURE_HIGHLIGHT_MAP[feature]
+      ? FEATURE_HIGHLIGHT_MAP[feature]
+      : null;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
@@ -148,7 +162,36 @@ export default function SubscriptionScreen() {
           <Ionicons name="close" size={20} color={colors.text} />
         </TouchableOpacity>
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollBody, { paddingBottom: Math.max(insets.bottom, 20) + 16 }]}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollBody, { paddingBottom: Math.max(insets.bottom, 24) + 32 }]}>
+        {featureHighlightText && !isActiveTrainerLinked && currentTier !== "pro" && (
+          <View
+            style={[
+              styles.inlineErrorBanner,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+            ]}
+          >
+            <Ionicons name="sparkles-outline" size={17} color={colors.primaryText} style={{ marginTop: 1 }} />
+            <Text style={[styles.inlineErrorText, { color: colors.text }]}>{featureHighlightText}</Text>
+          </View>
+        )}
+        {inlineSuccess && (
+          <View
+            style={[
+              styles.inlineErrorBanner,
+              { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder },
+            ]}
+          >
+            <Ionicons name="checkmark-circle-outline" size={18} color={colors.primaryText} style={{ marginTop: 1 }} />
+            <Text style={[styles.inlineErrorText, { color: colors.text }]}>{inlineSuccess}</Text>
+            <TouchableOpacity
+              onPress={() => setInlineSuccess(null)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Dismiss notice"
+            >
+              <Ionicons name="close" size={16} color={colors.textSecondary} />
+            </TouchableOpacity>
+          </View>
+        )}
         {inlineError && (
           <View
             style={[
@@ -174,7 +217,7 @@ export default function SubscriptionScreen() {
           </View>
           <Text style={[styles.title, { color: colors.text }]}>Choose Your Plan</Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Unlock smart plan scanning, adaptive training blueprints, and coaching utilities.
+            Unlock adaptive targets, hands-free cooking, smart meal tools, and unlimited planning.
           </Text>
         </View>
         {isActiveTrainerLinked ? (
@@ -203,7 +246,7 @@ export default function SubscriptionScreen() {
                 >
                   {tierItem.badge && (
                     <View style={[styles.tierBadge, { backgroundColor: colors.primary }]}>
-                      <Text style={styles.tierBadgeText}>{tierItem.badge}</Text>
+                      <Text style={[styles.tierBadgeText, { color: colors.onPrimary }]}>{tierItem.badge}</Text>
                     </View>
                   )}
                   <View style={styles.cardHeader}>
@@ -215,7 +258,7 @@ export default function SubscriptionScreen() {
                       <Text style={[styles.priceAmount, { color: colors.text }]}>
                         {tierItem.id === "pro" ? storePrice : tierItem.price}
                       </Text>
-                      <Text style={[styles.pricePeriod, { color: colors.textMuted }]}>/{tierItem.period}</Text>
+                      <Text style={[styles.pricePeriod, { color: colors.textMuted }]}>/ {tierItem.period}</Text>
                     </View>
                   </View>
                   <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
@@ -271,7 +314,7 @@ export default function SubscriptionScreen() {
                           <ActivityIndicator size="small" color={isDark ? colors.background : colors.surface} />
                         ) : (
                           <Text style={[styles.actionBtnText, { color: isDark ? colors.background : colors.surface }]}>
-                            Unlock Pro — {storePrice}/mo
+                            Unlock Pro ({storePrice}/mo)
                           </Text>
                         )}
                       </TouchableOpacity>
@@ -300,7 +343,7 @@ export default function SubscriptionScreen() {
         )}
 
         <Text style={[styles.disclaimer, { color: colors.textMuted }]}>
-          Cancel anytime. Instant access to upgraded capabilities.
+          Cancel anytime in Google Play. Access starts immediately.
         </Text>
       </ScrollView>
     </View>
@@ -342,12 +385,12 @@ const styles = StyleSheet.create({
   tierCard: { borderRadius: 20, borderWidth: 1, padding: 20, position: "relative" },
   highlightedCard: { borderWidth: 2 },
   tierBadge: { position: "absolute", top: -10, right: 16, paddingHorizontal: 10, paddingVertical: 3, borderRadius: 8 },
-  tierBadgeText: { color: "#0a0a0a", fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.5 },
+  tierBadgeText: { fontFamily: FONT_FAMILY.extrabold, fontSize: 10, letterSpacing: 0.5 },
   cardHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
   tierName: { fontFamily: FONT_FAMILY.extrabold, fontSize: 20, marginBottom: 2 },
   tierDescription: { fontFamily: FONT_FAMILY.regular, fontSize: 13, lineHeight: 18 },
   priceContainer: { alignItems: "flex-end" },
-  priceAmount: { fontFamily: FONT_FAMILY.extrabold, fontSize: 24 },
+  priceAmount: { fontFamily: FONT_FAMILY.extrabold, fontSize: 24, fontVariant: ["tabular-nums"] },
   pricePeriod: { fontFamily: FONT_FAMILY.semibold, fontSize: 11 },
   divider: { height: 1, marginVertical: 14 },
   featureList: { gap: 9, marginBottom: 16 },

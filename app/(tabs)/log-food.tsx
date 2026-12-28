@@ -9,6 +9,7 @@ import { sanitiseUkServingLabel } from "../../utils/servingSanitiser";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  BackHandler,
   Dimensions,
   FlatList,
   Keyboard,
@@ -26,7 +27,10 @@ import {
 import { showAppAlert } from "../../components/CustomAlert";
 import { EditFoodLogSheet } from "../../components/home/EditFoodLogSheet";
 import { AppText, AppText as Text } from "../../components/ui/AppText";
+import { OfflineNoticeBanner } from "../../components/ui/OfflineNoticeBanner";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
+import { useNetworkStatus } from "../../hooks/useNetworkStatus";
+import { getOfflineReadCache, setOfflineReadCache } from "../../services/offlineStore";
 import { useAppStore } from "../../store/useAppStore";
 import { getLocalDateString, updateDailyLog } from "../../services/dailyLogsService";
 import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
@@ -42,6 +46,7 @@ import { DailyLog, Recipe, UserMealSlot } from "../../types/database";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useDailyBlueprint } from "../../hooks/useDailyBlueprint";
+import { useEntitlements } from "../../hooks/useEntitlements";
 import { supabase } from "../../lib/supabase";
 import { UnifiedRecipe } from "../../types/recipe";
 import {
@@ -158,7 +163,7 @@ function buildLiquidServings(
     mk("330ml_can", "330ml can", 330),
     mk("500ml_bottle", "500ml bottle", 500),
     mk("250ml_glass", "250ml glass", 250),
-    mk("100ml", "100 ml", 100),
+    mk("100ml", "100ml", 100),
   ];
 }
 
@@ -170,7 +175,6 @@ export default function LogFoodScreen({
   const insets = useSafeAreaInsets();
   const mainScrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const navigation = useNavigation();
-  void navigation;
   try {
     useScrollToTop(mainScrollRef);
   } catch {
@@ -178,6 +182,9 @@ export default function LogFoodScreen({
   }
 
   const { session, profile, suppressLockForPicker } = useAuth();
+  const { hasFeature, isActiveTrainerLinked } = useEntitlements();
+  const showFixMyMeal = !isActiveTrainerLinked || hasFeature("smart_label_scanner");
+  const { isOffline } = useNetworkStatus();
   const routeParams = useLocalSearchParams<{
     slotId?: string;
     mealType?: string;
@@ -209,6 +216,35 @@ export default function LogFoodScreen({
   const [editingLogItem, setEditingLogItem] = useState<DailyLog | null>(null);
   const [isScannerActive, setIsScannerActive] = useState(false);
   const [isTorchOn, setIsTorchOn] = useState(false);
+
+  useEffect(() => {
+    navigation.setOptions({
+      tabBarStyle: isScannerActive ? { display: "none" } : undefined,
+    });
+    return () => {
+      navigation.setOptions({ tabBarStyle: undefined });
+    };
+  }, [isScannerActive, navigation]);
+
+  useFocusEffect(
+    useCallback(() => {
+      navigation.setOptions({
+        tabBarStyle: isScannerActive ? { display: "none" } : undefined,
+      });
+      return () => {
+        navigation.setOptions({ tabBarStyle: undefined });
+      };
+    }, [isScannerActive, navigation])
+  );
+
+  useEffect(() => {
+    if (!isScannerActive) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setIsScannerActive(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [isScannerActive]);
   const [isSheetOpen, setIsSheetOpen] = useState(() =>
     Boolean(initialRecipe || recipe),
   );
@@ -288,9 +324,56 @@ export default function LogFoodScreen({
     fats: 0,
   });
 
-  // Fetch today's consumed macros and itemized logs
+  // Fetch today's consumed macros and itemized logs (with SQLite 'daily_logs_today' offline fallback)
   const fetchTodayLogs = useCallback(async () => {
-    if (!session?.user?.id) return;
+    const uid = session?.user?.id;
+    if (!uid) return;
+    const todayStr = getLocalDateString();
+
+    const applyLogs = (items: DailyLogItem[]) => {
+      setTodayLogs(items);
+      const totals = items.reduce(
+        (acc, item) => ({
+          calories: acc.calories + (Number(item.calories) || 0),
+          protein: acc.protein + (Number(item.protein) || 0),
+          carbs: acc.carbs + (Number(item.carbs) || 0),
+          fats: acc.fats + (Number(item.fats) || 0),
+        }),
+        { calories: 0, protein: 0, carbs: 0, fats: 0 },
+      );
+      setDailyConsumed(totals);
+      useAppStore.setState((state) => ({
+        dailyLogsByDate: {
+          ...state.dailyLogsByDate,
+          [todayStr]: items as any,
+        },
+        loadedLogDates: {
+          ...state.loadedLogDates,
+          [todayStr]: true,
+        },
+      }));
+    };
+
+    const loadFromOfflineFallback = async () => {
+      const cached = await getOfflineReadCache<{ date?: string; logs?: DailyLogItem[] }>(
+        uid,
+        "daily_logs_today"
+      );
+      if (cached && cached.date === todayStr && Array.isArray(cached.logs)) {
+        applyLogs(cached.logs);
+        return;
+      }
+      const storeLogs = useAppStore.getState().dailyLogsByDate[todayStr];
+      if (Array.isArray(storeLogs)) {
+        applyLogs(storeLogs as unknown as DailyLogItem[]);
+      }
+    };
+
+    if (isOffline) {
+      await loadFromOfflineFallback();
+      return;
+    }
+
     try {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
@@ -298,44 +381,27 @@ export default function LogFoodScreen({
       const { data, error } = await supabase
         .from("daily_logs")
         .select("id, meal_type, food_name, serving_size, calories, protein, carbs, fats, logged_at")
-        .eq("user_id", session.user.id)
+        .eq("user_id", uid)
         .gte("logged_at", today.toISOString())
         .order("logged_at", { ascending: true });
 
       if (error) {
-        console.error("Failed to load today's daily logs:", error);
+        await loadFromOfflineFallback();
         return;
       }
 
       if (data) {
         const items = data as DailyLogItem[];
-        setTodayLogs(items);
-        const totals = items.reduce(
-          (acc, item) => ({
-            calories: acc.calories + (Number(item.calories) || 0),
-            protein: acc.protein + (Number(item.protein) || 0),
-            carbs: acc.carbs + (Number(item.carbs) || 0),
-            fats: acc.fats + (Number(item.fats) || 0),
-          }),
-          { calories: 0, protein: 0, carbs: 0, fats: 0 },
-        );
-        setDailyConsumed(totals);
-        const todayStr = getLocalDateString();
-        useAppStore.setState((state) => ({
-          dailyLogsByDate: {
-            ...state.dailyLogsByDate,
-            [todayStr]: items as any,
-          },
-          loadedLogDates: {
-            ...state.loadedLogDates,
-            [todayStr]: true,
-          },
-        }));
+        applyLogs(items);
+        void setOfflineReadCache(uid, "daily_logs_today", {
+          date: todayStr,
+          logs: items,
+        });
       }
-    } catch (e) {
-      console.error("Error fetching logs:", e);
+    } catch {
+      await loadFromOfflineFallback();
     }
-  }, [session]);
+  }, [session, isOffline]);
 
   const handleDeleteLogItem = useCallback(
     async (item: DailyLogItem) => {
@@ -371,7 +437,7 @@ export default function LogFoodScreen({
         console.error("Failed to delete log item:", err);
         setTodayLogs(previousLogs);
         setDailyConsumed(previousConsumed);
-        showAppAlert("Delete Failed", err?.message || "Could not remove food log.");
+        showAppAlert("Delete Failed", "Could not remove food log. Please try again.");
       }
     },
     [session, todayLogs, dailyConsumed],
@@ -568,7 +634,7 @@ export default function LogFoodScreen({
   // Debounced live autocomplete search with Circuit Breaker Protection
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (trimmed.length < 2) {
+    if (trimmed.length < 2 || isOffline) {
       return;
     }
 
@@ -589,9 +655,9 @@ export default function LogFoodScreen({
       setIsSearching(true);
       try {
         const { data, error } = await supabase.functions.invoke(
-          "fatsecret-lookup",
+          "food-lookup",
           {
-            body: { query: trimmed },
+            body: { query: trimmed, source_mode: "cofid_only" },
           },
         );
 
@@ -599,14 +665,14 @@ export default function LogFoodScreen({
 
         if (error || data?.error) {
           const status = extractHttpStatus(error);
-          recordCircuitFailure("fatsecret", error || data, { status });
+          recordCircuitFailure("food-lookup", error || data, { status });
           console.warn("[Food Search Error]", status ?? "", error || data?.error);
           setSearchResults([]);
           setSearchNotice(getFoodSearchNotice(data, status));
           return;
         }
 
-        recordCircuitSuccess("fatsecret");
+        recordCircuitSuccess("food-lookup");
         setSearchNotice(null);
 
         if (data?.foods?.food) {
@@ -638,7 +704,7 @@ export default function LogFoodScreen({
         autocompleteTimerRef.current = null;
       }
     };
-  }, [searchQuery, getFoodSearchNotice]);
+  }, [searchQuery, getFoodSearchNotice, isOffline]);
 
   const handleBarcodeScanned = useCallback(
     async ({ data }: { data: string }) => {
@@ -646,13 +712,18 @@ export default function LogFoodScreen({
       setIsScannerActive(false);
       setSearchNotice(null);
 
+      if (isOffline) {
+        setSearchNotice("Barcode scanning requires an internet connection.");
+        return;
+      }
+
       const cleanBarcode = (data || "").trim();
       if (!cleanBarcode) {
         setSearchNotice("Could not read that barcode. Please try scanning again.");
         return;
       }
 
-      const breakerStatus = isCircuitBreakerOpen("fatsecret");
+      const breakerStatus = isCircuitBreakerOpen("food-lookup");
       if (breakerStatus.isOpen) {
         setSearchNotice("Food search is briefly paused to let the service recover. Please try again shortly.");
         return;
@@ -660,7 +731,7 @@ export default function LogFoodScreen({
 
       try {
         const { data: result, error } = await supabase.functions.invoke(
-          "fatsecret-lookup",
+          "food-lookup",
           {
             body: { barcode: cleanBarcode, region: "GB" },
           },
@@ -668,13 +739,13 @@ export default function LogFoodScreen({
 
         if (error) {
           const status = extractHttpStatus(error);
-          recordCircuitFailure("fatsecret", error, { status });
+          recordCircuitFailure("food-lookup", error, { status });
           setSearchNotice(getFoodSearchNotice(error, status));
           return;
         }
 
         if (result?.error) {
-          recordCircuitFailure("fatsecret", result);
+          recordCircuitFailure("food-lookup", result);
           setSearchNotice(getFoodSearchNotice(result));
           return;
         }
@@ -684,7 +755,7 @@ export default function LogFoodScreen({
           return;
         }
 
-        recordCircuitSuccess("fatsecret");
+        recordCircuitSuccess("food-lookup");
 
         const food = result.food;
         if (!food || (!food.food_name && !food.name)) {
@@ -747,12 +818,12 @@ export default function LogFoodScreen({
         setSheetError(null);
         setIsSheetOpen(true);
       } catch (err: any) {
-        recordCircuitFailure("fatsecret", err);
+        recordCircuitFailure("food-lookup", err);
         console.warn("Barcode lookup failed:", err);
-        showAppAlert("Lookup Failed", "Food not found in database.");
+        setSearchNotice("No match found for that barcode. Try searching by name instead.");
       }
     },
-    [isScannerActive],
+    [isScannerActive, isOffline, getFoodSearchNotice],
   );
 
   const handleSelectSearchResult = async (item: FatSecretFoodOption) => {
@@ -761,7 +832,7 @@ export default function LogFoodScreen({
 
     const defaultServing: FatSecretServing = {
       serving_id: "default",
-      serving_description: `${parsed.grams || 100} ${parsed.unit}`,
+      serving_description: `${parsed.grams || 100}${parsed.unit}`,
       measurement_description: "serving",
       metric_serving_amount: parsed.grams || 100,
       metric_serving_unit: parsed.unit,
@@ -798,7 +869,7 @@ export default function LogFoodScreen({
     // Background enrichment with full nutritional profile if food_id is available
     if (item.food_id) {
       try {
-        const { data } = await supabase.functions.invoke("fatsecret-lookup", {
+        const { data } = await supabase.functions.invoke("food-lookup", {
           body: { food_id: item.food_id },
         });
 
@@ -863,7 +934,7 @@ export default function LogFoodScreen({
 
   const handleManualSearch = useCallback(async () => {
     const trimmed = searchQuery.trim();
-    if (!trimmed) return;
+    if (!trimmed || isOffline) return;
 
     Keyboard.dismiss();
 
@@ -872,7 +943,7 @@ export default function LogFoodScreen({
       autocompleteTimerRef.current = null;
     }
 
-    const breakerStatus = isCircuitBreakerOpen("fatsecret");
+    const breakerStatus = isCircuitBreakerOpen("food-lookup");
     if (breakerStatus.isOpen) {
       setSearchNotice("Food search is briefly paused to let the service recover. Please try again shortly.");
       return;
@@ -884,9 +955,9 @@ export default function LogFoodScreen({
 
     try {
       const { data, error } = await supabase.functions.invoke(
-        "fatsecret-lookup",
+        "food-lookup",
         {
-          body: { query: trimmed },
+          body: { query: trimmed, source_mode: "all" },
         },
       );
 
@@ -894,14 +965,14 @@ export default function LogFoodScreen({
 
       if (error) {
         const status = extractHttpStatus(error);
-        recordCircuitFailure("fatsecret", error, { status });
+        recordCircuitFailure("food-lookup", error, { status });
         setSearchResults([]);
         setSearchNotice(getFoodSearchNotice(error, status));
         return;
       }
 
       if (data?.error) {
-        recordCircuitFailure("fatsecret", data);
+        recordCircuitFailure("food-lookup", data);
         setSearchResults([]);
         setSearchNotice(getFoodSearchNotice(data));
         return;
@@ -912,7 +983,7 @@ export default function LogFoodScreen({
         return;
       }
 
-      recordCircuitSuccess("fatsecret");
+      recordCircuitSuccess("food-lookup");
       setSearchNotice(null);
 
       const list = data?.foods?.food
@@ -1036,7 +1107,7 @@ export default function LogFoodScreen({
       // NOTE: Persistent logging flow: no router.back() redirect
     } catch (err: any) {
       console.error("Save meal error:", err);
-      setSheetError(err?.message || "Could not save food log. Please try again.");
+      setSheetError("Could not save food log. Please try again.");
     } finally {
       setIsSaving(false);
     }
@@ -1159,7 +1230,7 @@ export default function LogFoodScreen({
                 color={isTorchOn ? colors.onPrimary : "#ffffff"}
               />
             </TouchableOpacity>
-          ) : isScannerActive ? (
+          ) : isScannerActive || !showFixMyMeal ? (
             <View style={{ width: 40 }} />
           ) : (
             <TouchableOpacity
@@ -1246,17 +1317,17 @@ export default function LogFoodScreen({
                 ]}
               >
                 <Ionicons name="camera-outline" size={54} color={colors.primary} />
-                <Text style={[styles.permissionTitle, { color: colors.text }]}>
+                <AppText style={[styles.permissionTitle, { color: colors.text }]}>
                   Camera Access Required
-                </Text>
-                <Text
+                </AppText>
+                <AppText
                   style={[
                     styles.permissionText,
                     { color: colors.textSecondary },
                   ]}
                 >
                   Camera permission is needed to scan food barcodes directly.
-                </Text>
+                </AppText>
                 <TouchableOpacity
                   style={[
                     styles.permissionButton,
@@ -1269,39 +1340,12 @@ export default function LogFoodScreen({
                   }}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.permissionButtonText}>
+                  <AppText style={[styles.permissionButtonText, { color: colors.onPrimary }]}>
                     Grant Permission
-                  </Text>
+                  </AppText>
                 </TouchableOpacity>
               </View>
             )}
-
-            <TouchableOpacity
-              style={[
-                styles.cancelScannerBtn,
-                {
-                  bottom: Math.max(insets.bottom + 20, 40),
-                  backgroundColor: isDark
-                    ? "rgba(15, 23, 42, 0.9)"
-                    : "rgba(255, 255, 255, 0.94)",
-                  borderColor: isDark
-                    ? "rgba(255, 255, 255, 0.2)"
-                    : "rgba(15, 23, 42, 0.14)",
-                },
-              ]}
-              onPress={() => setIsScannerActive(false)}
-              activeOpacity={0.8}
-            >
-              <Ionicons
-                name="close-circle"
-                size={20}
-                color={colors.text}
-                style={{ marginRight: 8 }}
-              />
-              <Text style={[styles.cancelScannerText, { color: colors.text }]}>
-                Cancel Scanner
-              </Text>
-            </TouchableOpacity>
           </View>
         ) : (
           /* STATE 2 & 3: NON-CAMERA (Search Bar + Dropdown or Targets/Quick Select) */
@@ -1333,7 +1377,7 @@ export default function LogFoodScreen({
                     autoCorrect={false}
                     maxLength={100}
                   />
-                  {isSearching && sourceTab === "foods" ? (
+                  {isSearching && !isOffline && searchQuery.trim().length >= 2 && sourceTab === "foods" ? (
                     <ActivityIndicator
                       size="small"
                       color={colors.primary}
@@ -1351,11 +1395,14 @@ export default function LogFoodScreen({
 
                 {sourceTab === "foods" && (
                   <TouchableOpacity
+                    disabled={isOffline}
                     style={[
                       styles.scanBarcodeButton,
-                      { backgroundColor: colors.primary, shadowColor: colors.primary },
+                      { backgroundColor: isOffline ? colors.surfaceSubtle : colors.primary, shadowColor: colors.primary },
+                      isOffline && { borderWidth: 1, borderColor: colors.borderSubtle, opacity: 0.55 },
                     ]}
                     onPress={() => {
+                      if (isOffline) return;
                       if (!permission?.granted) {
                         suppressLockForPicker();
                         setIsIntentionalBackground(true);
@@ -1364,8 +1411,14 @@ export default function LogFoodScreen({
                       setIsScannerActive(true);
                     }}
                     activeOpacity={0.8}
+                    accessibilityLabel="Scan barcode"
+                    accessibilityState={{ disabled: isOffline }}
                   >
-                    <Ionicons name="barcode-outline" size={24} color={colors.onPrimary} />
+                    <Ionicons
+                      name="barcode-outline"
+                      size={24}
+                      color={isOffline ? colors.textMuted : colors.onPrimary}
+                    />
                   </TouchableOpacity>
                 )}
               </View>
@@ -1422,8 +1475,18 @@ export default function LogFoodScreen({
               </View>
             </View>
 
+            {/* Offline Notice for Food Search & Barcode */}
+            {sourceTab === "foods" && isOffline && !isSheetOpen ? (
+              <View style={{ marginHorizontal: 20, marginTop: 12 }}>
+                <OfflineNoticeBanner
+                  title="You're offline"
+                  message="Connect to the internet to search foods or scan barcodes. Today's logs remain readable below."
+                />
+              </View>
+            ) : null}
+
             {/* Inline Food Search Notice */}
-            {sourceTab === "foods" && searchNotice && !isSheetOpen ? (
+            {sourceTab === "foods" && !isOffline && searchNotice && !isSheetOpen ? (
               <View
                 style={{
                   marginHorizontal: 20,
@@ -1453,9 +1516,33 @@ export default function LogFoodScreen({
                   <AppText style={[styles.resultsHeaderText, { color: colors.textSecondary }]}>
                     {sourceTab === "recipes" ? "MACROSTACK RECIPES" : "SAVED & CUSTOM RECIPES"}
                   </AppText>
-                  <AppText style={[styles.resultsCountBadge, { color: colors.primaryText }]}>
-                    {filteredSourceRecipes.length} available
-                  </AppText>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    {sourceTab === "saved" && (
+                      <TouchableOpacity
+                        onPress={() => router.push("/recipe/create" as any)}
+                        activeOpacity={0.75}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 4,
+                          paddingHorizontal: 10,
+                          paddingVertical: 5,
+                          borderRadius: 999,
+                          backgroundColor: colors.primarySoft,
+                          borderWidth: 1,
+                          borderColor: colors.primaryBorder,
+                        }}
+                      >
+                        <Ionicons name="add" size={14} color={colors.primaryText} />
+                        <AppText style={{ fontSize: 12, fontWeight: "700", color: colors.primaryText }}>
+                          Create Recipe
+                        </AppText>
+                      </TouchableOpacity>
+                    )}
+                    <AppText style={[styles.resultsCountBadge, { color: colors.primaryText }]}>
+                      {filteredSourceRecipes.length} available
+                    </AppText>
+                  </View>
                 </View>
 
                 {isLoadingRecipes ? (
@@ -1469,9 +1556,30 @@ export default function LogFoodScreen({
                     </AppText>
                     <AppText style={{ fontSize: 12, color: colors.textSecondary, textAlign: "center", marginTop: 4 }}>
                       {sourceTab === "saved"
-                        ? "Bookmark favourites or create custom recipes in the Recipes tab."
+                        ? "Bookmark favourites or build your own custom recipe."
                         : "Try a different search term or adjust your dietary filters."}
                     </AppText>
+                    {sourceTab === "saved" && (
+                      <TouchableOpacity
+                        onPress={() => router.push("/recipe/create" as any)}
+                        activeOpacity={0.8}
+                        style={{
+                          marginTop: 14,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          paddingHorizontal: 16,
+                          paddingVertical: 10,
+                          borderRadius: 12,
+                          backgroundColor: colors.primary,
+                        }}
+                      >
+                        <Ionicons name="add" size={16} color={colors.onPrimary} />
+                        <AppText style={{ fontSize: 13, fontWeight: "700", color: colors.onPrimary }}>
+                          Create Recipe
+                        </AppText>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 ) : (
                   <FlatList
@@ -1555,9 +1663,9 @@ export default function LogFoodScreen({
                         ) : (
                           <View style={[styles.resultItemIconFallback, { backgroundColor: colors.surfaceSubtle }]}>
                             <Ionicons
-                              name="fast-food-outline"
+                              name="restaurant-outline"
                               size={18}
-                              color={colors.primary}
+                              color={colors.primaryText}
                             />
                           </View>
                         )}
@@ -1570,7 +1678,7 @@ export default function LogFoodScreen({
                             {item.food_name}
                           </Text>
                           <Text
-                            style={[styles.resultItemSubtitle, { color: colors.textSecondary }]}
+                            style={[styles.resultItemSubtitle, { color: colors.textSecondary, fontVariant: ["tabular-nums"] }]}
                             numberOfLines={1}
                           >
                             {item.brand_name ? `${item.brand_name} • ` : ""}
@@ -1580,6 +1688,7 @@ export default function LogFoodScreen({
                             {parsed.protein > 0
                               ? ` • ${parsed.protein}g P`
                               : ""}
+                            {` • per ${parsed.grams || 100}${parsed.unit}`}
                           </Text>
                         </View>
 
@@ -1879,9 +1988,9 @@ export default function LogFoodScreen({
                     ) : (
                       <View style={[styles.sheetPlaceholderIcon, { backgroundColor: colors.surfaceSubtle }]}>
                         <Ionicons
-                          name="fast-food-outline"
+                          name="restaurant-outline"
                           size={24}
-                          color={colors.primary}
+                          color={colors.primaryText}
                         />
                       </View>
                     )}
@@ -2769,10 +2878,8 @@ const styles = StyleSheet.create({
   portionStepper: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#171717",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.1)",
     paddingHorizontal: 4,
     paddingVertical: 2,
   },
@@ -2780,7 +2887,6 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: "#262626",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -2793,20 +2899,19 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   quantityInput: {
-    color: "#f8fafc",
     fontSize: 16,
     fontWeight: "800",
     minWidth: 28,
     textAlign: "center",
     padding: 0,
+    fontVariant: ["tabular-nums"],
   },
   portionNumber: {
-    color: "#f8fafc",
     fontSize: 26,
     fontWeight: "800",
+    fontVariant: ["tabular-nums"],
   },
   portionUnit: {
-    color: "#64748b",
     fontSize: 11,
     fontWeight: "700",
     textTransform: "uppercase",
@@ -2818,29 +2923,25 @@ const styles = StyleSheet.create({
   },
   macroPreviewCard: {
     flex: 1,
-    backgroundColor: "#0a0a0a",
     paddingVertical: 12,
     paddingHorizontal: 6,
     borderRadius: 12,
     alignItems: "center",
     marginHorizontal: 4,
     borderWidth: 1,
-    borderColor: "#262626",
   },
   macroPreviewVal: {
-    color: "#f8fafc",
     fontSize: 15,
     fontWeight: "800",
     marginBottom: 3,
+    fontVariant: ["tabular-nums"],
   },
   macroPreviewLabel: {
-    color: "#64748b",
     fontSize: 10,
     fontWeight: "800",
     letterSpacing: 0.5,
   },
   sheetPrompt: {
-    color: "#94a3b8",
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 0.5,

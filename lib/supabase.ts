@@ -1,6 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, Session } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { Database } from '../types/database.types';
 
 const SECURE_STORE_CHUNK_SIZE = 1800;
@@ -93,13 +93,65 @@ if (!supabaseUrl || !supabaseAnonKey) {
   console.warn('[Supabase] Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY');
 }
 
+function deriveSupabaseStorageKey(url: string): string {
+  try {
+    const hostname = new URL(url).hostname;
+    const projectRef = hostname.split('.')[0];
+    if (projectRef) {
+      return `sb-${projectRef}-auth-token`;
+    }
+  } catch {
+    // Fallback
+  }
+  return 'sb-auth-token';
+}
+
+export const SUPABASE_AUTH_STORAGE_KEY = deriveSupabaseStorageKey(supabaseUrl);
+
 export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
   auth: {
     storage: ExpoSecureStoreAdapter,
+    storageKey: SUPABASE_AUTH_STORAGE_KEY,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
   },
 });
+
+export async function readRawSecureStoreSession(): Promise<Session | null> {
+  try {
+    const raw = await ExpoSecureStoreAdapter.getItem(SUPABASE_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, any>;
+    const candidate = parsed?.currentSession ?? parsed?.session ?? parsed;
+    if (!candidate || typeof candidate !== 'object') return null;
+    const userId = candidate?.user?.id;
+    if (typeof userId !== 'string' || !userId.trim()) return null;
+    return candidate as Session;
+  } catch {
+    return null;
+  }
+}
+
+export async function purgeSecureStoreAuthSession(): Promise<void> {
+  await ExpoSecureStoreAdapter.removeItem(SUPABASE_AUTH_STORAGE_KEY);
+}
+
+let lastAutoRefreshActive: boolean | null = null;
+
+export function syncSupabaseAutoRefresh(isOnline: boolean): void {
+  const shouldRun = Boolean(isOnline && AppState.currentState === 'active');
+  if (lastAutoRefreshActive === shouldRun) return;
+  lastAutoRefreshActive = shouldRun;
+  try {
+    if (shouldRun) {
+      void supabase.auth.startAutoRefresh();
+    } else {
+      void supabase.auth.stopAutoRefresh();
+    }
+  } catch {
+    // Non-blocking
+  }
+}
 
 

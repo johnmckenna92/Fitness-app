@@ -7,6 +7,7 @@ import {
   parseLocalDateString,
 } from "../services/dailyLogsService";
 import { hasCompletedWorkoutOnDate } from "../services/localWorkoutStore";
+import { getWorkoutsForDate } from "../services/localHealthStore";
 import { subscribeOfflineQueueChanges } from "../services/offlineSyncEngine";
 import {
   RollingActivityCache,
@@ -113,8 +114,13 @@ export function useDailyBlueprint(targetDateStr?: string): DailyBlueprintState {
       return;
     }
     const refresh = () => {
-      void hasCompletedWorkoutOnDate(uid, effectiveDateStr).then((res) => {
-        if (mounted) setWorkoutLoggedOnDate(res);
+      void Promise.all([
+        hasCompletedWorkoutOnDate(uid, effectiveDateStr),
+        getWorkoutsForDate(uid, effectiveDateStr).catch(() => []),
+      ]).then(([hasLoggedWorkout, hcWorkouts]) => {
+        if (mounted) {
+          setWorkoutLoggedOnDate(hasLoggedWorkout || hcWorkouts.length > 0);
+        }
       });
     };
     refresh();

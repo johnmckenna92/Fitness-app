@@ -202,10 +202,17 @@ export default function AccountSecurityScreen() {
             <View style={[styles.iconCircle, { backgroundColor: colors.primaryMuted }]}>
               <Ionicons name="key-outline" size={18} color={colors.primary} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 0 }}>
               <AppText style={[styles.cardTitle, { color: colors.text }]}>Password</AppText>
               <AppText style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>
-                Send a password reset link to {session?.user?.email || "your email"}
+                Send a password reset link to:
+              </AppText>
+              <AppText
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                style={{ fontSize: 12, color: colors.text, fontWeight: "600", marginTop: 2 }}
+              >
+                {session?.user?.email || "your email"}
               </AppText>
             </View>
           </View>

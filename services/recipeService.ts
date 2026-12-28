@@ -818,6 +818,7 @@ export function sortAndFilterRecipesByPreferences<T extends Recipe | UnifiedReci
         similarity: hasSimilarity ? matchScore / 100 : recipe.similarity,
       } as T,
       score: matchScore,
+      sortScore: matchScore + (recipe.is_coach_curated ? 8 : 0),
       weightScore,
     };
   });
@@ -851,6 +852,7 @@ export function sortAndFilterRecipesByPreferences<T extends Recipe | UnifiedReci
     });
   } else {
     scored.sort((a, b) => {
+      if (b.sortScore !== a.sortScore) return b.sortScore - a.sortScore;
       if (b.score !== a.score) return b.score - a.score;
       if (b.weightScore !== a.weightScore) return b.weightScore - a.weightScore;
       return String(a.recipe.id).localeCompare(String(b.recipe.id));
@@ -903,11 +905,20 @@ export async function fetchRecipesCatalog({
       : "recommended";
 
   try {
-    const authHeaders = await getAuthHeaders();
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData?.session?.access_token;
+    if (!accessToken) {
+      return {
+        data: [],
+        error: null,
+        hasMore: false,
+      };
+    }
+
     const { data: edgeData, error: edgeError } = await supabase.functions.invoke(
       "get-recipes",
       {
-        headers: authHeaders,
+        headers: { Authorization: `Bearer ${accessToken}` },
         body: {
           action: "fetch_catalog",
           page: page + 1,
@@ -928,13 +939,22 @@ export async function fetchRecipesCatalog({
     if (edgeError) {
       console.error("[recipeService] 'get-recipes' catalog error:", edgeError);
       const status = (edgeError as any).context?.status ?? (edgeError as any).status;
+      if (status === 401) {
+        return {
+          data: [],
+          error: null,
+          hasMore: false,
+        };
+      }
       const is429 =
         status === 429 ||
         edgeError.message?.includes("429") ||
         edgeError.message?.toLowerCase().includes("too many requests");
       return {
         data: [],
-        error: is429 ? "429 Too Many Requests" : (edgeError.message || "Failed to load recipes."),
+        error: is429
+          ? "429 Too Many Requests"
+          : "Could not load recipes right now. Pull down to try again.",
         hasMore: false,
       };
     }
@@ -943,12 +963,13 @@ export async function fetchRecipesCatalog({
     let recipes: Recipe[] = rawList.map(normalizeRecipe);
 
     // Ensure combinable AND filtering on client as well
-    if (mealType || protein || selectedTag || resolvedSortBy === "under_30_mins") {
+    if (mealType || protein || selectedTag || under30Mins || resolvedSortBy === "under_30_mins") {
       recipes = recipes.filter((r) =>
         matchesRecipeFilter(r, {
           mealType,
           protein,
           selectedTag,
+          under30Mins,
           sortBy: resolvedSortBy,
         })
       );
@@ -972,13 +993,22 @@ export async function fetchRecipesCatalog({
   } catch (err: any) {
     console.error("[recipeService] fetchRecipesCatalog exception:", err);
     const status = err?.context?.status ?? err?.status;
+    if (status === 401) {
+      return {
+        data: [],
+        error: null,
+        hasMore: false,
+      };
+    }
     const is429 =
       status === 429 ||
       err?.message?.includes("429") ||
       err?.message?.toLowerCase().includes("too many requests");
     return {
       data: [],
-      error: is429 ? "429 Too Many Requests" : (err?.message || "Failed to load recipes."),
+      error: is429
+        ? "429 Too Many Requests"
+        : "Could not load recipes right now. Pull down to try again.",
       hasMore: false,
     };
   }
@@ -1535,7 +1565,8 @@ export async function updateRecipe(
     ingredient_quantities?: string[];
     instructions?: string[];
     tags?: string[];
-    image_url?: string;
+    meal_types?: string[];
+    image_url?: string | null;
   }
 ): Promise<{ data: Recipe | null; error: string | null }> {
   try {

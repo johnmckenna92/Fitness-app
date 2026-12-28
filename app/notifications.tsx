@@ -53,6 +53,9 @@ const ALLOWED_ROUTE_PREFIXES = [
   "/fix-meal",
   "/subscription",
   "/workout/live",
+  "/daily-blueprint",
+  "/build-stack",
+  "/offer/",
 ] as const;
 
 function isAllowedRoute(pathname: string): boolean {
@@ -175,6 +178,10 @@ function resolveNotificationTarget(item: Notification): NotificationTarget | nul
       return { pathname: "/coach-hub", params: { tab: "info" } };
     case "coach_nudge":
       return { pathname: "/coach-hub" };
+    case "promo_offer": {
+      const slug = typeof payload?.slug === "string" ? payload.slug.trim() : "";
+      return slug ? { pathname: `/offer/${slug}` } : null;
+    }
     default:
       return null;
   }
@@ -426,7 +433,7 @@ export default function NotificationsScreen() {
                 >
                   <View style={styles.cardTopRow}>
                     <View style={styles.cardTitleWrap}>
-                      {!item.is_read && <View style={[styles.unreadDot, { backgroundColor: colors.destructive }]} />}
+                      {!item.is_read && <View style={[styles.unreadDot, { backgroundColor: colors.primary }]} />}
                       <Text
                         style={[
                           styles.cardTitle,
@@ -445,10 +452,10 @@ export default function NotificationsScreen() {
                     </View>
                   </View>
                   <Text style={[styles.cardMessage, { color: colors.textSecondary }]}>{item.message}</Text>
-                  {(target || !item.is_read) && (
+                  {!target && !item.is_read && (
                     <View style={styles.cardFooter}>
                       <Text style={[styles.cardFooterText, { color: colors.primaryText }]}>
-                        {target ? "Open" : "Tap to mark as read"}
+                        Tap to mark as read
                       </Text>
                     </View>
                   )}

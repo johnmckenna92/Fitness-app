@@ -15,6 +15,7 @@ import {
   getUkTodayIsoDate,
   setOfflineReadCache,
 } from "./offlineStore";
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import {
   flushOfflineQueue,
   isNetworkOrTimeoutError,
@@ -166,7 +167,7 @@ export async function saveLocalCompletedWorkouts(
   rows: WorkoutSessionSummary[]
 ): Promise<void> {
   if (!userId) return;
-  await setOfflineReadCache(userId, COMPLETED_WORKOUTS_CACHE_KEY, rows.slice(0, 30));
+  await setOfflineReadCache(userId, COMPLETED_WORKOUTS_CACHE_KEY, rows.slice(0, 50));
 }
 
 export async function hasCompletedWorkoutOnDate(
@@ -382,7 +383,9 @@ export async function queueCompletedWorkoutSession(params: {
   await saveLocalCompletedWorkouts(userId, nextLocal);
 
   notifyOfflineQueueChanged();
-  void flushOfflineQueue(userId);
+  if (!(await getIsDeviceOffline())) {
+    void flushOfflineQueue(userId);
+  }
   return localSummary;
 }
 
@@ -399,6 +402,25 @@ export async function markWorkoutSyncedInLocalCache(
       : item
   );
   await saveLocalCompletedWorkouts(userId, updated);
+
+  const overview = await getOfflineReadCache<{
+    activeCoachProgramme: unknown;
+    standaloneProgrammes: unknown[];
+    historicalCoachProgrammes: unknown[];
+    recentSessions: WorkoutSessionSummary[];
+    hasMoreSessions?: boolean;
+  }>(userId, "training_overview");
+  if (overview && Array.isArray(overview.recentSessions)) {
+    const nextRecent = overview.recentSessions.map((item) =>
+      item.client_offline_id === clientOfflineId || item.id === clientOfflineId
+        ? { ...item, id: serverSessionId, is_pending_sync: false }
+        : item
+    );
+    await setOfflineReadCache(userId, "training_overview", {
+      ...overview,
+      recentSessions: nextRecent,
+    });
+  }
 }
 
 export async function removeLocalCompletedWorkout(

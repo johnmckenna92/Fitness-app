@@ -67,7 +67,7 @@ export function CoachBioModal({ visible, onClose, trainer, avatarUri }: CoachBio
                 <Text style={{ color: colors.success, fontSize: 11, fontWeight: "800" }}>VERIFIED COACH</Text>
               </View>
               <Text style={[styles.name, { color: colors.text }]}>{trainerName}</Text>
-              <Text style={{ fontSize: 13, color: colors.textMuted, marginTop: 2 }}>Personal Trainer & Sports Nutritionist</Text>
+              <Text style={{ fontSize: 13, color: colors.textMuted, marginTop: 2 }}>Personal Trainer &amp; Performance Coach</Text>
             </View>
 
             <View style={[styles.sec, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>

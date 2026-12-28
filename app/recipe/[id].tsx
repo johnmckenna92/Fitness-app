@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { router, useLocalSearchParams } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { Zap } from "lucide-react-native";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Dimensions,
@@ -15,16 +16,18 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Toast from "react-native-toast-message";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
-import { CustomAlert } from "../../components/CustomAlert";
+import { CustomAlert, showAppAlert } from "../../components/CustomAlert";
 import { AddToPlannerSheet } from "../../components/planner/AddToPlannerSheet";
 import { AppText as Text } from "../../components/ui/AppText";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { useAuth } from "../../ctx/AuthContext";
+import { useSystemStatus } from "../../ctx/SystemStatusContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
+import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { uploadRecipeImage } from "../../lib/storage";
+import { supabase } from "../../lib/supabase";
 import { loadBookmarkedRecipes, toggleBookmark } from "../../services/bookmarkService";
 import {
   getLocalDateString,
@@ -33,18 +36,89 @@ import {
 import { addMealsToPlanner, getWeekStartDate } from "../../services/mealPlannerService";
 import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
 import { fetchRecipeById, updateRecipe } from "../../services/recipeService";
+import { appendAddedRecipeIngredients } from "../../services/shoppingListService";
 import { useAppStore } from "../../store/useAppStore";
 import { MealType, Recipe, UserMealSlot } from "../../types/database";
-import { getCombinedTotalTime, getMacrosPerServing } from "../../utils/formatters";
+import { formatUkInt, getCombinedTotalTime, getMacrosPerServing, parseDurationToMinutes } from "../../utils/formatters";
+import { setIsIntentionalBackground } from "../../utils/intentionalBackground";
 import { prepareImageForUpload } from "../../utils/mediaUpload";
-import { setIsIntentionalBackground } from "../_layout";
+import { superchargeCatalogueRecipe, SuperchargeChange, SuperchargeResult } from "../../utils/recipeSupercharger";
+
+function stripLeadingOf(name: string): string {
+  return name.trim().replace(/^of\s+/i, "");
+}
+
+function parseQtyAndName(line: string): { qty: string; name: string } {
+  const trimmed = line.trim();
+  const m = trimmed.match(/^(\d+(?:\.\d+)?\s*(?:g|kg|ml|l|tbsp|tsp))\s+(.+)$/i);
+  if (m) {
+    return { qty: m[1].replace(/\s+/g, ""), name: stripLeadingOf(m[2]) };
+  }
+  return { qty: "", name: stripLeadingOf(trimmed) };
+}
+
+function formatDiffBadge(action: SuperchargeChange["action"]): string {
+  if (action === "trim") return "Trim";
+  if (action === "add") return "Add";
+  if (action === "swap") return "Swap";
+  return "Boost";
+}
+
+function formatSuperchargeRow(ch: SuperchargeChange): {
+  badge: string;
+  name: string;
+  qtyText: string;
+  deltaText: string;
+} {
+  const badge = formatDiffBadge(ch.action);
+  const rawOrig = (ch.original || "").trim();
+  const isNoOriginal =
+    !rawOrig ||
+    rawOrig.toLowerCase() === "none" ||
+    rawOrig.toLowerCase() === "n/a" ||
+    rawOrig.toLowerCase() === "base recipe";
+
+  const nextParsed = parseQtyAndName(ch.updated);
+  if (ch.action === "add" || isNoOriginal) {
+    return {
+      badge,
+      name: nextParsed.name,
+      qtyText: nextParsed.qty ? `+${nextParsed.qty}` : ch.updated,
+      deltaText: ch.reason,
+    };
+  }
+
+  const origParsed = parseQtyAndName(rawOrig);
+  const sameName = origParsed.name.toLowerCase() === nextParsed.name.toLowerCase();
+  if (sameName && origParsed.qty && nextParsed.qty) {
+    return {
+      badge,
+      name: nextParsed.name,
+      qtyText: `${origParsed.qty} → ${nextParsed.qty}`,
+      deltaText: ch.reason,
+    };
+  }
+
+  return {
+    badge,
+    name: `${rawOrig} → ${ch.updated}`,
+    qtyText: "",
+    deltaText: ch.reason,
+  };
+}
 
 export default function RecipeDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, supercharged } = useLocalSearchParams<{ id: string; supercharged?: string }>();
   const insets = useSafeAreaInsets();
   const { profile, suppressLockForPicker } = useAuth();
   const { colors, isDark } = useTheme();
-  const { limits: tierLimits, getLimitReachedMessage } = useEntitlements();
+  const { limits: tierLimits, getLimitReachedMessage, hasFeature, isActiveTrainerLinked, hasProAccess } = useEntitlements();
+  const { isOffline } = useNetworkStatus();
+  const { status: systemStatus, markAiPausedLocally } = useSystemStatus();
+  const showCookingModeBtn = !isActiveTrainerLinked || hasFeature("cooking_mode");
+  const canUseCookingMode = hasFeature("cooking_mode");
+  const canUseSupercharge = isActiveTrainerLinked ? hasFeature("smart_kitchen") : hasProAccess;
+  const showSuperchargeControl = !isActiveTrainerLinked || hasFeature("smart_kitchen");
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const userMealSlots = useAppStore((s) => s.userMealSlots);
   const loadUserMealSlots = useAppStore((s) => s.loadUserMealSlots);
@@ -71,6 +145,13 @@ export default function RecipeDetailScreen() {
   const [isLogSheetOpen, setIsLogSheetOpen] = useState(false);
   const [isLoggingMeal, setIsLoggingMeal] = useState(false);
   const [logServingsInput, setLogServingsInput] = useState("1");
+  const [superchargeMode, setSuperchargeMode] = useState<"original" | "supercharged">("original");
+  const [isSupercharging, setIsSupercharging] = useState(false);
+  const [superchargeError, setSuperchargeError] = useState<string | null>(null);
+  const [customSupercharge, setCustomSupercharge] = useState<SuperchargeResult | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [isAddingToShop, setIsAddingToShop] = useState(false);
+  const autoSuperchargedRef = useRef(false);
 
   // Inline Edit Mode State
   const [isEditing, setIsEditing] = useState(false);
@@ -85,26 +166,29 @@ export default function RecipeDetailScreen() {
   const [isPhotoPickerOpen, setIsPhotoPickerOpen] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
-  useEffect(() => {
-    async function loadRecipe() {
-      if (!id) return;
-      setIsLoading(true);
-      try {
-        const data = await fetchRecipeById(id);
-        if (!data) throw new Error("Recipe not found.");
-        setRecipe(data);
-      } catch (err: any) {
-        setAlert({
-          visible: true,
-          title: "RECIPE ERROR",
-          message: err?.message || "Unable to retrieve recipe details.",
-        });
-      } finally {
-        setIsLoading(false);
-      }
+  const loadRecipe = useCallback(async () => {
+    if (!id) return;
+    setIsLoading((prev) => (recipe ? prev : true));
+    try {
+      const data = await fetchRecipeById(id);
+      if (!data) throw new Error("Recipe not found.");
+      setRecipe(data);
+    } catch (err: any) {
+      setAlert({
+        visible: true,
+        title: "RECIPE ERROR",
+        message: err?.message || "Unable to retrieve recipe details.",
+      });
+    } finally {
+      setIsLoading(false);
     }
-    loadRecipe();
-  }, [id]);
+  }, [id, recipe]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadRecipe();
+    }, [id])
+  );
 
   useEffect(() => {
     if (!profile?.id || !id) return;
@@ -112,6 +196,139 @@ export default function RecipeDetailScreen() {
       setIsBookmarked(list.some((r) => String(r.id) === String(id)));
     });
   }, [profile?.id, id]);
+
+  const catalogueSupercharge = useMemo<SuperchargeResult | null>(() => {
+    if (!recipe || recipe.source !== "macrostack_catalog") return null;
+    return superchargeCatalogueRecipe(
+      recipe,
+      profile?.dietary_preferences,
+      profile?.hard_exclusions
+    );
+  }, [recipe, profile?.dietary_preferences, profile?.hard_exclusions]);
+
+  const activeSupercharge: SuperchargeResult | null =
+    superchargeMode === "supercharged"
+      ? recipe?.source === "macrostack_catalog"
+        ? catalogueSupercharge?.available
+          ? catalogueSupercharge
+          : null
+        : customSupercharge?.available
+          ? customSupercharge
+          : null
+      : null;
+
+  const isSuperchargedActive = Boolean(activeSupercharge);
+
+  const handleSelectSuperchargeMode = async (mode: "original" | "supercharged") => {
+    setSuperchargeError(null);
+    if (mode === "original") {
+      setSuperchargeMode("original");
+      return;
+    }
+    if (!canUseSupercharge) {
+      if (!isActiveTrainerLinked) {
+        router.push({ pathname: "/subscription", params: { feature: "supercharge" } } as any);
+      }
+      return;
+    }
+    if (!recipe) return;
+
+    if (recipe.source === "macrostack_catalog") {
+      if (!catalogueSupercharge?.available) {
+        setSuperchargeError(
+          catalogueSupercharge?.unavailableReason ||
+            "No suitable high-protein adjustment matched your saved dietary exclusions."
+        );
+        return;
+      }
+      setSuperchargeMode("supercharged");
+      return;
+    }
+
+    if (customSupercharge?.available) {
+      setSuperchargeMode("supercharged");
+      return;
+    }
+
+    if (systemStatus.ai_paused) {
+      setSuperchargeError("Smart features are temporarily paused for maintenance.");
+      return;
+    }
+    if (isOffline) {
+      setSuperchargeError(
+        "Connect to the internet to supercharge custom recipes. Catalogue recipes work offline."
+      );
+      return;
+    }
+
+    setIsSupercharging(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("supercharge-recipe", {
+        body: { recipe_id: Number(recipe.id) },
+      });
+
+      if (error) {
+        let status = 0;
+        let msg = "";
+        let code = "";
+        const ctx = (error as { context?: Response })?.context;
+        if (ctx && typeof ctx.json === "function") {
+          status = ctx.status || 0;
+          const parsed = await ctx.clone().json().catch(() => null);
+          if (parsed && typeof parsed.error === "string") msg = parsed.error;
+          if (parsed && typeof parsed.code === "string") code = parsed.code;
+        }
+        if (status === 503 && code === "MAINTENANCE_PAUSED") {
+          markAiPausedLocally();
+        }
+        throw new Error(msg || "Could not optimise this recipe right now. Please try again.");
+      }
+
+      if (!data || typeof data !== "object" || !Array.isArray(data.supercharged_ingredients)) {
+        throw new Error("Could not optimise this recipe cleanly. Please try again.");
+      }
+
+      const base = getMacrosPerServing(recipe);
+      const result: SuperchargeResult = {
+        available: true,
+        changes: Array.isArray(data.changes) ? (data.changes as SuperchargeChange[]) : [],
+        superchargedIngredients: data.supercharged_ingredients.map(String),
+        originalMacros: {
+          calories: base.calories,
+          protein: base.protein,
+          carbs: base.carbs,
+          fats: base.fats,
+        },
+        superchargedMacros: {
+          calories: Number(data.macros?.calories ?? base.calories),
+          protein: Number(data.macros?.protein ?? base.protein),
+          carbs: Number(data.macros?.carbs ?? base.carbs),
+          fats: Number(data.macros?.fats ?? base.fats),
+        },
+        delta: {
+          calories: Number(data.delta?.calories ?? 0),
+          protein: Number(data.delta?.protein ?? 0),
+          carbs: Number(data.delta?.carbs ?? 0),
+          fats: Number(data.delta?.fats ?? 0),
+        },
+      };
+      setCustomSupercharge(result);
+      setSuperchargeMode("supercharged");
+    } catch (err: any) {
+      setSuperchargeError(err?.message || "Could not optimise this recipe right now.");
+    } finally {
+      setIsSupercharging(false);
+    }
+  };
+
+  useEffect(() => {
+    if (supercharged !== "1" || !recipe || !canUseSupercharge || autoSuperchargedRef.current) {
+      return;
+    }
+    autoSuperchargedRef.current = true;
+    void handleSelectSuperchargeMode("supercharged");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supercharged, recipe, canUseSupercharge]);
 
   const handleToggleBookmark = async () => {
     if (!profile?.id || !recipe) return;
@@ -122,19 +339,26 @@ export default function RecipeDetailScreen() {
 
   const handleLogToToday = async (slot: UserMealSlot) => {
     if (!profile?.id || !recipe) return;
-    const { calories: cal, protein: prot, carbs: carb, fats: fat } = getMacrosPerServing(recipe);
+    const baseMacros = getMacrosPerServing(recipe);
+    const cal = activeSupercharge ? activeSupercharge.superchargedMacros.calories : baseMacros.calories;
+    const prot = activeSupercharge ? activeSupercharge.superchargedMacros.protein : baseMacros.protein;
+    const carb = activeSupercharge ? activeSupercharge.superchargedMacros.carbs : baseMacros.carbs;
+    const fat = activeSupercharge ? activeSupercharge.superchargedMacros.fats : baseMacros.fats;
     const parsedServings = parseFloat(logServingsInput.replace(",", "."));
     const servingsCount = Number.isFinite(parsedServings) && parsedServings > 0 ? parsedServings : 1;
     const dbMealType = capitalizeBaseCategory(slot.base_category) as MealType;
     const slotId = slot.id.startsWith("default-") ? null : slot.id;
 
+    setActionError(null);
     setIsLoggingMeal(true);
     try {
       await insertDailyLog(profile.id, {
         meal_type: dbMealType,
         slot_id: slotId,
         slot_label: slot.name,
-        food_name: recipe.title || "Recipe Meal",
+        food_name: isSuperchargedActive
+          ? `${recipe.title || "Recipe Meal"} (Supercharged)`
+          : recipe.title || "Recipe Meal",
         calories: Math.round(cal * servingsCount),
         protein: Math.round(prot * servingsCount),
         carbs: Math.round(carb * servingsCount),
@@ -147,11 +371,7 @@ export default function RecipeDetailScreen() {
       setLogServingsInput("1");
       triggerSaveTick();
     } catch (err: any) {
-      Toast.show({
-        type: "error",
-        text1: "Log Failed",
-        text2: err?.message || "Could not log recipe.",
-      });
+      setActionError(err?.message || "Could not log recipe.");
     } finally {
       setIsLoggingMeal(false);
     }
@@ -195,16 +415,22 @@ export default function RecipeDetailScreen() {
         }
       }
 
-      const macros = getMacrosPerServing(recipe);
+      const baseMacros = getMacrosPerServing(recipe);
+      const macros = activeSupercharge
+        ? { ...baseMacros, ...activeSupercharge.superchargedMacros }
+        : baseMacros;
+      const activeIngs = activeSupercharge
+        ? activeSupercharge.superchargedIngredients
+        : recipe.ingredients;
       const rawIngs =
-        recipe.ingredients.length > 0 ? recipe.ingredients : [`${recipe.title} ingredients`];
+        activeIngs.length > 0 ? activeIngs : [`${recipe.title} ingredients`];
 
       await addMealsToPlanner(
         profile.id,
         getWeekStartDate(),
         dayIndices.map((dayIndex) => ({
           recipeId: String(recipe.id),
-          title: recipe.title || "Meal",
+          title: isSuperchargedActive ? `${recipe.title || "Meal"} (Supercharged)` : recipe.title || "Meal",
           dayIndex,
           mealType,
           slotId: slotId ?? null,
@@ -222,16 +448,55 @@ export default function RecipeDetailScreen() {
       setIsPlannerSheetOpen(false);
       triggerSaveTick();
     } catch {
-      Toast.show({
-        type: "error",
-        text1: "Planner Error",
-        text2: "Failed to add recipe to weekly planner.",
-      });
+      setActionError("Failed to add recipe to weekly planner.");
+    }
+  };
+
+  const handleAddToShop = async () => {
+    if (!recipe || !profile?.id || isAddingToShop) return;
+    setActionError(null);
+    setIsAddingToShop(true);
+    try {
+      if (!isActiveTrainerLinked && tierLimits.maxShoppingListWeekly !== Infinity) {
+        const AsyncStorage = (await import("@react-native-async-storage/async-storage")).default;
+        const now = new Date();
+        const yearStart = new Date(now.getFullYear(), 0, 1);
+        const weekNum = Math.ceil(((now.getTime() - yearStart.getTime()) / 86400000 + yearStart.getDay() + 1) / 7);
+        const key = `@weekly_recipes_added_${profile.id}_${now.getFullYear()}-W${weekNum}`;
+        const raw = await AsyncStorage.getItem(key);
+        const addedIds: string[] = raw ? JSON.parse(raw).map(String) : [];
+        const recIdStr = String(recipe.id);
+        if (!addedIds.includes(recIdStr)) {
+          if (addedIds.length >= tierLimits.maxShoppingListWeekly) {
+            router.push({ pathname: "/subscription", params: { feature: "shopping_list" } } as any);
+            return;
+          }
+          await AsyncStorage.setItem(key, JSON.stringify([...addedIds, recIdStr]));
+        }
+      }
+      const activeIngs = activeSupercharge
+        ? activeSupercharge.superchargedIngredients
+        : recipe.ingredients;
+      const rawIngs =
+        activeIngs.length > 0 ? activeIngs : [`${recipe.title} ingredients`];
+      await appendAddedRecipeIngredients(rawIngs, profile.id);
+      triggerSaveTick();
+    } catch {
+      setActionError("Could not add ingredients to your shopping list.");
+    } finally {
+      setIsAddingToShop(false);
     }
   };
 
   const handleOpenEdit = () => {
     if (!recipe) return;
+    if (recipe.source === "user_custom") {
+      router.push({
+        pathname: "/recipe/create",
+        params: { recipeId: String(recipe.id) },
+      } as any);
+      return;
+    }
     setEditTitle(recipe.title || "");
     setEditPrepTime(recipe.prep_time || "");
     setEditCookTime(recipe.cook_time || "");
@@ -258,11 +523,7 @@ export default function RecipeDetailScreen() {
       if (source === "camera") {
         const { status } = await ImagePicker.requestCameraPermissionsAsync();
         if (status !== "granted") {
-          Toast.show({
-            type: "error",
-            text1: "Permission Required",
-            text2: "Camera access is needed to take a recipe photo.",
-          });
+          showAppAlert("Permission Required", "Camera access is needed to take a recipe photo.");
           return;
         }
         pickerResult = await ImagePicker.launchCameraAsync({
@@ -274,11 +535,7 @@ export default function RecipeDetailScreen() {
       } else {
         const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (status !== "granted") {
-          Toast.show({
-            type: "error",
-            text1: "Permission Required",
-            text2: "Photo library access is needed to select a recipe photo.",
-          });
+          showAppAlert("Permission Required", "Photo library access is needed to select a recipe photo.");
           return;
         }
         pickerResult = await ImagePicker.launchImageLibraryAsync({
@@ -301,11 +558,7 @@ export default function RecipeDetailScreen() {
         setEditImageMimeType(prepared.mimeType);
       }
     } catch (err: any) {
-      Toast.show({
-        type: "error",
-        text1: "Photo Error",
-        text2: err?.message || "Could not process the selected photo.",
-      });
+      showAppAlert("Photo Error", err?.message || "Could not process the selected photo.");
     }
   };
 
@@ -351,6 +604,11 @@ export default function RecipeDetailScreen() {
         throw new Error(error || "Failed to update recipe in database.");
       }
 
+      const resolvedUpdatedImage =
+        typeof data.image_url === "string" && data.image_url.startsWith("https://")
+          ? data.image_url
+          : editImagePreviewUri ?? undefined;
+
       setRecipe((prev) =>
         prev
           ? {
@@ -360,10 +618,10 @@ export default function RecipeDetailScreen() {
               cook_time: editCookTime.trim() || "N/A",
               servings: parsedServings,
               ingredients: parsedIngredients,
-              ...(uploadedImageUrl
+              ...(resolvedUpdatedImage
                 ? {
-                    image_url: uploadedImageUrl,
-                    images: [uploadedImageUrl],
+                    image_url: resolvedUpdatedImage,
+                    images: [resolvedUpdatedImage],
                     has_valid_image: true,
                   }
                 : {}),
@@ -390,7 +648,7 @@ export default function RecipeDetailScreen() {
     return (
       <View style={[styles.center, { paddingTop: insets.top }]}>
         <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={styles.loadingText}>LOADING RECIPE INTEL...</Text>
+        <Text style={styles.loadingText}>Loading recipe...</Text>
       </View>
     );
   }
@@ -398,10 +656,10 @@ export default function RecipeDetailScreen() {
   if (!recipe) {
     return (
       <View style={[styles.center, { paddingTop: insets.top }]}>
-        <Ionicons name="alert-circle-outline" size={48} color="#ef4444" />
-        <Text style={styles.errorTitle}>RECIPE UNAVAILABLE</Text>
+        <Ionicons name="alert-circle-outline" size={48} color={colors.error} />
+        <Text style={styles.errorTitle}>Recipe Unavailable</Text>
         <TouchableOpacity style={styles.backBtnFallback} onPress={() => router.back()}>
-          <Text style={styles.backBtnText}>RETURN TO DISCOVERY</Text>
+          <Text style={styles.backBtnText}>Return to Recipes</Text>
         </TouchableOpacity>
       </View>
     );
@@ -415,6 +673,13 @@ export default function RecipeDetailScreen() {
       : null;
   const timeFormatted = getCombinedTotalTime(recipe.prep_time, recipe.cook_time, recipe.total_time);
   const { calories, protein, carbs, fats, servings } = getMacrosPerServing(recipe);
+  const displayCalories = activeSupercharge ? activeSupercharge.superchargedMacros.calories : calories;
+  const displayProtein = activeSupercharge ? activeSupercharge.superchargedMacros.protein : protein;
+  const displayCarbs = activeSupercharge ? activeSupercharge.superchargedMacros.carbs : carbs;
+  const displayFats = activeSupercharge ? activeSupercharge.superchargedMacros.fats : fats;
+  const displayIngredients = activeSupercharge
+    ? activeSupercharge.superchargedIngredients
+    : recipe.ingredients;
   const isOwner = Boolean(recipe.user_id && profile?.id && recipe.user_id === profile.id);
 
   return (
@@ -423,7 +688,7 @@ export default function RecipeDetailScreen() {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: Math.max(insets.bottom, 20) + 48 }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -476,9 +741,9 @@ export default function RecipeDetailScreen() {
                 </TouchableOpacity>
               </View>
             ) : (
-              <>
+              <View style={[styles.heroTopRightCluster, { top: insets.top + 10 }]}>
                 <TouchableOpacity
-                  style={[styles.floatingEditBtn, { top: insets.top + 10, right: 82 }]}
+                  style={styles.floatingEditBtn}
                   onPress={handleToggleBookmark}
                   activeOpacity={0.8}
                   accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark recipe"}
@@ -490,7 +755,7 @@ export default function RecipeDetailScreen() {
                   />
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.floatingEditPill, { top: insets.top + 10 }]}
+                  style={styles.floatingEditPill}
                   onPress={handleOpenEdit}
                   activeOpacity={0.8}
                   accessibilityLabel="Edit recipe"
@@ -498,21 +763,23 @@ export default function RecipeDetailScreen() {
                   <Ionicons name="pencil" size={14} color={colors.text} />
                   <Text style={styles.floatingEditPillText}>Edit</Text>
                 </TouchableOpacity>
-              </>
+              </View>
             )
           ) : (
-            <TouchableOpacity
-              style={[styles.floatingEditBtn, { top: insets.top + 10 }]}
-              onPress={handleToggleBookmark}
-              activeOpacity={0.8}
-              accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark recipe"}
-            >
-              <Ionicons
-                name={isBookmarked ? "bookmark" : "bookmark-outline"}
-                size={18}
-                color={isBookmarked ? colors.primary : colors.text}
-              />
-            </TouchableOpacity>
+            <View style={[styles.heroTopRightCluster, { top: insets.top + 10 }]}>
+              <TouchableOpacity
+                style={styles.floatingEditBtn}
+                onPress={handleToggleBookmark}
+                activeOpacity={0.8}
+                accessibilityLabel={isBookmarked ? "Remove bookmark" : "Bookmark recipe"}
+              >
+                <Ionicons
+                  name={isBookmarked ? "bookmark" : "bookmark-outline"}
+                  size={18}
+                  color={isBookmarked ? colors.primary : colors.text}
+                />
+              </TouchableOpacity>
+            </View>
           )}
 
           {isEditing ? (
@@ -524,12 +791,12 @@ export default function RecipeDetailScreen() {
               <Ionicons name="camera-outline" size={15} color={colors.text} />
               <Text style={styles.changePhotoBtnText}>Change photo</Text>
             </TouchableOpacity>
-          ) : (
+          ) : timeFormatted ? (
             <View style={styles.heroBadge}>
               <Ionicons name="time-outline" size={14} color={isDark ? colors.text : colors.onPrimary} />
               <Text style={[styles.heroBadgeText, { color: isDark ? colors.text : colors.onPrimary }]}>{timeFormatted}</Text>
             </View>
-          )}
+          ) : null}
         </View>
 
         {isEditing ? (
@@ -597,6 +864,24 @@ export default function RecipeDetailScreen() {
         ) : (
           <>
         <View style={styles.header}>
+          {recipe.is_coach_curated ? (
+            <View
+              style={{
+                alignSelf: "flex-start",
+                backgroundColor: colors.primarySoft,
+                borderColor: colors.primaryBorder,
+                borderWidth: 1,
+                borderRadius: 999,
+                paddingHorizontal: 10,
+                paddingVertical: 3,
+                marginBottom: 8,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: "700", color: colors.primaryText }}>
+                Coach Pick
+              </Text>
+            </View>
+          ) : null}
           <Text style={styles.title}>{recipe.title}</Text>
 
           <View style={styles.servingsRow}>
@@ -604,13 +889,13 @@ export default function RecipeDetailScreen() {
               <Ionicons name="people-outline" size={14} color={colors.textSecondary} />
               <Text style={styles.servingsText}>{servings} {servings === 1 ? "Serving" : "Servings"}</Text>
             </View>
-            {recipe.prep_time && recipe.prep_time !== "N/A" && (
+            {recipe.prep_time && recipe.prep_time !== "N/A" && parseDurationToMinutes(recipe.prep_time) > 0 && (
               <View style={styles.servingsTag}>
                 <Ionicons name="timer-outline" size={14} color={colors.textSecondary} />
                 <Text style={styles.servingsText}>Prep: {recipe.prep_time}</Text>
               </View>
             )}
-            {recipe.cook_time && recipe.cook_time !== "N/A" && (
+            {recipe.cook_time && recipe.cook_time !== "N/A" && parseDurationToMinutes(recipe.cook_time) > 0 && (
               <View style={styles.servingsTag}>
                 <Ionicons name="flame-outline" size={14} color={colors.textSecondary} />
                 <Text style={styles.servingsText}>Cook: {recipe.cook_time}</Text>
@@ -618,27 +903,133 @@ export default function RecipeDetailScreen() {
             )}
           </View>
 
+          {showSuperchargeControl && (
+            <View style={styles.superchargeWrap}>
+              {canUseSupercharge ? (
+                <View style={[styles.superchargeToggleBar, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => void handleSelectSuperchargeMode("original")}
+                    style={[
+                      styles.superchargeSegment,
+                      superchargeMode === "original" && { backgroundColor: colors.card, borderColor: colors.cardBorder, borderWidth: 1 },
+                    ]}
+                  >
+                    <Text style={[styles.superchargeSegText, { color: superchargeMode === "original" ? colors.text : colors.textSecondary }]}>
+                      Original
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    disabled={isSupercharging}
+                    onPress={() => void handleSelectSuperchargeMode("supercharged")}
+                    style={[
+                      styles.superchargeSegment,
+                      superchargeMode === "supercharged" && { backgroundColor: colors.primary },
+                    ]}
+                  >
+                    {isSupercharging ? (
+                      <ActivityIndicator size="small" color={superchargeMode === "supercharged" ? colors.onPrimary : colors.primary} />
+                    ) : (
+                      <Zap size={13} color={superchargeMode === "supercharged" ? colors.onPrimary : colors.primaryText} />
+                    )}
+                    <Text style={[styles.superchargeSegText, { color: superchargeMode === "supercharged" ? colors.onPrimary : colors.text }]}>
+                      Supercharged
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => void handleSelectSuperchargeMode("supercharged")}
+                  style={[styles.superchargeUpsellBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}
+                >
+                  <Zap size={14} color={colors.primaryText} />
+                  <Text style={[styles.superchargeSegText, { color: colors.text }]}>Supercharge</Text>
+                  <View style={[styles.proBadge, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                    <Text style={[styles.proBadgeText, { color: colors.primaryText }]}>PRO</Text>
+                  </View>
+                </TouchableOpacity>
+              )}
+
+              {superchargeError ? (
+                <Text style={[styles.inlineError, { color: colors.destructive }]}>{superchargeError}</Text>
+              ) : null}
+
+              {activeSupercharge && (
+                <View style={[styles.diffCard, { backgroundColor: colors.card, borderColor: colors.primaryBorder }]}>
+                  <View style={styles.diffHeader}>
+                    <Zap size={14} color={colors.primaryText} />
+                    <Text style={[styles.diffSummary, { color: colors.primaryText }]}>
+                      +{activeSupercharge.delta.protein}g protein · {activeSupercharge.delta.calories >= 0 ? `+${activeSupercharge.delta.calories}` : activeSupercharge.delta.calories} kcal
+                    </Text>
+                  </View>
+                  <View style={[styles.diffList, { borderTopColor: colors.borderSubtle }]}>
+                    {activeSupercharge.changes.map((ch, idx) => {
+                      const row = formatSuperchargeRow(ch);
+                      return (
+                        <View
+                          key={idx}
+                          style={[
+                            styles.diffRow,
+                            idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderSubtle },
+                          ]}
+                        >
+                          <View style={[styles.diffActionPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                            <Text style={[styles.diffActionPillText, { color: colors.primaryText }]}>
+                              {row.badge}
+                            </Text>
+                          </View>
+                          <View style={styles.diffRowMain}>
+                            <Text style={[styles.diffRowName, { color: colors.text }]}>
+                              {row.name}
+                            </Text>
+                            {row.qtyText ? (
+                              <Text style={[styles.diffRowQty, { color: colors.textSecondary }]}>
+                                {row.qtyText}
+                              </Text>
+                            ) : null}
+                            {row.deltaText ? (
+                              <View style={[styles.diffDeltaChip, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle, alignSelf: "flex-start", marginTop: 4 }]}>
+                                <Text style={[styles.diffDeltaChipText, { color: colors.text }]}>
+                                  {row.deltaText}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+            </View>
+          )}
+
           <View style={styles.macroGrid}>
             <View style={styles.macroCard}>
-              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{calories}</Text>
+              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{formatUkInt(displayCalories)}</Text>
               <Text style={styles.macroLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>CALORIES</Text>
             </View>
             <View style={[styles.macroCard, styles.proteinCard]}>
-              <Text style={[styles.macroValue, styles.proteinValue]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{protein}g</Text>
+              <Text style={[styles.macroValue, styles.proteinValue]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{displayProtein}g</Text>
               <Text style={[styles.macroLabel, styles.proteinLabel]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>PROTEIN</Text>
             </View>
             <View style={styles.macroCard}>
-              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{carbs}g</Text>
+              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{displayCarbs}g</Text>
               <Text style={styles.macroLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>CARBS</Text>
             </View>
             <View style={styles.macroCard}>
-              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{fats}g</Text>
+              <Text style={styles.macroValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{displayFats}g</Text>
               <Text style={styles.macroLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>FATS</Text>
             </View>
           </View>
         </View>
 
         <View style={styles.actionSection}>
+          {actionError ? (
+            <Text style={[styles.inlineError, { color: colors.destructive }]}>{actionError}</Text>
+          ) : null}
           <TouchableOpacity
             style={[styles.addToListBtn, { backgroundColor: colors.primary }]}
             onPress={() => setIsLogSheetOpen(true)}
@@ -650,28 +1041,57 @@ export default function RecipeDetailScreen() {
             </Text>
           </TouchableOpacity>
 
-          <View style={{ flexDirection: "row", gap: 10 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             <TouchableOpacity
-              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1, paddingHorizontal: 10 }]}
+              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1, minWidth: 92, paddingHorizontal: 8 }]}
               onPress={() => setIsPlannerSheetOpen(true)}
               activeOpacity={0.8}
             >
-              <Ionicons name="calendar-outline" size={17} color={colors.text} />
-              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
-                Add to Planner
+              <Ionicons name="calendar-outline" size={16} color={colors.text} />
+              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                Plan
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1, paddingHorizontal: 10 }]}
-              onPress={() => router.push({ pathname: "/recipe/cooking-mode", params: { id } })}
+              style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1, minWidth: 92, paddingHorizontal: 8 }]}
+              onPress={() => void handleAddToShop()}
+              disabled={isAddingToShop}
               activeOpacity={0.8}
             >
-              <Ionicons name="flame-outline" size={17} color={colors.primary} />
-              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
-                Cook Mode
+              {isAddingToShop ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons name="cart-outline" size={16} color={colors.text} />
+              )}
+              <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                Shop
               </Text>
             </TouchableOpacity>
+
+            {showCookingModeBtn && (
+              <TouchableOpacity
+                style={[styles.addToListBtn, styles.editRecipeBtn, { flex: 1, minWidth: 96, paddingHorizontal: 8 }]}
+                onPress={() => {
+                  if (!canUseCookingMode) {
+                    router.push({ pathname: "/subscription", params: { feature: "cooking_mode" } } as any);
+                    return;
+                  }
+                  router.push({ pathname: "/recipe/cooking-mode", params: { id } });
+                }}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="flame-outline" size={16} color={colors.primary} />
+                <Text style={[styles.addToListBtnText, styles.editRecipeBtnText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                  Cook
+                </Text>
+                {!canUseCookingMode && !isActiveTrainerLinked ? (
+                  <View style={[styles.proBadge, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                    <Text style={[styles.proBadgeText, { color: colors.primaryText }]}>PRO</Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
@@ -679,12 +1099,12 @@ export default function RecipeDetailScreen() {
           <View style={styles.sectionHeader}>
             <Ionicons name="basket-outline" size={18} color={colors.primary} />
             <Text style={styles.sectionTitle}>INGREDIENTS</Text>
-            <Text style={styles.sectionCounter}>({recipe.ingredients.length})</Text>
+            <Text style={styles.sectionCounter}>({displayIngredients.length})</Text>
           </View>
 
           <View style={styles.ingredientsBox}>
-            {recipe.ingredients.length > 0 ? (
-              recipe.ingredients.map((ingredient, index) => (
+            {displayIngredients.length > 0 ? (
+              displayIngredients.map((ingredient, index) => (
                 <View key={index} style={styles.ingredientRow}>
                   <View style={styles.bullet} />
                   <Text style={styles.ingredientText}>{ingredient}</Text>
@@ -827,7 +1247,7 @@ export default function RecipeDetailScreen() {
             const mult = Math.max(0.1, parseFloat(logServingsInput.replace(",", ".")) || 1);
             return (
               <Text style={[styles.inputLabel, { marginTop: 0, marginBottom: 12 }]}>
-                {mult} {mult === 1 ? "SERVING" : "SERVINGS"} · {Math.round(calories * mult)} KCAL · {Math.round(protein * mult)}G PROTEIN · {Math.round(carbs * mult)}G CARBS · {Math.round(fats * mult)}G FAT
+                {mult} {mult === 1 ? "SERVING" : "SERVINGS"} · {Math.round(displayCalories * mult)} KCAL · {Math.round(displayProtein * mult)}G PROTEIN · {Math.round(displayCarbs * mult)}G CARBS · {Math.round(displayFats * mult)}G FAT
               </Text>
             );
           })()}
@@ -857,7 +1277,19 @@ export default function RecipeDetailScreen() {
 
       <AddToPlannerSheet
         visible={isPlannerSheetOpen}
-        recipe={recipe}
+        recipe={
+          activeSupercharge && recipe
+            ? {
+                ...recipe,
+                title: `${recipe.title} (Supercharged)`,
+                calories: activeSupercharge.superchargedMacros.calories,
+                protein: activeSupercharge.superchargedMacros.protein,
+                carbs: activeSupercharge.superchargedMacros.carbs,
+                fats: activeSupercharge.superchargedMacros.fats,
+                ingredients: activeSupercharge.superchargedIngredients,
+              }
+            : recipe
+        }
         onClose={() => setIsPlannerSheetOpen(false)}
         onConfirm={handleConfirmAddToPlanner}
       />
@@ -942,9 +1374,15 @@ const createStyles = (colors: any, isDark: boolean) =>
       alignItems: "center",
       zIndex: 10,
     },
-    floatingEditBtn: {
+    heroTopRightCluster: {
       position: "absolute",
       right: 16,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      zIndex: 10,
+    },
+    floatingEditBtn: {
       width: 40,
       height: 40,
       borderRadius: 20,
@@ -953,7 +1391,6 @@ const createStyles = (colors: any, isDark: boolean) =>
       borderColor: colors.cardBorder,
       justifyContent: "center",
       alignItems: "center",
-      zIndex: 10,
     },
     heroBadge: {
       position: "absolute",
@@ -1023,10 +1460,126 @@ const createStyles = (colors: any, isDark: boolean) =>
       paddingHorizontal: 4,
       alignItems: "center",
     },
+    superchargeWrap: {
+      marginTop: 14,
+      gap: 8,
+    },
+    superchargeToggleBar: {
+      flexDirection: "row",
+      borderRadius: 12,
+      borderWidth: 1,
+      padding: 3,
+      gap: 4,
+    },
+    superchargeSegment: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      minHeight: 36,
+      borderRadius: 9,
+      paddingHorizontal: 10,
+    },
+    superchargeSegText: {
+      fontSize: 12.5,
+      fontWeight: "800",
+    },
+    superchargeUpsellBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      minHeight: 40,
+      borderRadius: 12,
+      borderWidth: 1,
+      paddingHorizontal: 14,
+    },
+    proBadge: {
+      borderRadius: 999,
+      borderWidth: 1,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+    },
+    proBadgeText: {
+      fontSize: 10,
+      fontWeight: "900",
+      letterSpacing: 0.5,
+    },
+    inlineError: {
+      fontSize: 12,
+      fontWeight: "600",
+      lineHeight: 17,
+    },
+    diffCard: {
+      borderRadius: 12,
+      borderWidth: 1,
+      padding: 12,
+      gap: 8,
+    },
+    diffHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+    },
+    diffSummary: {
+      fontSize: 12.5,
+      fontWeight: "800",
+      fontVariant: ["tabular-nums"],
+    },
+    diffList: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 4,
+    },
+    diffRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingVertical: 8,
+    },
+    diffActionPill: {
+      borderRadius: 6,
+      borderWidth: 1,
+      paddingHorizontal: 7,
+      paddingVertical: 2,
+      minWidth: 46,
+      alignItems: "center",
+    },
+    diffActionPillText: {
+      fontSize: 10.5,
+      fontWeight: "800",
+    },
+    diffRowMain: {
+      flex: 1,
+      gap: 2,
+    },
+    diffRowName: {
+      fontSize: 12.5,
+      fontWeight: "700",
+      lineHeight: 16,
+    },
+    diffRowQty: {
+      fontSize: 11.5,
+      fontWeight: "600",
+      fontVariant: ["tabular-nums"],
+    },
+    diffDeltaChip: {
+      borderRadius: 7,
+      borderWidth: 1,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
+      maxWidth: 110,
+    },
+    diffDeltaChipText: {
+      fontSize: 11,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
+    },
     macroValue: {
       fontSize: 16,
       fontWeight: "900",
       color: colors.text,
+      fontVariant: ["tabular-nums"],
     },
     macroLabel: {
       fontSize: 9,
@@ -1054,9 +1607,6 @@ const createStyles = (colors: any, isDark: boolean) =>
       paddingVertical: 14,
       borderRadius: 12,
       gap: 8,
-    },
-    startCookingBtn: {
-      backgroundColor: "#facc15",
     },
     editRecipeBtn: {
       backgroundColor: colors.card,
@@ -1261,8 +1811,6 @@ const createStyles = (colors: any, isDark: boolean) =>
       letterSpacing: 0.5,
     },
     floatingEditPill: {
-      position: "absolute",
-      right: 16,
       minHeight: 40,
       paddingVertical: 6,
       paddingHorizontal: 14,
@@ -1273,7 +1821,6 @@ const createStyles = (colors: any, isDark: boolean) =>
       flexDirection: "row",
       alignItems: "center",
       gap: 6,
-      zIndex: 10,
     },
     floatingEditPillText: {
       color: colors.text,

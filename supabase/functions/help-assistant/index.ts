@@ -5,7 +5,7 @@ const BILLING_OR_ACCOUNT_REGEX =
   /\b(billing|refunds?|invoices?|cancel|cancellations?|subscriptions?|charged?|payment|stripe|receipt|play\s*store\s*billing|account\s*access|delete\s*account|password\s*reset|login\s*issue)\b/i;
 
 const BILLING_REFUSAL_MESSAGE =
-  "I can only help with how to use MacroStack. For billing, subscription, or account enquiries, please raise a support request at macrostack.co.uk.";
+  "I can only help with how to use MacroStack. For mobile Pro subscriptions on Android, open Google Play Store -> Subscriptions. For general support or web-managed accounts, please visit macrostack.co.uk.";
 
 const SYSTEM_PROMPT = `You are the MacroStack Help & Support Assistant.
 Your ONLY purpose is to answer questions about how to use the MacroStack mobile app based on the verified knowledge base below.
@@ -16,12 +16,12 @@ Rules:
 - NEVER mention internal model names, providers, or backend tools.
 
 Verified MacroStack Knowledge Base:
-1. Logging food & scanning barcodes (Getting Started): Tap the centre '+' button in the bottom bar to search UK CoFID and supermarket foods, or tap the barcode icon to scan packaging. Tap 'Log Meal' on any recipe page to log servings directly.
+1. Logging food & scanning barcodes (Getting Started): Tap the centre '+' button in the bottom bar to search the UK food database and supermarket foods, or tap the barcode icon to scan packaging. Tap 'Log Meal' on any recipe page to log servings directly.
 2. Editing or moving logged meals (Getting Started): Tap any logged food or recipe in Meal Breakdown on your Command Centre or in the Add Food diary to adjust portion size or move it between meal slots.
 3. Switching weight & height units (Getting Started): Use the inline unit pills (kg | lbs | st for weight, cm | ft for height) inside Personal Details and Quick Weight Log. Values convert live while staying standardised in metric.
 4. Customising Meal Slots & macro splits (Logging & Recipes): Open Profile -> Meal Slots to add, rename, or remove up to 8 daily meal slots and set percentage macro targets with Auto-balance 100%.
-5. Recipe Swipes & Taste Engine (Logging & Recipes): Swipe right on meals you like and left to pass. Your Taste Engine learns flavour and macro preferences while filtering out your saved allergens and exclusions.
-6. Saving & importing recipes (Logging & Recipes): Import recipes from web links or screenshots using Recipe Importer and Smart Recipe Scanner. Saved recipes are private by default and stored in your Bookmarks for offline access.
+5. Discover & Taste Check-In (Logging & Recipes): Browse the UK recipe catalogue in Recipes -> Discover and complete weekly 5-card Taste Check-Ins from your notifications. Your Taste Engine learns flavour and macro preferences while filtering out your saved allergens and exclusions.
+6. Creating, scanning & saving recipes (Logging & Recipes): Use Create Recipe (manual entry or voice dictation) or Smart Recipe Scanner to turn nutrition labels, handwritten notes, or meal summaries into private recipes. Saved and custom recipes are private by default and available offline in your Saved tab.
 7. Smart Shopping List & Supermarket Packs (Logging & Recipes): Add recipes via 'Add to List' to group ingredients by UK supermarket aisle. Tap 'Optimise to Supermarket Packs' to combine items into standard pack sizes while keeping ticked progress.
 8. Dynamic Activity calorie adjustments (Coaches & Sharing): Dynamic Activity averages your completed past 7 days of steps (never penalising mid-day) and gently scales daily calories and carbs within a +/-300 kcal cap.
 9. Linking with a Personal Trainer (Coaches & Sharing): Enter your coach's single-use invite code in Profile -> My Coach. Linked clients receive coach-managed targets, curated recipe lists, and access to Coach Hub.
@@ -29,7 +29,7 @@ Verified MacroStack Knowledge Base:
 11. Progress Photos & Privacy Controls (Health Sync & Privacy): Photos strip EXIF location metadata on-device before upload and default to Private — Just Me. Coach sharing and testimonial export are separate, revocable opt-in toggles.
 12. Health Sync & On-Device Storage (Health Sync & Privacy): Raw Health Connect and Apple Health records stay strictly on your device in local storage. Optional Coach Activity Summary sharing is off by default and revocable anytime.
 13. Biometric Privacy Lock (Health Sync & Privacy): Enable Biometric Unlock in Account & Security to require Face ID, Fingerprint, or your Device PIN when reopening MacroStack after inactivity.
-14. Managing subscriptions & account deletion (Billing & Account): Manage billing, invoices, or account enquiries at macrostack.co.uk. You can schedule account deletion (with a 30-day grace period) in Account & Security.`;
+14. Managing subscriptions & account deletion (Billing & Account): For Android mobile Pro subscriptions, open Google Play Store -> Subscriptions. For general support or web-managed accounts, visit macrostack.co.uk. You can schedule account deletion (with a 30-day grace period) in Account & Security.`;
 
 Deno.serve(async (req: Request) => {
   const corsHeaders = getCorsHeaders(req);

@@ -15,7 +15,7 @@ export type FeatureKey =
   | 'cooking_mode'
   | 'intelligent_coach_chat'
   | 'smart_label_scanner'
-  | 'web_recipe_importer'
+  | 'web_recipe_importer' // Legacy compatibility key
   | 'ai_meal_planner'
   | 'grocery_analytics'
   | 'flex_stack_builder'
@@ -91,6 +91,9 @@ export function useEntitlements(): EntitlementsResult {
 
   const hasFeature = (key: FeatureKey): boolean => {
     if (isActiveTrainerLinked) {
+      if (key === 'intelligent_coach_chat' || key === 'coach_automation') {
+        return false;
+      }
       if (trainerAddOns.includes(key)) {
         return true;
       }

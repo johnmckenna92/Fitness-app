@@ -1,13 +1,16 @@
 import { supabase } from "../lib/supabase";
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import {
   clearOfflineStoreForUser,
   countPendingOfflineMutations,
+  getOfflineReadCache,
   listDueOfflineMutations,
   markMutationFailed,
   markMutationSynced,
   markMutationSyncing,
   OfflineMutationRow,
   resetStuckSyncingMutations,
+  setOfflineReadCache,
 } from "./offlineStore";
 
 export type OfflineFlushOutcome =
@@ -278,9 +281,61 @@ async function flushSingleMutation(
     }
     return;
   }
+
+  if (row.entity_type === "weight_log") {
+    const rawWeight = Number(payload.weight_kg);
+    const safeWeight = Math.round(rawWeight * 10) / 10;
+    if (!Number.isFinite(safeWeight) || safeWeight <= 0 || safeWeight >= 400) {
+      return;
+    }
+    const loggedAt =
+      typeof payload.logged_at === "string" && payload.logged_at.trim()
+        ? payload.logged_at.trim()
+        : new Date().toISOString();
+    const updateProfileBaseline = payload.update_profile_baseline !== false;
+
+    const { data: upserted, error } = await (supabase as any).rpc("upsert_daily_weight_log", {
+      p_weight_kg: safeWeight,
+      p_logged_at: loggedAt,
+      p_update_profile_baseline: updateProfileBaseline,
+    });
+    if (error) throw error;
+
+    try {
+      const cached =
+        (await getOfflineReadCache<{ id: string; user_id: string; weight_kg: number; logged_at: string }[]>(
+          userId,
+          "weight_logs_recent"
+        )) || [];
+      if (upserted && typeof upserted === "object" && upserted.id) {
+        const ukDay = row.captured_date_uk;
+        const filtered = cached.filter((item) => {
+          if (item.id === upserted.id) return false;
+          if (item.id === `offline_${ukDay}`) return false;
+          const itemDay = new Intl.DateTimeFormat("en-CA", {
+            timeZone: "Europe/London",
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+          }).format(new Date(item.logged_at));
+          return itemDay !== ukDay;
+        });
+        const nextList = [upserted, ...filtered]
+          .sort((a, b) => new Date(b.logged_at).getTime() - new Date(a.logged_at).getTime())
+          .slice(0, 60);
+        await setOfflineReadCache(userId, "weight_logs_recent", nextList);
+      }
+      const { useAppStore } = await import("../store/useAppStore");
+      useAppStore.getState().invalidateDateCache(row.captured_date_uk);
+    } catch {
+      // Non-blocking cache update
+    }
+    return;
+  }
 }
 export async function flushOfflineQueue(
-  userId: string
+  userId: string,
+  options?: { ignoreBackoff?: boolean }
 ): Promise<OfflineFlushOutcome> {
   if (!userId) {
     return { status: "idle", synced: 0, remaining: 0 };
@@ -295,6 +350,10 @@ export async function flushOfflineQueue(
       const pendingBefore = await countPendingOfflineMutations(userId);
       if (pendingBefore === 0) {
         return { status: "idle", synced: 0, remaining: 0 };
+      }
+
+      if (await getIsDeviceOffline()) {
+        return { status: "offline", synced: 0, remaining: pendingBefore };
       }
 
       try {
@@ -345,7 +404,9 @@ export async function flushOfflineQueue(
         return { status: "offline", synced: 0, remaining: pendingBefore };
       }
 
-      const due = await listDueOfflineMutations(userId, 10);
+      const due = await listDueOfflineMutations(userId, 10, {
+        ignoreBackoff: Boolean(options?.ignoreBackoff),
+      });
       let synced = 0;
 
       for (const row of due) {
@@ -387,9 +448,75 @@ export async function flushOfflineQueue(
   return inFlightFlush;
 }
 
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSyncActiveUserId: string | null = null;
+
+export function clearScheduledAutoFlush(): void {
+  if (autoSyncTimer) {
+    clearTimeout(autoSyncTimer);
+    autoSyncTimer = null;
+  }
+}
+
+export async function triggerVerifiedAutoFlush(
+  userId: string,
+  options?: {
+    onRevoked?: () => void;
+    onBeforeFlush?: () => Promise<boolean>;
+    delayMs?: number;
+    retryOnRemaining?: boolean;
+    ignoreBackoff?: boolean;
+  }
+): Promise<void> {
+  if (!userId) return;
+  autoSyncActiveUserId = userId;
+  clearScheduledAutoFlush();
+
+  const run = async (attempt: number) => {
+    if (autoSyncActiveUserId !== userId) return;
+    const pending = await countPendingOfflineMutations(userId);
+    if (pending === 0) return;
+    if (await getIsDeviceOffline()) return;
+
+    if (options?.onBeforeFlush) {
+      const verified = await options.onBeforeFlush().catch(() => false);
+      if (!verified) {
+        if (options.retryOnRemaining && attempt < 2) {
+          autoSyncTimer = setTimeout(() => {
+            void run(attempt + 1);
+          }, attempt === 0 ? 2500 : 6000);
+        }
+        return;
+      }
+    }
+
+    const outcome = await flushOfflineQueue(userId, {
+      ignoreBackoff: attempt > 0 || Boolean(options?.ignoreBackoff),
+    });
+    if (outcome.status === "revoked") {
+      options?.onRevoked?.();
+      return;
+    }
+    if (outcome.remaining > 0 && options?.retryOnRemaining && attempt < 2) {
+      autoSyncTimer = setTimeout(() => {
+        void run(attempt + 1);
+      }, attempt === 0 ? 2500 : 6000);
+    }
+  };
+
+  if (options?.delayMs && options.delayMs > 0) {
+    autoSyncTimer = setTimeout(() => {
+      void run(0);
+    }, options.delayMs);
+  } else {
+    await run(0);
+  }
+}
+
 export function subscribeNetInfoAutoFlush(
   userId: string,
-  onRevoked?: () => void
+  onRevoked?: () => void,
+  onBeforeFlush?: () => Promise<boolean>
 ): () => void {
   if (!userId) return () => {};
   try {
@@ -398,21 +525,36 @@ export function subscribeNetInfoAutoFlush(
     const addEventListener = NetInfo?.default?.addEventListener ?? NetInfo?.addEventListener;
     if (typeof addEventListener !== "function") return () => {};
 
-    let wasConnected: boolean | null = null;
+    let prevConnected: boolean | null = null;
+    let prevReachable: boolean | null = null;
+
     const unsubscribe = addEventListener((state: { isConnected?: boolean | null; isInternetReachable?: boolean | null }) => {
-      const connected = Boolean(
-        state?.isConnected && (state?.isInternetReachable === null || state?.isInternetReachable === undefined || state?.isInternetReachable)
-      );
-      if (wasConnected === false && connected) {
-        void flushOfflineQueue(userId).then((outcome) => {
-          if (outcome.status === "revoked" && onRevoked) {
-            onRevoked();
-          }
+      const isConnected = Boolean(state?.isConnected);
+      const isReachable =
+        typeof state?.isInternetReachable === "boolean" ? state.isInternetReachable : null;
+      const usableOnline = isConnected && isReachable !== false;
+
+      const cameOnline = prevConnected === false && usableOnline;
+      const reachabilityConfirmed =
+        isConnected && isReachable === true && prevReachable !== true;
+
+      prevConnected = isConnected;
+      prevReachable = isReachable;
+
+      if (cameOnline || reachabilityConfirmed) {
+        void triggerVerifiedAutoFlush(userId, {
+          onRevoked,
+          onBeforeFlush,
+          delayMs: cameOnline && isReachable === null ? 900 : 200,
+          retryOnRemaining: true,
+          ignoreBackoff: true,
         });
       }
-      wasConnected = connected;
     });
-    return typeof unsubscribe === "function" ? unsubscribe : () => {};
+    return () => {
+      clearScheduledAutoFlush();
+      if (typeof unsubscribe === "function") unsubscribe();
+    };
   } catch {
     return () => {};
   }

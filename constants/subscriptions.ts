@@ -7,7 +7,7 @@ export type TrainerModuleKey =
 
 export type GranularAddonFeatureKey =
   | 'smart_label_scanner'
-  | 'web_recipe_importer'
+  | 'web_recipe_importer' // Legacy compatibility key for historical trainer_licenses.add_ons rows
   | 'cooking_mode'
   | 'ai_meal_planner'
   | 'grocery_analytics'
@@ -30,11 +30,7 @@ export const TRAINER_MODULE_FEATURES: Record<
     'grocery_analytics',
     'flex_stack_builder',
   ],
-  coach_automation: [
-    'telemetry_flags',
-    'push_triggers',
-    'intelligent_coach_chat',
-  ],
+  coach_automation: [],
   adaptive_performance: [
     'adaptive_training_blueprint',
     'dynamic_activity_level',

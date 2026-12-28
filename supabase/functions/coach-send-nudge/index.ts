@@ -1,33 +1,13 @@
 import { createClient } from "jsr:@supabase/supabase-js@^2";
 import { getCorsHeaders } from "../_shared/cors.ts";
+import {
+  formatNudgeBody,
+  isNudgeTemplateId,
+  NUDGE_TEMPLATES,
+} from "../_shared/nudgeTemplates.ts";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-type NudgeTemplateId =
-  | "check_in"
-  | "consistency_kudos"
-  | "steps_nudge"
-  | "hydration_reminder";
-
-const NUDGE_TEMPLATES: Record<NudgeTemplateId, { title: string; body: string }> = {
-  check_in: {
-    title: "Quick Check-In",
-    body: "Quick reminder from your coach: take 30 seconds to log today's meals and water.",
-  },
-  consistency_kudos: {
-    title: "Great Consistency",
-    body: "Brilliant consistency this week — your coach noticed your on-track days.",
-  },
-  steps_nudge: {
-    title: "Daily Step Goal",
-    body: "You're just short of your step goal today — how about a quick 15-minute walk?",
-  },
-  hydration_reminder: {
-    title: "Hydration Reminder",
-    body: "Remember to stay on top of your water intake ahead of today's session.",
-  },
-};
 
 const COACH_AUTOMATION_KEYS = new Set([
   "coach_automation",
@@ -89,7 +69,7 @@ Deno.serve(async (req: Request) => {
     if (!UUID_RE.test(clientId)) {
       return jsonResponse({ error: "Valid client_id is required." }, 400);
     }
-    if (!(templateId in NUDGE_TEMPLATES)) {
+    if (!isNudgeTemplateId(templateId)) {
       return jsonResponse({ error: "Invalid nudge template." }, 400);
     }
 
@@ -101,17 +81,17 @@ Deno.serve(async (req: Request) => {
       await Promise.all([
         adminDb
           .from("profiles")
-          .select("role, is_banned, is_super_admin")
+          .select("role, is_banned, is_super_admin, full_name")
           .eq("id", user.id)
           .maybeSingle(),
         adminDb
           .from("trainer_licenses")
-          .select("add_ons, is_active")
+          .select("add_ons, is_active, expires_at")
           .eq("trainer_id", user.id)
           .maybeSingle(),
         adminDb
           .from("profiles")
-          .select("id, trainer_id, client_state, is_banned, expo_push_token")
+          .select("id, trainer_id, client_state, is_banned, trainer_data_sharing_consented_at")
           .eq("id", clientId)
           .maybeSingle(),
       ]);
@@ -127,8 +107,11 @@ Deno.serve(async (req: Request) => {
     }
 
     const isSuperAdmin = callerProfile?.is_super_admin === true;
+    const notExpired =
+      !license?.expires_at || new Date(license.expires_at).getTime() > Date.now();
     const hasEntitlement =
-      isSuperAdmin || (license?.is_active !== false && hasCoachAutomationEntitlement(license?.add_ons));
+      isSuperAdmin ||
+      (license?.is_active !== false && notExpired && hasCoachAutomationEntitlement(license?.add_ons));
     if (!hasEntitlement) {
       return jsonResponse({ error: "Coach Automation bolt-on is required to send nudges." }, 403);
     }
@@ -137,9 +120,10 @@ Deno.serve(async (req: Request) => {
       !clientProfile ||
       clientProfile.trainer_id !== user.id ||
       clientProfile.client_state === "deactivated" ||
-      clientProfile.is_banned === true
+      clientProfile.is_banned === true ||
+      !clientProfile.trainer_data_sharing_consented_at
     ) {
-      return jsonResponse({ error: "Client is not actively linked to your roster." }, 403);
+      return jsonResponse({ error: "Client is not actively linked or has not consented to data sharing." }, 403);
     }
 
     // Fail-closed 3-tier coach notification rate limit:
@@ -195,13 +179,14 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const template = NUDGE_TEMPLATES[templateId as NudgeTemplateId];
+    const template = NUDGE_TEMPLATES[templateId];
+    const formattedBody = formatNudgeBody(template, callerProfile?.full_name);
     const messages = Array.from(tokens).map((to) => ({
       to,
       sound: "default",
       title: template.title,
-      body: template.body,
-      data: { route: "/(tabs)/log-food", action: "coach_nudge", template_id: templateId },
+      body: formattedBody,
+      data: { route: template.route, action: "coach_nudge", template_id: templateId },
     }));
 
     const expoHeaders: Record<string, string> = {
@@ -224,17 +209,30 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Unable to deliver notification right now. Please try again." }, 502);
     }
 
-    await adminDb
-      .from("notifications")
-      .insert({
-        user_id: clientId,
-        type: "coach_nudge",
-        title: template.title,
-        message: template.body,
-        action_payload: { route: "/(tabs)/log-food", template_id: templateId },
-        is_read: false,
-      })
-      .then(() => {}, (e) => console.warn("[coach-send-nudge] In-app log skipped:", e));
+    await Promise.all([
+      adminDb
+        .from("notifications")
+        .insert({
+          user_id: clientId,
+          type: "coach_nudge",
+          title: template.title,
+          message: formattedBody,
+          action_payload: { route: template.route, template_id: templateId },
+          is_read: false,
+        })
+        .then(() => {}, (e) => console.warn("[coach-send-nudge] In-app log skipped:", e)),
+      adminDb
+        .from("trainer_automation_logs")
+        .insert({
+          trainer_id: user.id,
+          client_id: clientId,
+          rule_key: "manual_nudge",
+          channel: "manual_nudge",
+          template_id: templateId,
+          status: "sent",
+        })
+        .then(() => {}, (e) => console.warn("[coach-send-nudge] Audit log skipped:", e)),
+    ]);
 
     return jsonResponse(
       {

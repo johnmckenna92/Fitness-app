@@ -98,9 +98,12 @@ export function sanitiseUkServingLabel(
 
   const words = trimmed.match(/[a-zA-Z]+/g) ?? [];
   if (words.length === 0) {
-    return trimmed;
+    return trimmed.replace(/(\d+(?:\.\d+)?)\s+(g|ml)\b/gi, "$1$2");
   }
 
   const allAllowed = words.every((w) => ALLOWED_UK_SERVING_WORDS.has(w.toLowerCase()));
-  return allAllowed ? trimmed : fallbackLabel;
+  if (!allAllowed) {
+    return fallbackLabel;
+  }
+  return trimmed.replace(/(\d+(?:\.\d+)?)\s+(g|ml)\b/gi, "$1$2");
 }

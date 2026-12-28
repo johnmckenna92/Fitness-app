@@ -229,3 +229,61 @@ export async function sendTransactionalEmail(
     return { ok: false, error: "Unable to send email right now." };
   }
 }
+
+export async function sendAdminSecurityAlertEmail(params: {
+  actionLabel: string;
+  actorAdminId: string;
+  summaryLines: string[];
+}): Promise<void> {
+  const alertTo = validateEmailAddress(Deno.env.get("ADMIN_SECURITY_ALERT_EMAIL"));
+  if (!alertTo) {
+    console.info(
+      `[security-alert] ADMIN_SECURITY_ALERT_EMAIL not configured; skipping alert for ${params.actionLabel}.`
+    );
+    return;
+  }
+
+  const ukTime = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London",
+    dateStyle: "medium",
+    timeStyle: "medium",
+  }).format(new Date());
+
+  const safeAction = escapeHtml(sanitiseHeaderText(params.actionLabel, 120));
+  const safeActor = escapeHtml(sanitiseHeaderText(params.actorAdminId, 64));
+  const safeLines = params.summaryLines
+    .map((line) => `<li style="margin:0 0 6px 0;">${escapeHtml(line)}</li>`)
+    .join("");
+
+  const { html, text } = renderBrandedEmail({
+    preheader: `Security alert: ${params.actionLabel}`,
+    heading: `Admin Security Alert: ${params.actionLabel}`,
+    bodyHtml: `
+      <p style="margin:0 0 12px 0;">A high-impact administrative action was executed on MacroStack.</p>
+      <ul style="margin:0 0 14px 18px;padding:0;">
+        <li style="margin:0 0 6px 0;"><strong>Action:</strong> ${safeAction}</li>
+        <li style="margin:0 0 6px 0;"><strong>Timestamp (UK):</strong> ${escapeHtml(ukTime)}</li>
+        <li style="margin:0 0 6px 0;"><strong>Admin Actor ID:</strong> ${safeActor}</li>
+        ${safeLines}
+      </ul>
+      <p style="margin:0;color:#64748b;font-size:12px;">
+        If you did not authorise this action, review the Super-Admin Audit Log immediately.
+      </p>
+    `,
+    ctaLabel: "Open Admin Portal",
+    ctaUrl: "https://macrostack.co.uk/admin",
+    footerNote: "MacroStack Security · Automated out-of-band governance alert.",
+  });
+
+  const res = await sendTransactionalEmail({
+    to: alertTo,
+    from: "MacroStack Security <noreply@macrostack.co.uk>",
+    subject: `[MacroStack Security] ${sanitiseHeaderText(params.actionLabel, 100)}`,
+    html,
+    text,
+  });
+
+  if (!res.ok && !res.skipped) {
+    console.warn("[security-alert] Failed to send admin security alert:", res.error);
+  }
+}

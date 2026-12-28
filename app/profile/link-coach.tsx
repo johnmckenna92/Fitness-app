@@ -94,7 +94,7 @@ export default function LinkCoachScreen() {
             <View style={{ flex: 1 }}>
               <AppText style={[styles.statusTitle, { color: colors.text }]}>Self-Guided Mode</AppText>
               <AppText style={[styles.statusSub, { color: colors.textSecondary }]}>
-                Enter the single-use invite code from your trainer so they can manage your targets and dashboard widgets.
+                Enter the single-use invite code from your trainer so they can manage your targets, training programme, and check-ins.
               </AppText>
             </View>
           </View>

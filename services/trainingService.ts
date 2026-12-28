@@ -1,3 +1,4 @@
+import { getIsDeviceOffline } from '../hooks/useNetworkStatus';
 import { supabase } from '../lib/supabase';
 import {
   Exercise,
@@ -95,35 +96,163 @@ async function hydrateProgrammes(programmes: WorkoutProgramme[]): Promise<Hydrat
   }));
 }
 
+export type SessionHistoryFilter = 'all' | 'strength' | 'cardio_classes';
+
+const SESSION_PAGE_SIZE = 10;
+
+async function hydrateCloudSessionsWithStats(
+  userId: string,
+  rawCloudSessions: WorkoutSessionSummary[],
+  localById: Map<string, WorkoutSessionSummary>
+): Promise<WorkoutSessionSummary[]> {
+  if (rawCloudSessions.length === 0) return [];
+
+  const statsBySessionId = new Map<
+    string,
+    { workingSets: number; totalVolumeKg: number; pbCount: number; exerciseIds: Set<string>; totalCompleted: number }
+  >();
+
+  const resistanceIds = rawCloudSessions
+    .filter((s) => !s.session_type || s.session_type === 'resistance')
+    .map((s) => s.id);
+
+  if (resistanceIds.length > 0) {
+    try {
+      const { data: setRows, error: setsErr } = await (supabase as any)
+        .from('workout_session_sets')
+        .select('session_id, exercise_id, set_type, weight_kg, reps, is_pb')
+        .eq('user_id', userId)
+        .in('session_id', resistanceIds)
+        .eq('is_completed', true);
+
+      if (!setsErr && Array.isArray(setRows)) {
+        for (const row of setRows) {
+          const sid = row.session_id as string;
+          if (!sid) continue;
+          let agg = statsBySessionId.get(sid);
+          if (!agg) {
+            agg = {
+              workingSets: 0,
+              totalVolumeKg: 0,
+              pbCount: 0,
+              exerciseIds: new Set<string>(),
+              totalCompleted: 0,
+            };
+            statsBySessionId.set(sid, agg);
+          }
+          agg.totalCompleted += 1;
+          if (row.exercise_id) agg.exerciseIds.add(String(row.exercise_id));
+          if (row.is_pb) agg.pbCount += 1;
+          if (row.set_type === 'warmup') continue;
+          agg.workingSets += 1;
+          const rawW = row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : 0;
+          const rawR = row.reps !== null && row.reps !== undefined ? Number(row.reps) : 0;
+          const w = Number.isFinite(rawW) ? Math.max(0, Math.min(1000, Math.round(rawW * 100) / 100)) : 0;
+          const r = Number.isFinite(rawR) ? Math.max(0, Math.min(500, Math.round(rawR))) : 0;
+          if (w > 0 && r > 0) {
+            agg.totalVolumeKg += w * r;
+          }
+        }
+      }
+    } catch {
+      // Secondary set-stats query failure falls back gracefully to cached local counts
+    }
+  }
+
+  return rawCloudSessions.map((s) => {
+    const agg = statsBySessionId.get(s.id);
+    if (agg) {
+      return {
+        ...s,
+        sets_count: agg.totalCompleted,
+        working_sets_count: agg.workingSets,
+        total_volume_kg: Math.round(agg.totalVolumeKg),
+        pb_count: agg.pbCount,
+        exercises_count: agg.exerciseIds.size,
+        is_pending_sync: false,
+      };
+    }
+    const fallback =
+      localById.get(s.id) ||
+      (s.client_offline_id ? localById.get(s.client_offline_id) : undefined);
+    if (fallback) {
+      return {
+        ...s,
+        sets_count: fallback.sets_count,
+        working_sets_count: fallback.working_sets_count,
+        total_volume_kg: fallback.total_volume_kg,
+        pb_count: fallback.pb_count,
+        exercises_count: fallback.exercises_count,
+        is_pending_sync: false,
+      };
+    }
+    return { ...s, is_pending_sync: false };
+  });
+}
+
 export interface UserTrainingOverview {
   activeCoachProgramme: HydratedWorkoutProgramme | null;
   standaloneProgrammes: HydratedWorkoutProgramme[];
   historicalCoachProgrammes: HydratedWorkoutProgramme[];
   recentSessions: WorkoutSessionSummary[];
+  hasMoreSessions: boolean;
 }
 
 export async function fetchUserTrainingOverview(
   userId: string,
   isActiveTrainerLinked: boolean
 ): Promise<UserTrainingOverview> {
+  const buildOfflineOverview = async (): Promise<UserTrainingOverview> => {
+    const [cached, localSessions] = await Promise.all([
+      getOfflineReadCache<UserTrainingOverview>(userId, 'training_overview'),
+      getLocalCompletedWorkouts(userId),
+    ]);
+    const baseSessions = cached?.recentSessions || [];
+    const cachedIds = new Set(baseSessions.map((s) => s.id));
+    const cachedOfflineIds = new Set(
+      baseSessions.map((s) => s.client_offline_id).filter(Boolean)
+    );
+    const pendingLocal = localSessions.filter(
+      (s) =>
+        !cachedIds.has(s.id) &&
+        (!s.client_offline_id || !cachedOfflineIds.has(s.client_offline_id))
+    );
+    return {
+      activeCoachProgramme: cached?.activeCoachProgramme ?? null,
+      standaloneProgrammes: cached?.standaloneProgrammes ?? [],
+      historicalCoachProgrammes: cached?.historicalCoachProgrammes ?? [],
+      recentSessions: [...pendingLocal, ...baseSessions],
+      hasMoreSessions: Boolean(cached?.hasMoreSessions),
+    };
+  };
+
+  if (await getIsDeviceOffline()) {
+    return buildOfflineOverview();
+  }
+
   try {
     const [{ data: progRows, error: progErr }, { data: sessionRows, error: sessErr }] =
-      await Promise.all([
-        (supabase as any)
-          .from('workout_programmes')
-          .select('*')
-          .eq('client_id', userId)
-          .eq('is_template', false)
-          .order('is_active', { ascending: false })
-          .order('updated_at', { ascending: false }),
-        (supabase as any)
-          .from('workout_sessions')
-          .select('*')
-          .eq('user_id', userId)
-          .eq('status', 'completed')
-          .order('session_date', { ascending: false })
-          .order('completed_at', { ascending: false })
-          .limit(8),
+      await Promise.race([
+        Promise.all([
+          (supabase as any)
+            .from('workout_programmes')
+            .select('*')
+            .eq('client_id', userId)
+            .eq('is_template', false)
+            .order('is_active', { ascending: false })
+            .order('updated_at', { ascending: false }),
+          (supabase as any)
+            .from('workout_sessions')
+            .select('*')
+            .eq('user_id', userId)
+            .eq('status', 'completed')
+            .order('session_date', { ascending: false })
+            .order('completed_at', { ascending: false })
+            .limit(SESSION_PAGE_SIZE + 1),
+        ]),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('training_overview timeout')), 6000)
+        ),
       ]);
 
     if (progErr) {
@@ -146,7 +275,10 @@ export async function fetchUserTrainingOverview(
       ? coachAssigned.filter((p) => p.id !== activeCoachProgramme?.id)
       : coachAssigned;
 
-    const rawCloudSessions = (sessionRows || []) as WorkoutSessionSummary[];
+    const allFetched = (sessionRows || []) as WorkoutSessionSummary[];
+    const hasMoreSessions = allFetched.length > SESSION_PAGE_SIZE;
+    const rawCloudSessions = allFetched.slice(0, SESSION_PAGE_SIZE);
+
     const localSessions = await getLocalCompletedWorkouts(userId);
     const localById = new Map<string, WorkoutSessionSummary>();
     for (const ls of localSessions) {
@@ -154,80 +286,11 @@ export async function fetchUserTrainingOverview(
       if (ls.client_offline_id) localById.set(ls.client_offline_id, ls);
     }
 
-    const statsBySessionId = new Map<
-      string,
-      { workingSets: number; totalVolumeKg: number; pbCount: number; exerciseIds: Set<string>; totalCompleted: number }
-    >();
-
-    if (rawCloudSessions.length > 0) {
-      try {
-        const sessionIds = rawCloudSessions.map((s) => s.id);
-        const { data: setRows, error: setsErr } = await (supabase as any)
-          .from('workout_session_sets')
-          .select('session_id, exercise_id, set_type, weight_kg, reps, is_pb')
-          .eq('user_id', userId)
-          .in('session_id', sessionIds)
-          .eq('is_completed', true);
-
-        if (!setsErr && Array.isArray(setRows)) {
-          for (const row of setRows) {
-            const sid = row.session_id as string;
-            if (!sid) continue;
-            let agg = statsBySessionId.get(sid);
-            if (!agg) {
-              agg = {
-                workingSets: 0,
-                totalVolumeKg: 0,
-                pbCount: 0,
-                exerciseIds: new Set<string>(),
-                totalCompleted: 0,
-              };
-              statsBySessionId.set(sid, agg);
-            }
-            agg.totalCompleted += 1;
-            if (row.exercise_id) agg.exerciseIds.add(String(row.exercise_id));
-            if (row.is_pb) agg.pbCount += 1;
-            if (row.set_type === 'warmup') continue;
-            agg.workingSets += 1;
-            const rawW = row.weight_kg !== null && row.weight_kg !== undefined ? Number(row.weight_kg) : 0;
-            const rawR = row.reps !== null && row.reps !== undefined ? Number(row.reps) : 0;
-            const w = Number.isFinite(rawW) ? Math.max(0, Math.min(1000, Math.round(rawW * 100) / 100)) : 0;
-            const r = Number.isFinite(rawR) ? Math.max(0, Math.min(500, Math.round(rawR))) : 0;
-            if (w > 0 && r > 0) {
-              agg.totalVolumeKg += w * r;
-            }
-          }
-        }
-      } catch {
-        // Secondary set-stats query failure falls back gracefully to cached local counts
-      }
-    }
-
-    const cloudSessions = rawCloudSessions.map((s) => {
-      const agg = statsBySessionId.get(s.id);
-      if (agg) {
-        return {
-          ...s,
-          sets_count: agg.totalCompleted,
-          working_sets_count: agg.workingSets,
-          total_volume_kg: Math.round(agg.totalVolumeKg),
-          pb_count: agg.pbCount,
-          exercises_count: agg.exerciseIds.size,
-        };
-      }
-      const fallback = localById.get(s.id) || (s.client_offline_id ? localById.get(s.client_offline_id) : undefined);
-      if (fallback) {
-        return {
-          ...s,
-          sets_count: fallback.sets_count,
-          working_sets_count: fallback.working_sets_count,
-          total_volume_kg: fallback.total_volume_kg,
-          pb_count: fallback.pb_count,
-          exercises_count: fallback.exercises_count,
-        };
-      }
-      return s;
-    });
+    const cloudSessions = await hydrateCloudSessionsWithStats(
+      userId,
+      rawCloudSessions,
+      localById
+    );
     const cloudOfflineIds = new Set(
       cloudSessions.map((s) => s.client_offline_id).filter(Boolean)
     );
@@ -238,7 +301,7 @@ export async function fetchUserTrainingOverview(
         !cloudIds.has(s.id) &&
         (!s.client_offline_id || !cloudOfflineIds.has(s.client_offline_id))
     );
-    const mergedSessions = [...pendingLocal, ...cloudSessions].slice(0, 12);
+    const mergedSessions = [...pendingLocal, ...cloudSessions];
     void saveLocalCompletedWorkouts(userId, mergedSessions);
 
     const overview: UserTrainingOverview = {
@@ -246,26 +309,61 @@ export async function fetchUserTrainingOverview(
       standaloneProgrammes,
       historicalCoachProgrammes,
       recentSessions: mergedSessions,
+      hasMoreSessions,
     };
     void setOfflineReadCache(userId, 'training_overview', overview);
     return overview;
   } catch (err) {
     if (isNetworkOrTimeoutError(err)) {
-      const [cached, localSessions] = await Promise.all([
-        getOfflineReadCache<UserTrainingOverview>(userId, 'training_overview'),
-        getLocalCompletedWorkouts(userId),
-      ]);
-      if (cached) {
-        const cachedIds = new Set((cached.recentSessions || []).map((s) => s.id));
-        const pendingLocal = localSessions.filter((s) => !cachedIds.has(s.id));
-        return {
-          ...cached,
-          recentSessions: [...pendingLocal, ...(cached.recentSessions || [])].slice(0, 12),
-        };
-      }
+      return buildOfflineOverview();
     }
     throw new Error('Could not load your training programmes.');
   }
+}
+
+export async function fetchWorkoutSessionsPage(params: {
+  userId: string;
+  offset: number;
+  limit?: number;
+  filter: SessionHistoryFilter;
+}): Promise<{ sessions: WorkoutSessionSummary[]; hasMore: boolean }> {
+  const { userId, offset, limit = SESSION_PAGE_SIZE, filter } = params;
+  if (!userId) return { sessions: [], hasMore: false };
+
+  let query = (supabase as any)
+    .from('workout_sessions')
+    .select('*')
+    .eq('user_id', userId)
+    .eq('status', 'completed');
+
+  if (filter === 'strength') {
+    query = query.eq('session_type', 'resistance');
+  } else if (filter === 'cardio_classes') {
+    query = query.in('session_type', ['cardio', 'class_conditioning']);
+  }
+
+  const { data, error } = await query
+    .order('session_date', { ascending: false })
+    .order('completed_at', { ascending: false })
+    .range(offset, offset + limit);
+
+  if (error) {
+    throw error;
+  }
+
+  const rows = (data || []) as WorkoutSessionSummary[];
+  const hasMore = rows.length > limit;
+  const pageRows = rows.slice(0, limit);
+
+  const localSessions = await getLocalCompletedWorkouts(userId);
+  const localById = new Map<string, WorkoutSessionSummary>();
+  for (const ls of localSessions) {
+    if (ls.id) localById.set(ls.id, ls);
+    if (ls.client_offline_id) localById.set(ls.client_offline_id, ls);
+  }
+
+  const hydrated = await hydrateCloudSessionsWithStats(userId, pageRows, localById);
+  return { sessions: hydrated, hasMore };
 }
 
 

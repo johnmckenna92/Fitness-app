@@ -140,32 +140,103 @@ async function reconcileCustomerSubscriptions(
           stripe_customer_id: customerId,
           subscription_status: "active",
           is_pro: true,
+          billing_provider: "stripe",
           stripe_subscription_id: activeTierSubId,
           updated_at: nowIso,
         })
         .eq("id", targetUserId);
       if (updateErr) throw updateErr;
     } else {
-      const { error: downgradeErr } = await supabaseAdmin
+      const { data: currentProf } = await supabaseAdmin
         .from("profiles")
-        .update({
-          subscription_tier: "free",
-          is_pro: false,
-          subscription_status: "cancelled",
-          stripe_subscription_id: null,
-          updated_at: nowIso,
-        })
-        .eq("id", targetUserId);
-      if (downgradeErr) throw downgradeErr;
+        .select("billing_provider, is_pro, subscription_expires_at")
+        .eq("id", targetUserId)
+        .maybeSingle();
+
+      const hasActiveGooglePlay =
+        currentProf?.billing_provider === "google_play" &&
+        currentProf?.is_pro === true &&
+        (!currentProf.subscription_expires_at ||
+          Date.parse(String(currentProf.subscription_expires_at)) + 24 * 60 * 60 * 1000 > Date.now());
+
+      if (!hasActiveGooglePlay) {
+        const { error: downgradeErr } = await supabaseAdmin
+          .from("profiles")
+          .update({
+            subscription_tier: "free",
+            is_pro: false,
+            subscription_status: "cancelled",
+            stripe_subscription_id: null,
+            updated_at: nowIso,
+          })
+          .eq("id", targetUserId);
+        if (downgradeErr) throw downgradeErr;
+      }
     }
   }
 
   if (scope === "trainer" || scope === "all") {
     const { data: existingLicense } = await supabaseAdmin
       .from("trainer_licenses")
-      .select("tier")
+      .select("tier, add_ons, pending_rollout_suites")
       .eq("trainer_id", targetUserId)
       .maybeSingle();
+
+    const CLIENT_ASSIGNABLE_SUITES = new Set([
+      "smart_kitchen",
+      "adaptive_performance",
+    ]);
+    const CANONICAL_SUITES = new Set([
+      "smart_kitchen",
+      "coach_automation",
+      "adaptive_performance",
+    ]);
+    const normalizeSuiteList = (raw: unknown): Set<string> => {
+      const out = new Set<string>();
+      if (!Array.isArray(raw)) return out;
+      for (const item of raw) {
+        const k = String(item || "").trim().toLowerCase();
+        if (CANONICAL_SUITES.has(k)) {
+          out.add(k);
+        } else if (
+          ["smart_label_scanner", "recipe_ocr", "web_recipe_importer", "cooking_mode", "ai_meal_planner", "grocery_analytics", "flex_stack_builder"].includes(k)
+        ) {
+          out.add("smart_kitchen");
+        } else if (["telemetry_flags", "push_triggers", "intelligent_coach_chat"].includes(k)) {
+          out.add("coach_automation");
+        } else if (["adaptive_training_blueprint", "dynamic_activity_level"].includes(k)) {
+          out.add("adaptive_performance");
+        }
+      }
+      return out;
+    };
+
+    const prevSuites = normalizeSuiteList(existingLicense?.add_ons);
+    const nextSuites = normalizeSuiteList(Array.from(activeAddonsSet));
+    const newlyAddedSuites = Array.from(nextSuites).filter((s) => !prevSuites.has(s));
+
+    const prevPending = Array.isArray(existingLicense?.pending_rollout_suites)
+      ? existingLicense.pending_rollout_suites.map((s: unknown) => String(s))
+      : [];
+    const nextPendingSet = new Set(
+      prevPending.filter((s) => nextSuites.has(s) && CLIENT_ASSIGNABLE_SUITES.has(s))
+    );
+
+    if (newlyAddedSuites.length > 0) {
+      const { count: activeClientCount } = await supabaseAdmin
+        .from("profiles")
+        .select("id", { count: "exact", head: true })
+        .eq("trainer_id", targetUserId)
+        .neq("client_state", "deactivated");
+
+      if ((activeClientCount ?? 0) > 0) {
+        for (const s of newlyAddedSuites) {
+          if (CLIENT_ASSIGNABLE_SUITES.has(s)) {
+            nextPendingSet.add(s);
+          }
+        }
+      }
+    }
 
     const { error: licenseErr } = await supabaseAdmin
       .from("trainer_licenses")
@@ -175,6 +246,7 @@ async function reconcileCustomerSubscriptions(
           tier: existingLicense?.tier || "pro",
           max_clients: maxClients,
           add_ons: Array.from(activeAddonsSet),
+          pending_rollout_suites: Array.from(nextPendingSet),
           seats_cancel_at: seatsCancelAt,
           addon_cancel_at: addonCancelAt,
           is_active: true,
@@ -284,6 +356,7 @@ Deno.serve(async (req: Request) => {
               subscription_tier: resolvedTier,
               subscription_status: "active",
               is_pro: true,
+              billing_provider: "stripe",
               stripe_subscription_id: subscriptionId,
               updated_at: new Date().toISOString(),
             })
@@ -345,8 +418,7 @@ Deno.serve(async (req: Request) => {
       .then(undefined, (delErr) => {
         console.error("[stripe-webhook] Failed to roll back idempotency row:", delErr);
       });
-    const message = err instanceof Error ? err.message : "Error processing webhook event";
     console.error("[stripe-webhook] Handler error:", err);
-    return Response.json({ error: message }, { status: 500 });
+    return Response.json({ error: "Error processing webhook event." }, { status: 500 });
   }
 });

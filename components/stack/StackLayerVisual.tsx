@@ -117,7 +117,7 @@ export function StackLayerVisual({
                   </View>
 
                   <View style={styles.layerBottom}>
-                    <AppText style={[styles.ingredientTag, { color: colors.text, flex: 1 }]} numberOfLines={1}>
+                    <AppText style={[styles.ingredientTag, { color: colors.text, flex: 1 }]} numberOfLines={2}>
                       {layer.ingredient.name}
                     </AppText>
                     <AppText style={[styles.kcalTag, { color: colors.textSecondary }]} numberOfLines={1}>

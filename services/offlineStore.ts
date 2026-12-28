@@ -1,7 +1,8 @@
 export type OfflineEntityType =
   | "shopping_list"
   | "body_measurement"
-  | "workout_session";
+  | "workout_session"
+  | "weight_log";
 
 export type OfflineOperation = "upsert" | "delete";
 
@@ -92,6 +93,21 @@ export function getUkTodayIsoDate(date: Date = new Date()): string {
   }).format(date);
 }
 
+function sanitizeReadCachePayload<T>(cacheKey: string, payload: T): T {
+  if (cacheKey === "profile_snapshot" && payload && typeof payload === "object" && !Array.isArray(payload)) {
+    const clone = { ...(payload as Record<string, unknown>) };
+    delete clone.access_token;
+    delete clone.refresh_token;
+    delete clone.provider_token;
+    delete clone.provider_refresh_token;
+    delete clone.resolvedAvatarUrl;
+    delete clone.resolvedTrainerAvatarUrl;
+    delete clone.signedUrl;
+    return clone as T;
+  }
+  return payload;
+}
+
 export async function setOfflineReadCache<T>(
   userId: string,
   cacheKey: string,
@@ -100,13 +116,14 @@ export async function setOfflineReadCache<T>(
   const db = getOfflineDb();
   if (!db || !userId || !cacheKey) return;
   try {
+    const safePayload = sanitizeReadCachePayload(cacheKey, payload);
     await db.runAsync(
       `INSERT INTO offline_read_cache (user_id, cache_key, payload_json, updated_at)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(user_id, cache_key) DO UPDATE SET
          payload_json = excluded.payload_json,
          updated_at = excluded.updated_at`,
-      [userId, cacheKey, JSON.stringify(payload), new Date().toISOString()]
+      [userId, cacheKey, JSON.stringify(safePayload), new Date().toISOString()]
     );
   } catch (err) {
     console.warn("[offlineStore] setOfflineReadCache warning:", err);
@@ -153,6 +170,12 @@ export async function enqueueOfflineMutation(params: {
         `DELETE FROM offline_mutation_queue
          WHERE user_id = ? AND entity_type = ? AND status = 'pending'`,
         [userId, entityType]
+      );
+    } else if (entityType === "weight_log") {
+      await db.runAsync(
+        `DELETE FROM offline_mutation_queue
+         WHERE user_id = ? AND entity_type = 'weight_log' AND captured_date_uk = ? AND status = 'pending'`,
+        [userId, capturedDateUk]
       );
     } else if (entityType === "body_measurement") {
       const site = typeof payload.site === "string" ? payload.site : "";
@@ -225,23 +248,35 @@ export async function deleteOfflineWorkoutMutation(
 
 export async function listDueOfflineMutations(
   userId: string,
-  limit: number = 10
+  limit: number = 10,
+  options?: { ignoreBackoff?: boolean }
 ): Promise<OfflineMutationRow[]> {
   const db = getOfflineDb();
   if (!db || !userId) return [];
   const safeLimit = Math.max(1, Math.min(20, Math.round(limit)));
   const nowIso = new Date().toISOString();
+  const ignoreBackoff = Boolean(options?.ignoreBackoff);
   try {
-    const rows = await db.getAllAsync(
-      `SELECT * FROM offline_mutation_queue
-       WHERE user_id = ?
-         AND status IN ('pending', 'failed')
-         AND retry_count < 5
-         AND (next_retry_at IS NULL OR next_retry_at <= ?)
-       ORDER BY created_at ASC
-       LIMIT ?`,
-      [userId, nowIso, safeLimit]
-    );
+    const rows = ignoreBackoff
+      ? await db.getAllAsync(
+          `SELECT * FROM offline_mutation_queue
+           WHERE user_id = ?
+             AND status IN ('pending', 'failed')
+             AND retry_count < 5
+           ORDER BY created_at ASC
+           LIMIT ?`,
+          [userId, safeLimit]
+        )
+      : await db.getAllAsync(
+          `SELECT * FROM offline_mutation_queue
+           WHERE user_id = ?
+             AND status IN ('pending', 'failed')
+             AND retry_count < 5
+             AND (next_retry_at IS NULL OR next_retry_at <= ?)
+           ORDER BY created_at ASC
+           LIMIT ?`,
+          [userId, nowIso, safeLimit]
+        );
     return Array.isArray(rows) ? (rows as OfflineMutationRow[]) : [];
   } catch {
     return [];
