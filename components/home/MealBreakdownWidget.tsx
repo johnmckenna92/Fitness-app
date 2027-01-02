@@ -15,7 +15,9 @@ import { DailyLog, MealType, UserMealSlot } from "../../types/database";
 import { triggerHaptic } from "../../utils/haptics";
 import { formatLoggedPortion } from "../../utils/logServingUnit";
 import { EditFoodLogSheet } from "./EditFoodLogSheet";
+import { PendingSyncPill } from "../ui/PendingSyncPill";
 import { triggerSaveTick } from "../ui/SaveTickOverlay";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 
 export interface MealBreakdownWidgetProps {
   defaultExpanded?: boolean;
@@ -146,8 +148,8 @@ export default function MealBreakdownWidget({
     triggerHaptic("light");
     try {
       await removeDailyLogOptimistic(profile.id, selectedDate, logId);
-    } catch (err: any) {
-      setActionError(err?.message || "Could not remove meal entry.");
+    } catch (err: unknown) {
+      setActionError(sanitiseUserFacingError(err, "Could not remove meal entry."));
     }
   };
 
@@ -185,8 +187,8 @@ export default function MealBreakdownWidget({
     try {
       await updateDailyLogOptimistic(profile.id, selectedDate, logId, patch);
       triggerSaveTick();
-    } catch (err: any) {
-      setActionError(err?.message || "Could not update meal entry.");
+    } catch (err: unknown) {
+      setActionError(sanitiseUserFacingError(err, "Could not update meal entry."));
     }
   };
 
@@ -198,6 +200,7 @@ export default function MealBreakdownWidget({
           <Utensils size={16} color={colors.primary} />
           <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>MEAL BREAKDOWN</Text>
         </View>
+        <PendingSyncPill userId={profile?.id} />
       </View>
       {actionError ? (
         <Text style={[styles.inlineError, { color: colors.destructive }]}>{actionError}</Text>

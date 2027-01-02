@@ -231,86 +231,85 @@ export async function fetchUserTrainingOverview(
   }
 
   try {
-    const [{ data: progRows, error: progErr }, { data: sessionRows, error: sessErr }] =
-      await Promise.race([
-        Promise.all([
-          (supabase as any)
-            .from('workout_programmes')
-            .select('*')
-            .eq('client_id', userId)
-            .eq('is_template', false)
-            .order('is_active', { ascending: false })
-            .order('updated_at', { ascending: false }),
-          (supabase as any)
-            .from('workout_sessions')
-            .select('*')
-            .eq('user_id', userId)
-            .eq('status', 'completed')
-            .order('session_date', { ascending: false })
-            .order('completed_at', { ascending: false })
-            .limit(SESSION_PAGE_SIZE + 1),
-        ]),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('training_overview timeout')), 6000)
-        ),
-      ]);
+    const overview = await Promise.race([
+      (async (): Promise<UserTrainingOverview> => {
+        const [{ data: progRows, error: progErr }, { data: sessionRows, error: sessErr }] =
+          await Promise.all([
+            (supabase as any)
+              .from('workout_programmes')
+              .select('*')
+              .eq('client_id', userId)
+              .eq('is_template', false)
+              .order('is_active', { ascending: false })
+              .order('updated_at', { ascending: false }),
+            (supabase as any)
+              .from('workout_sessions')
+              .select('*')
+              .eq('user_id', userId)
+              .eq('status', 'completed')
+              .order('session_date', { ascending: false })
+              .order('completed_at', { ascending: false })
+              .limit(SESSION_PAGE_SIZE + 1),
+          ]);
 
-    if (progErr) {
-      throw progErr;
-    }
-    if (sessErr) {
-      throw sessErr;
-    }
+        if (progErr) throw progErr;
+        if (sessErr) throw sessErr;
 
-    const hydrated = await hydrateProgrammes((progRows || []) as WorkoutProgramme[]);
+        const hydrated = await hydrateProgrammes((progRows || []) as WorkoutProgramme[]);
 
-    const coachAssigned = hydrated.filter((p) => p.trainer_id !== null);
-    const standaloneProgrammes = hydrated.filter((p) => p.trainer_id === null);
+        const coachAssigned = hydrated.filter((p) => p.trainer_id !== null);
+        const standaloneProgrammes = hydrated.filter((p) => p.trainer_id === null);
 
-    const activeCoachProgramme = isActiveTrainerLinked
-      ? coachAssigned.find((p) => p.is_active) || coachAssigned[0] || null
-      : null;
+        const activeCoachProgramme = isActiveTrainerLinked
+          ? coachAssigned.find((p) => p.is_active) || coachAssigned[0] || null
+          : null;
 
-    const historicalCoachProgrammes = isActiveTrainerLinked
-      ? coachAssigned.filter((p) => p.id !== activeCoachProgramme?.id)
-      : coachAssigned;
+        const historicalCoachProgrammes = isActiveTrainerLinked
+          ? coachAssigned.filter((p) => p.id !== activeCoachProgramme?.id)
+          : coachAssigned;
 
-    const allFetched = (sessionRows || []) as WorkoutSessionSummary[];
-    const hasMoreSessions = allFetched.length > SESSION_PAGE_SIZE;
-    const rawCloudSessions = allFetched.slice(0, SESSION_PAGE_SIZE);
+        const allFetched = (sessionRows || []) as WorkoutSessionSummary[];
+        const hasMoreSessions = allFetched.length > SESSION_PAGE_SIZE;
+        const rawCloudSessions = allFetched.slice(0, SESSION_PAGE_SIZE);
 
-    const localSessions = await getLocalCompletedWorkouts(userId);
-    const localById = new Map<string, WorkoutSessionSummary>();
-    for (const ls of localSessions) {
-      if (ls.id) localById.set(ls.id, ls);
-      if (ls.client_offline_id) localById.set(ls.client_offline_id, ls);
-    }
+        const localSessions = await getLocalCompletedWorkouts(userId);
+        const localById = new Map<string, WorkoutSessionSummary>();
+        for (const ls of localSessions) {
+          if (ls.id) localById.set(ls.id, ls);
+          if (ls.client_offline_id) localById.set(ls.client_offline_id, ls);
+        }
 
-    const cloudSessions = await hydrateCloudSessionsWithStats(
-      userId,
-      rawCloudSessions,
-      localById
-    );
-    const cloudOfflineIds = new Set(
-      cloudSessions.map((s) => s.client_offline_id).filter(Boolean)
-    );
-    const cloudIds = new Set(cloudSessions.map((s) => s.id));
-    const pendingLocal = localSessions.filter(
-      (s) =>
-        s.is_pending_sync &&
-        !cloudIds.has(s.id) &&
-        (!s.client_offline_id || !cloudOfflineIds.has(s.client_offline_id))
-    );
-    const mergedSessions = [...pendingLocal, ...cloudSessions];
-    void saveLocalCompletedWorkouts(userId, mergedSessions);
+        const cloudSessions = await hydrateCloudSessionsWithStats(
+          userId,
+          rawCloudSessions,
+          localById
+        );
+        const cloudOfflineIds = new Set(
+          cloudSessions.map((s) => s.client_offline_id).filter(Boolean)
+        );
+        const cloudIds = new Set(cloudSessions.map((s) => s.id));
+        const pendingLocal = localSessions.filter(
+          (s) =>
+            s.is_pending_sync &&
+            !cloudIds.has(s.id) &&
+            (!s.client_offline_id || !cloudOfflineIds.has(s.client_offline_id))
+        );
+        const mergedSessions = [...pendingLocal, ...cloudSessions];
+        void saveLocalCompletedWorkouts(userId, mergedSessions);
 
-    const overview: UserTrainingOverview = {
-      activeCoachProgramme,
-      standaloneProgrammes,
-      historicalCoachProgrammes,
-      recentSessions: mergedSessions,
-      hasMoreSessions,
-    };
+        return {
+          activeCoachProgramme,
+          standaloneProgrammes,
+          historicalCoachProgrammes,
+          recentSessions: mergedSessions,
+          hasMoreSessions,
+        };
+      })(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('training_overview timeout')), 6000)
+      ),
+    ]);
+
     void setOfflineReadCache(userId, 'training_overview', overview);
     return overview;
   } catch (err) {

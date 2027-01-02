@@ -36,6 +36,8 @@ interface OnboardingContextValue {
   data: OnboardingData;
   updateData: (fields: Partial<OnboardingData>) => void;
   resetData: () => void;
+  hideStepBar: boolean;
+  setHideStepBar: (hide: boolean) => void;
 }
 
 const initialData: OnboardingData = {
@@ -72,6 +74,7 @@ const OnboardingContext = createContext<OnboardingContextValue | null>(null);
 
 export function OnboardingProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<OnboardingData>(initialData);
+  const [hideStepBar, setHideStepBar] = useState(false);
 
   const updateData = (fields: Partial<OnboardingData>) => {
     setData((prev) => ({ ...prev, ...fields }));
@@ -79,10 +82,11 @@ export function OnboardingProvider({ children }: { children: React.ReactNode }) 
 
   const resetData = () => {
     setData(initialData);
+    setHideStepBar(false);
   };
 
   return (
-    <OnboardingContext.Provider value={{ data, updateData, resetData }}>
+    <OnboardingContext.Provider value={{ data, updateData, resetData, hideStepBar, setHideStepBar }}>
       {children}
     </OnboardingContext.Provider>
   );

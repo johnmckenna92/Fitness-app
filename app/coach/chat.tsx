@@ -34,6 +34,7 @@ import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { supabase } from "../../lib/supabase";
 import { getLocalDateString, summarizeDailyLogs } from "../../services/dailyLogsService";
 import { buildLocalHealthRagSnapshot } from "../../services/localHealthRagService";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 import { useAppStore } from "../../store/useAppStore";
 import { buildCoachQuickPrompts, CoachQuickPrompt } from "../../utils/coachPrompts";
 import { EdgeFunctionError, parseEdgeFunctionError } from "../../utils/edgeFunctionError";
@@ -436,7 +437,7 @@ export default function CoachChatScreen() {
         const fallbackText =
           err instanceof EdgeFunctionError
             ? err.message
-            : "Something went wrong. Please try again.";
+            : sanitiseUserFacingError(err, "Something went wrong. Please try again.");
 
         const aiErrMsg: ChatMessage = {
           id: `ai-err-${Date.now()}`,
@@ -663,7 +664,7 @@ export default function CoachChatScreen() {
         const fallbackText =
           err instanceof EdgeFunctionError
             ? err.message
-            : "Something went wrong. Please try again.";
+            : sanitiseUserFacingError(err, "Something went wrong. Please try again.");
         setMessages((prev) => [
           ...prev,
           { id: `ai-err-${Date.now()}`, role: "assistant", content: fallbackText },

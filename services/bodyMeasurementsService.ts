@@ -162,6 +162,58 @@ export async function upsertBodyMeasurement(params: {
   const cleanNote = params.note?.trim() || null;
   const mutationId = generateClientMutationId();
 
+  const queueUpsertLocally = async (): Promise<BodyMeasurement | null> => {
+    let uid = params.userId;
+    if (!uid) {
+      const { data: sessionRes } = await supabase.auth.getSession();
+      uid = sessionRes?.session?.user?.id;
+    }
+    if (!uid) return null;
+
+    await enqueueOfflineMutation({
+      userId: uid,
+      entityType: "body_measurement",
+      operation: "upsert",
+      capturedDateUk: measuredDate,
+      clientMutationId: mutationId,
+      payload: {
+        site: params.site,
+        value_cm: safeVal,
+        measured_date: measuredDate,
+        note: cleanNote,
+        request_id: params.requestId ?? null,
+      },
+    });
+    notifyOfflineQueueChanged();
+    const nowIso = new Date().toISOString();
+    const optimistic: BodyMeasurement = {
+      id: mutationId,
+      user_id: uid,
+      site: params.site,
+      value_cm: safeVal,
+      measured_date: measuredDate,
+      note: cleanNote,
+      request_id: params.requestId ?? null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    const existing =
+      (await getOfflineReadCache<BodyMeasurement[]>(uid, "body_measurements")) ?? [];
+    const nextCache = [
+      optimistic,
+      ...existing.filter(
+        (m) => !(m.site === params.site && m.measured_date === measuredDate)
+      ),
+    ];
+    await setOfflineReadCache(uid, "body_measurements", nextCache);
+    return optimistic;
+  };
+
+  if (await getIsDeviceOffline()) {
+    const queued = await queueUpsertLocally();
+    if (queued) return queued;
+  }
+
   try {
     const { data, error } = await (supabase as any).rpc("upsert_daily_body_measurement", {
       p_site: params.site,
@@ -179,50 +231,8 @@ export async function upsertBodyMeasurement(params: {
     return data as BodyMeasurement;
   } catch (err) {
     if (isNetworkOrTimeoutError(err)) {
-      let uid = params.userId;
-      if (!uid) {
-        const { data: sessionRes } = await supabase.auth.getSession();
-        uid = sessionRes?.session?.user?.id;
-      }
-      if (uid) {
-        await enqueueOfflineMutation({
-          userId: uid,
-          entityType: "body_measurement",
-          operation: "upsert",
-          capturedDateUk: measuredDate,
-          clientMutationId: mutationId,
-          payload: {
-            site: params.site,
-            value_cm: safeVal,
-            measured_date: measuredDate,
-            note: cleanNote,
-            request_id: params.requestId ?? null,
-          },
-        });
-        notifyOfflineQueueChanged();
-        const nowIso = new Date().toISOString();
-        const optimistic: BodyMeasurement = {
-          id: mutationId,
-          user_id: uid,
-          site: params.site,
-          value_cm: safeVal,
-          measured_date: measuredDate,
-          note: cleanNote,
-          request_id: params.requestId ?? null,
-          created_at: nowIso,
-          updated_at: nowIso,
-        };
-        const existing =
-          (await getOfflineReadCache<BodyMeasurement[]>(uid, "body_measurements")) ?? [];
-        const nextCache = [
-          optimistic,
-          ...existing.filter(
-            (m) => !(m.site === params.site && m.measured_date === measuredDate)
-          ),
-        ];
-        void setOfflineReadCache(uid, "body_measurements", nextCache);
-        return optimistic;
-      }
+      const queued = await queueUpsertLocally();
+      if (queued) return queued;
     }
     throw err;
   }
@@ -233,6 +243,29 @@ export async function deleteBodyMeasurement(
   userId: string
 ): Promise<void> {
   if (!measurementId || !userId) return;
+
+  const queueDeleteLocally = async () => {
+    await enqueueOfflineMutation({
+      userId,
+      entityType: "body_measurement",
+      operation: "delete",
+      capturedDateUk: getUkTodayIsoDate(),
+      payload: { measurement_id: measurementId },
+    });
+    notifyOfflineQueueChanged();
+    const existing =
+      (await getOfflineReadCache<BodyMeasurement[]>(userId, "body_measurements")) ?? [];
+    await setOfflineReadCache(
+      userId,
+      "body_measurements",
+      existing.filter((m) => m.id !== measurementId)
+    );
+  };
+
+  if (await getIsDeviceOffline()) {
+    await queueDeleteLocally();
+    return;
+  }
 
   try {
     const { error } = await (supabase as any)
@@ -246,21 +279,7 @@ export async function deleteBodyMeasurement(
     }
   } catch (err) {
     if (isNetworkOrTimeoutError(err)) {
-      await enqueueOfflineMutation({
-        userId,
-        entityType: "body_measurement",
-        operation: "delete",
-        capturedDateUk: getUkTodayIsoDate(),
-        payload: { measurement_id: measurementId },
-      });
-      notifyOfflineQueueChanged();
-      const existing =
-        (await getOfflineReadCache<BodyMeasurement[]>(userId, "body_measurements")) ?? [];
-      void setOfflineReadCache(
-        userId,
-        "body_measurements",
-        existing.filter((m) => m.id !== measurementId)
-      );
+      await queueDeleteLocally();
       return;
     }
     throw err;

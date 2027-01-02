@@ -1,5 +1,7 @@
 import { Linking, Platform } from "react-native";
 import { supabase } from "../lib/supabase";
+import { setIsIntentionalBackground } from "../utils/intentionalBackground";
+import { sanitiseUserFacingError } from "./offlineSyncEngine";
 
 export const PLAY_PRO_SKU = "macrostack_pro_monthly";
 export const PLAY_PACKAGE_NAME = "uk.co.macrostack.app";
@@ -85,7 +87,7 @@ async function verifyPurchaseWithServer(purchase: any): Promise<void> {
   });
 
   if (error) {
-    throw new Error(error.message || "Purchase verification failed.");
+    throw new Error(sanitiseUserFacingError(error, "Purchase verification failed. Please try again."));
   }
   if (!data?.verified || !data?.active) {
     throw new Error("Subscription could not be activated. Please try restoring your purchase.");
@@ -118,6 +120,14 @@ export async function purchasePlayProSubscription(): Promise<PlayPurchaseOutcome
       : [];
     const offerToken = androidOffers[0]?.offerToken ?? undefined;
 
+    if (!product || !offerToken) {
+      return {
+        ok: false,
+        message:
+          "Google Play subscription details are currently unavailable on this device. Please ensure you installed MacroStack from Google Play and try again.",
+      };
+    }
+
     const outcome = await new Promise<PlayPurchaseOutcome>((resolve) => {
       let settled = false;
       const finish = (res: PlayPurchaseOutcome) => {
@@ -134,7 +144,10 @@ export async function purchasePlayProSubscription(): Promise<PlayPurchaseOutcome
           }
           finish({ ok: true });
         } catch (verifyErr: any) {
-          finish({ ok: false, message: verifyErr?.message || "Could not verify purchase." });
+          finish({
+            ok: false,
+            message: sanitiseUserFacingError(verifyErr, "Could not verify purchase. Please try again."),
+          });
         }
       });
 
@@ -147,7 +160,9 @@ export async function purchasePlayProSubscription(): Promise<PlayPurchaseOutcome
         finish({
           ok: false,
           cancelled: isCancel,
-          message: isCancel ? undefined : err?.message || "Google Play checkout did not complete.",
+          message: isCancel
+            ? undefined
+            : sanitiseUserFacingError(err, "Google Play checkout did not complete."),
         });
       });
 
@@ -156,9 +171,7 @@ export async function purchasePlayProSubscription(): Promise<PlayPurchaseOutcome
           request: {
             google: {
               skus: [PLAY_PRO_SKU],
-              ...(offerToken
-                ? { subscriptionOffers: [{ sku: PLAY_PRO_SKU, offerToken }] }
-                : {}),
+              subscriptionOffers: [{ sku: PLAY_PRO_SKU, offerToken }],
             },
           },
           type: "subs",
@@ -171,14 +184,19 @@ export async function purchasePlayProSubscription(): Promise<PlayPurchaseOutcome
           finish({
             ok: false,
             cancelled: isCancel,
-            message: isCancel ? undefined : reqErr?.message || "Unable to open Google Play checkout.",
+            message: isCancel
+              ? undefined
+              : sanitiseUserFacingError(reqErr, "Unable to open Google Play checkout."),
           });
         });
     });
 
     return outcome;
   } catch (err: any) {
-    return { ok: false, message: err?.message || "Google Play Billing unavailable." };
+    return {
+      ok: false,
+      message: sanitiseUserFacingError(err, "Google Play Billing is currently unavailable."),
+    };
   } finally {
     try {
       (purchaseUpdateSub as any)?.remove?.();
@@ -216,7 +234,10 @@ export async function restorePlayPurchases(): Promise<PlayPurchaseOutcome> {
     }
     return { ok: true };
   } catch (err: any) {
-    return { ok: false, message: err?.message || "Failed to restore Google Play purchases." };
+    return {
+      ok: false,
+      message: sanitiseUserFacingError(err, "Failed to restore Google Play purchases."),
+    };
   } finally {
     try {
       await iap.endConnection();
@@ -228,5 +249,11 @@ export async function restorePlayPurchases(): Promise<PlayPurchaseOutcome> {
 
 export async function openPlaySubscriptionManagement(): Promise<void> {
   const url = `https://play.google.com/store/account/subscriptions?sku=${PLAY_PRO_SKU}&package=${PLAY_PACKAGE_NAME}`;
-  await Linking.openURL(url);
+  setIsIntentionalBackground(true);
+  try {
+    await Linking.openURL(url);
+  } catch (err) {
+    setIsIntentionalBackground(false);
+    throw err;
+  }
 }

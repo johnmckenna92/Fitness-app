@@ -1,4 +1,4 @@
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import * as ImageManipulator from "expo-image-manipulator";
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB strict limit
@@ -50,47 +50,66 @@ export async function prepareImageForUpload(
     throw new Error("Image is too large to process (max 25 MB raw / 5 MB compressed).");
   }
 
-  const manipulated = await ImageManipulator.manipulateAsync(
-    uri,
-    [{ resize: { width: maxWidth } }],
-    {
+  const ctx = ImageManipulator.ImageManipulator.manipulate(uri, {
+    maxWidth,
+  });
+  let imageRef: Awaited<ReturnType<typeof ctx.renderAsync>> | null = null;
+  let retryCtx: ReturnType<typeof ImageManipulator.ImageManipulator.manipulate> | null = null;
+  let retryRef: Awaited<ReturnType<typeof ctx.renderAsync>> | null = null;
+
+  try {
+    imageRef = await ctx.renderAsync();
+    const manipulated = await imageRef.saveAsync({
       compress,
       format: ImageManipulator.SaveFormat.JPEG,
       base64: true,
+    });
+
+    if (!manipulated.base64) {
+      throw new Error("Could not read image data.");
     }
-  );
 
-  if (!manipulated.base64) {
-    throw new Error("Could not read image data.");
-  }
-
-  const byteSize = estimateBase64Bytes(manipulated.base64);
-  if (byteSize > maxBytes) {
-    // Retry once with slightly higher compression if borderline
-    const recompressed = await ImageManipulator.manipulateAsync(
-      manipulated.uri,
-      [{ resize: { width: Math.min(maxWidth, 1280) } }],
-      {
+    const byteSize = estimateBase64Bytes(manipulated.base64);
+    if (byteSize > maxBytes) {
+      // Retry once with slightly higher compression if borderline
+      retryCtx = ImageManipulator.ImageManipulator.manipulate(manipulated.uri, {
+        maxWidth: Math.min(maxWidth, 1280),
+      });
+      retryRef = await retryCtx.renderAsync();
+      const recompressed = await retryRef.saveAsync({
         compress: 0.55,
         format: ImageManipulator.SaveFormat.JPEG,
         base64: true,
+      });
+      if (!recompressed.base64 || estimateBase64Bytes(recompressed.base64) > maxBytes) {
+        throw new Error("Image exceeds the 5 MB upload limit even after compression.");
       }
-    );
-    if (!recompressed.base64 || estimateBase64Bytes(recompressed.base64) > maxBytes) {
-      throw new Error("Image exceeds the 5 MB upload limit even after compression.");
+      return {
+        uri: recompressed.uri,
+        base64: recompressed.base64,
+        mimeType: "image/jpeg",
+      };
     }
+
     return {
-      uri: recompressed.uri,
-      base64: recompressed.base64,
+      uri: manipulated.uri,
+      base64: manipulated.base64,
       mimeType: "image/jpeg",
     };
+  } finally {
+    try {
+      retryRef?.release?.();
+    } catch {}
+    try {
+      retryCtx?.release?.();
+    } catch {}
+    try {
+      imageRef?.release?.();
+    } catch {}
+    try {
+      ctx?.release?.();
+    } catch {}
   }
-
-  return {
-    uri: manipulated.uri,
-    base64: manipulated.base64,
-    mimeType: "image/jpeg",
-  };
 }
 
 export const PROGRESS_PHOTO_MAX_DIMENSION = 1200;

@@ -35,7 +35,7 @@ export const HELP_FAQ_ITEMS: FaqEntry[] = [
     category: "Getting Started",
     question: "Can I edit or move logged meals?",
     answer:
-      "Yes. Tap any logged food or recipe in Meal Breakdown on your Command Centre or in the Add Food diary to adjust its portion size or move it between your daily meal slots.",
+      "Yes. Tap any logged food or recipe in Meal Breakdown on your Dashboard or in the Add Food diary to adjust its portion size or move it between your daily meal slots.",
     keywords: ["edit", "move", "portion", "diary", "breakdown", "slot"],
   },
   {
@@ -107,7 +107,7 @@ export const HELP_FAQ_ITEMS: FaqEntry[] = [
     category: "Health Sync & Privacy",
     question: "How are my Progress Photos kept private?",
     answer:
-      "MacroStack strips EXIF location metadata on-device before upload, stores photos in private storage, and defaults every photo to Private — Just Me. Coach sharing and testimonial export are separate, revocable opt-in toggles.",
+      "MacroStack strips EXIF location metadata on-device before upload, stores photos in private storage, and defaults every photo to Private - Just Me. Coach sharing and testimonial export are separate, revocable opt-in toggles.",
     keywords: ["photos", "progress", "exif", "privacy", "share", "testimonial"],
   },
   {

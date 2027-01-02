@@ -1,0 +1,9 @@
+uk.co.macrostack.workouttimernotification.workout-timer-notification-pngs-0 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\build\generated\res\pngs\release
+uk.co.macrostack.workouttimernotification.workout-timer-notification-updated_navigation_xml-1 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\build\generated\updated_navigation_xml\release
+uk.co.macrostack.workouttimernotification.workout-timer-notification-mergeReleaseResources-2 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+uk.co.macrostack.workouttimernotification.workout-timer-notification-mergeReleaseResources-3 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+uk.co.macrostack.workouttimernotification.workout-timer-notification-release-4 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\build\intermediates\merged_res\release\mergeReleaseResources
+uk.co.macrostack.workouttimernotification.workout-timer-notification-release-5 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\build\intermediates\packaged_res\release\packageReleaseResources
+uk.co.macrostack.workouttimernotification.workout-timer-notification-main-6 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\src\main\res
+uk.co.macrostack.workouttimernotification.workout-timer-notification-release-7 D:\fitness-project\fitness-app\modules\workout-timer-notification\android\src\release\res
+gradleHome-0 D:\Android\.gradle

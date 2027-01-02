@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import React, { useState } from "react";
 import { ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText } from "../../components/ui/AppText";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { FONT_FAMILY } from "../../constants/Typography";
@@ -11,6 +12,7 @@ import { setIsIntentionalBackground } from "../../utils/intentionalBackground";
 
 export default function CreditsScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { colors } = useTheme();
   const [linkError, setLinkError] = useState<string | null>(null);
 
@@ -30,7 +32,13 @@ export default function CreditsScreen() {
         title="Credits & Licences"
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>DATA &amp; MEDIA SOURCES</AppText>
           <AppText style={[styles.intro, { color: colors.textSecondary }]}>

@@ -76,7 +76,7 @@ export default function BasicsAndGoalsScreen() {
     }
     const parsedAge = parseInt(age, 10);
     if (!age || !Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120) {
-      nextErrors.age = "Enter an age between 18 and 120.";
+      nextErrors.age = "Please enter a valid age (18 or over).";
     }
     if (!sex) {
       nextErrors.sex = "Please select your biological sex for your calorie baseline.";

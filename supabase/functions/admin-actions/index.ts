@@ -561,7 +561,7 @@ Deno.serve(async (req: Request) => {
         topIds.length > 0
           ? adminDb
               .from("profiles")
-              .select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, is_banned")
+              .select("id, full_name, role, subscription_tier, trial_tier, trial_ends_at, is_banned, trainer_id, client_state, is_super_admin")
               .in("id", topIds)
           : Promise.resolve({ data: [] as any[], error: null }),
         fetchEmailMapForIds(topIds),
@@ -577,6 +577,9 @@ Deno.serve(async (req: Request) => {
           role: prof?.role ?? "client",
           subscription_tier: prof?.subscription_tier === "standard" ? "free" : (prof?.subscription_tier ?? "free"),
           is_banned: Boolean(prof?.is_banned),
+          trainer_id: prof?.trainer_id ?? null,
+          client_state: prof?.client_state ?? null,
+          is_super_admin: Boolean(prof?.is_super_admin),
           total_calls: stats.total_calls,
           by_feature: stats.by_feature,
         };

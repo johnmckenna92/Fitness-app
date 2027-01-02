@@ -1,0 +1,18 @@
+[
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout-v21/notification_template_custom_big.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout-v21/notification_template_custom_big.xml"
+    },
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout-v21/notification_action_tombstone.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout-v21/notification_action_tombstone.xml"
+    },
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout-v21/notification_action.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout-v21/notification_action.xml"
+    },
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout-v21/notification_template_icon_group.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout-v21/notification_template_icon_group.xml"
+    }
+]

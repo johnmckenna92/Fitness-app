@@ -2,7 +2,22 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { supabase } from "../lib/supabase";
+import {
+  dismissOngoingWorkoutNotification,
+  OngoingWorkoutNotificationMode,
+  OngoingWorkoutNotificationOptions,
+  syncOngoingWorkoutNotification,
+} from "../modules/workout-timer-notification";
 import { setIsIntentionalBackground } from "../utils/intentionalBackground";
+
+export {
+  dismissOngoingWorkoutNotification,
+  syncOngoingWorkoutNotification,
+};
+export type {
+  OngoingWorkoutNotificationMode,
+  OngoingWorkoutNotificationOptions,
+};
 
 /**
  * Safely loads expo-notifications at runtime so Metro reloads on older dev-client APKs
@@ -99,6 +114,7 @@ export async function releaseDevicePushToken(token?: string | null): Promise<voi
 
 export async function clearAllLocalNotificationsOnSignOut(): Promise<void> {
   if (Platform.OS === "web") return;
+  dismissOngoingWorkoutNotification();
   try {
     const Notifications = getNotificationsModule();
     if (!Notifications) return;
@@ -543,4 +559,60 @@ export async function scheduleWorkoutRestNotification(
   } catch (err) {
     console.warn("[pushNotificationService] Workout rest notification skipped:", err);
   }
+}
+
+export function syncOngoingWorkoutFromDraft(
+  draft: {
+    title: string;
+    started_at: string;
+    rest_end_timestamp_ms?: number | null;
+    rest_paused_remaining_seconds?: number | null;
+    exercises?: {
+      exercise_name: string;
+      sets: { is_completed: boolean }[];
+    }[];
+  } | null,
+  exerciseNameOverride?: string
+): void {
+  if (!draft) {
+    dismissOngoingWorkoutNotification();
+    return;
+  }
+  const fallbackExercise =
+    draft.exercises?.find((ex) => ex.sets.some((s) => !s.is_completed))?.exercise_name ||
+    draft.exercises?.[0]?.exercise_name ||
+    "";
+  const exerciseName = (exerciseNameOverride || fallbackExercise || "").trim();
+  const workoutTitle = (draft.title || "Active Workout").trim();
+
+  if (
+    typeof draft.rest_paused_remaining_seconds === "number" &&
+    draft.rest_paused_remaining_seconds > 0
+  ) {
+    syncOngoingWorkoutNotification({
+      mode: "rest_paused",
+      workoutTitle,
+      exerciseName,
+      pausedRemainingSeconds: Math.ceil(draft.rest_paused_remaining_seconds),
+    });
+    return;
+  }
+
+  if (draft.rest_end_timestamp_ms && draft.rest_end_timestamp_ms > Date.now()) {
+    syncOngoingWorkoutNotification({
+      mode: "rest_countdown",
+      workoutTitle,
+      exerciseName,
+      targetEpochMs: draft.rest_end_timestamp_ms,
+    });
+    return;
+  }
+
+  const startMs = new Date(draft.started_at).getTime();
+  syncOngoingWorkoutNotification({
+    mode: "workout_active",
+    workoutTitle,
+    exerciseName,
+    targetEpochMs: Number.isFinite(startMs) ? startMs : Date.now(),
+  });
 }

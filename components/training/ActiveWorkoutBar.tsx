@@ -14,6 +14,7 @@ import {
 import {
   cancelWorkoutRestNotification,
   scheduleWorkoutRestNotification,
+  syncOngoingWorkoutFromDraft,
 } from "../../services/pushNotificationService";
 import { AppText } from "../ui/AppText";
 
@@ -37,6 +38,7 @@ export function ActiveWorkoutBar() {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [restRemaining, setRestRemaining] = useState(0);
   const draftRef = useRef<ActiveWorkoutDraft | null>(null);
+  const prevRestRemainingRef = useRef<number>(0);
 
   useEffect(() => {
     draftRef.current = draft;
@@ -45,6 +47,7 @@ export function ActiveWorkoutBar() {
   const syncTimers = useCallback(() => {
     const cur = draftRef.current;
     if (!cur) {
+      prevRestRemainingRef.current = 0;
       setElapsedSeconds(0);
       setRestRemaining(0);
       return;
@@ -53,13 +56,22 @@ export function ActiveWorkoutBar() {
     if (Number.isFinite(startMs)) {
       setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
     }
+    let nextRest = 0;
     if (typeof cur.rest_paused_remaining_seconds === "number" && cur.rest_paused_remaining_seconds > 0) {
-      setRestRemaining(Math.ceil(cur.rest_paused_remaining_seconds));
+      nextRest = Math.ceil(cur.rest_paused_remaining_seconds);
     } else if (cur.rest_end_timestamp_ms && cur.rest_end_timestamp_ms > Date.now()) {
-      setRestRemaining(Math.ceil((cur.rest_end_timestamp_ms - Date.now()) / 1000));
-    } else {
-      setRestRemaining(0);
+      nextRest = Math.ceil((cur.rest_end_timestamp_ms - Date.now()) / 1000);
     }
+    if (prevRestRemainingRef.current > 0 && nextRest === 0 && !cur.rest_paused_remaining_seconds) {
+      void cancelWorkoutRestNotification();
+      syncOngoingWorkoutFromDraft({
+        ...cur,
+        rest_end_timestamp_ms: null,
+        rest_paused_remaining_seconds: null,
+      });
+    }
+    prevRestRemainingRef.current = nextRest;
+    setRestRemaining(nextRest);
   }, []);
 
   const refreshDraft = useCallback(async () => {
@@ -82,7 +94,11 @@ export function ActiveWorkoutBar() {
     });
     const appSub = AppState.addEventListener("change", (state) => {
       if (state === "active") {
-        void refreshDraft();
+        void refreshDraft().then(() => {
+          if (draftRef.current) {
+            syncOngoingWorkoutFromDraft(draftRef.current);
+          }
+        });
       }
     });
     const interval = setInterval(syncTimers, 1000);
@@ -112,31 +128,37 @@ export function ActiveWorkoutBar() {
     if (isPaused) {
       const rem = Math.max(1, draft.rest_paused_remaining_seconds || restRemaining);
       const nextEnd = Date.now() + rem * 1000;
-      await saveActiveWorkoutDraft(userId, {
+      const nextDraft: ActiveWorkoutDraft = {
         ...draft,
         rest_end_timestamp_ms: nextEnd,
         rest_paused_remaining_seconds: null,
-      });
+      };
+      await saveActiveWorkoutDraft(userId, nextDraft);
       void scheduleWorkoutRestNotification(rem, activeExerciseName);
+      syncOngoingWorkoutFromDraft(nextDraft, activeExerciseName);
     } else if (restRemaining > 0) {
-      await saveActiveWorkoutDraft(userId, {
+      const nextDraft: ActiveWorkoutDraft = {
         ...draft,
         rest_end_timestamp_ms: null,
         rest_paused_remaining_seconds: restRemaining,
-      });
+      };
+      await saveActiveWorkoutDraft(userId, nextDraft);
       void cancelWorkoutRestNotification();
+      syncOngoingWorkoutFromDraft(nextDraft, activeExerciseName);
     }
   };
 
   const handleSkipRest = async () => {
     if (!draft || !userId) return;
-    await saveActiveWorkoutDraft(userId, {
+    const nextDraft: ActiveWorkoutDraft = {
       ...draft,
       rest_end_timestamp_ms: null,
       rest_paused_remaining_seconds: null,
-    });
+    };
+    await saveActiveWorkoutDraft(userId, nextDraft);
     setRestRemaining(0);
     void cancelWorkoutRestNotification();
+    syncOngoingWorkoutFromDraft(nextDraft, activeExerciseName);
   };
 
   return (

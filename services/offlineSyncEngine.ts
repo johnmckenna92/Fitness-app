@@ -71,25 +71,58 @@ export function isAuthRevocationError(err: unknown): boolean {
 
 export function isNetworkOrTimeoutError(err: unknown): boolean {
   if (isAuthRevocationError(err)) return false;
-  if (!err || typeof err !== "object") return false;
+  if (!err) return false;
+  if (typeof err === "string") {
+    const msg = err.toLowerCase();
+    return (
+      msg.includes("unknownhostexception") ||
+      msg.includes("unable to resolve host") ||
+      msg.includes("enotfound") ||
+      msg.includes("econnrefused") ||
+      msg.includes("socket") ||
+      msg.includes("fetch failed") ||
+      msg.includes("network request failed") ||
+      msg.includes("failed to fetch") ||
+      msg.includes("timed out") ||
+      msg.includes("timeout") ||
+      msg.includes("aborterror") ||
+      msg.includes("network error") ||
+      msg.includes("offline")
+    );
+  }
+  if (typeof err !== "object") return false;
   const anyErr = err as Record<string, unknown>;
-  const name = typeof anyErr.name === "string" ? anyErr.name : "";
+  const name = typeof anyErr.name === "string" ? anyErr.name.toLowerCase() : "";
   const status = typeof anyErr.status === "number" ? anyErr.status : undefined;
   const msg = typeof anyErr.message === "string" ? anyErr.message.toLowerCase() : "";
 
-  if (name === "AuthRetryableFetchError" || name === "AbortError") return true;
+  if (name === "authretryablefetcherror" || name === "aborterror") return true;
   if (status !== undefined && status >= 500) return true;
   if (
+    msg.includes("unknownhostexception") ||
+    msg.includes("unable to resolve host") ||
+    msg.includes("enotfound") ||
+    msg.includes("econnrefused") ||
+    msg.includes("socket") ||
+    msg.includes("fetch failed") ||
     msg.includes("network request failed") ||
     msg.includes("failed to fetch") ||
     msg.includes("timed out") ||
     msg.includes("timeout") ||
+    msg.includes("aborterror") ||
     msg.includes("network error") ||
     msg.includes("offline")
   ) {
     return true;
   }
   return false;
+}
+
+export function sanitiseUserFacingError(err: unknown, fallback: string): string {
+  if (isNetworkOrTimeoutError(err)) {
+    return "You appear to be offline. Please check your connection and try again.";
+  }
+  return fallback;
 }
 
 async function flushSingleMutation(
@@ -331,6 +364,103 @@ async function flushSingleMutation(
       // Non-blocking cache update
     }
     return;
+  }
+
+  if (row.entity_type === "daily_log") {
+    if (row.operation === "delete") {
+      const logId = typeof payload.log_id === "string" ? payload.log_id.trim() : "";
+      if (!logId) return;
+      const { error } = await supabase
+        .from("daily_logs")
+        .delete()
+        .eq("id", logId)
+        .eq("user_id", userId);
+      if (error) throw error;
+      try {
+        const { useAppStore } = await import("../store/useAppStore");
+        useAppStore.getState().invalidateDateCache(row.captured_date_uk);
+      } catch {
+        // Non-blocking
+      }
+      return;
+    }
+
+    if (row.operation === "insert") {
+      const mealType =
+        payload.meal_type === "Breakfast" ||
+        payload.meal_type === "Lunch" ||
+        payload.meal_type === "Dinner" ||
+        payload.meal_type === "Snack"
+          ? payload.meal_type
+          : "Snack";
+      const foodName = String(payload.food_name || "Logged Food").trim().slice(0, 200);
+      const barcode =
+        typeof payload.barcode === "string" && payload.barcode.trim()
+          ? payload.barcode.trim().slice(0, 64)
+          : null;
+      const calories = Math.max(0, Math.min(20000, Math.round(Number(payload.calories) || 0)));
+      const protein = Math.max(0, Math.min(2000, Math.round(Number(payload.protein) || 0)));
+      const carbs = Math.max(0, Math.min(2000, Math.round(Number(payload.carbs) || 0)));
+      const fats = Math.max(0, Math.min(2000, Math.round(Number(payload.fats) || 0)));
+      const servingSize = Math.max(0.01, Math.min(10000, Number(payload.serving_size) || 1));
+      const servingUnit =
+        typeof payload.serving_unit === "string" && payload.serving_unit.trim()
+          ? payload.serving_unit.trim().slice(0, 32)
+          : null;
+      const slotId =
+        typeof payload.slot_id === "string" && payload.slot_id.trim()
+          ? payload.slot_id.trim()
+          : null;
+      const slotLabel =
+        typeof payload.slot_label === "string" && payload.slot_label.trim()
+          ? payload.slot_label.trim().slice(0, 80)
+          : null;
+      const loggedAt =
+        typeof payload.logged_at === "string" && payload.logged_at.trim()
+          ? payload.logged_at.trim()
+          : new Date().toISOString();
+      const clientMutationId =
+        typeof payload.client_mutation_id === "string" && payload.client_mutation_id.trim()
+          ? payload.client_mutation_id.trim()
+          : row.client_mutation_id;
+
+      const insertPayload = {
+        user_id: userId,
+        meal_type: mealType,
+        food_name: foodName,
+        barcode,
+        calories,
+        protein,
+        carbs,
+        fats,
+        serving_size: servingSize,
+        serving_unit: servingUnit,
+        slot_id: slotId,
+        slot_label: slotLabel,
+        logged_at: loggedAt,
+        client_mutation_id: clientMutationId,
+      };
+
+      const { error } = await (supabase as any)
+        .from("daily_logs")
+        .insert(insertPayload);
+
+      if (error) {
+        if ((error as { code?: string }).code === "23505") {
+          // Idempotent replay on (user_id, client_mutation_id)
+          return;
+        }
+        throw error;
+      }
+
+      try {
+        const { useAppStore } = await import("../store/useAppStore");
+        useAppStore.getState().invalidateDateCache(row.captured_date_uk);
+      } catch {
+        // Non-blocking
+      }
+      return;
+    }
   }
 }
 export async function flushOfflineQueue(

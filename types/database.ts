@@ -60,6 +60,7 @@ export interface DailyLog {
   serving_unit?: "g" | "ml" | "serving" | string | null;
   image_url?: string | null;
   logged_at: string;
+  client_mutation_id?: string | null;
 }
 
 export interface WeeklyProtocolItem {

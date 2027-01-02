@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { MealSlotsCard } from "../../components/profile/MealSlotsCard";
 import { WeekdayPillSelector } from "../../components/training/WeekdayPillSelector";
@@ -13,11 +14,13 @@ import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { supabase } from "../../lib/supabase";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 import { setProfileDirtyState } from "../../utils/profileDirtyState";
 
 export default function MealSlotsAndTrainingScreen() {
   const router = useRouter();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { profile, session, refreshProfile } = useAuth();
   const { colors, isDark } = useTheme();
   const { hasFeature, isActiveTrainerLinked } = useEntitlements();
@@ -135,8 +138,8 @@ export default function MealSlotsAndTrainingScreen() {
       }
       await refreshProfile();
       triggerSaveTick();
-    } catch (err: any) {
-      setTrainingError(err?.message || "Could not save training schedule.");
+    } catch (err: unknown) {
+      setTrainingError(sanitiseUserFacingError(err, "Could not save training schedule."));
     } finally {
       setIsSavingTraining(false);
     }
@@ -148,7 +151,11 @@ export default function MealSlotsAndTrainingScreen() {
         title="Meal Slots & Schedule"
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <MealSlotsCard
           userId={session?.user?.id}
           isCoachLocked={isCoachLocked}

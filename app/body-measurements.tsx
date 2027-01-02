@@ -33,6 +33,7 @@ import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { PendingSyncPill } from "../components/ui/PendingSyncPill";
 import { OfflineNoticeBanner } from "../components/ui/OfflineNoticeBanner";
 import { useNetworkStatus } from "../hooks/useNetworkStatus";
+import { sanitiseUserFacingError } from "../services/offlineSyncEngine";
 import {
   BODY_MAP_FIGURE_PREFIX,
   BodyMapFigure,
@@ -164,8 +165,10 @@ export default function BodyMeasurementsScreen() {
       } else {
         setUnit("cm");
       }
-    } catch {
-      setLoadError("Could not load body measurements right now. Please try again.");
+    } catch (err: unknown) {
+      setLoadError(
+        sanitiseUserFacingError(err, "Could not load body measurements right now. Please try again.")
+      );
     } finally {
       setIsLoading(false);
     }
@@ -392,8 +395,10 @@ export default function BodyMeasurementsScreen() {
       } else {
         Keyboard.dismiss();
       }
-    } catch {
-      setEntryError("Could not save measurement. Please try again.");
+    } catch (err: unknown) {
+      setEntryError(
+        sanitiseUserFacingError(err, "Could not save measurement. Please try again.")
+      );
     } finally {
       setIsSaving(false);
     }
@@ -416,8 +421,10 @@ export default function BodyMeasurementsScreen() {
               await deleteBodyMeasurement(entry.id, userId);
               await loadAll();
               triggerSaveTick();
-            } catch {
-              setEntryError("Could not delete this measurement. Please try again.");
+            } catch (err: unknown) {
+              setEntryError(
+                sanitiseUserFacingError(err, "Could not delete this measurement. Please try again.")
+              );
             }
           },
         },
@@ -439,8 +446,10 @@ export default function BodyMeasurementsScreen() {
             try {
               await dismissMeasurementRequest(primaryRequest.id);
               await loadAll();
-            } catch {
-              setLoadError("Could not dismiss this request right now.");
+            } catch (err: unknown) {
+              setLoadError(
+                sanitiseUserFacingError(err, "Could not dismiss this request right now.")
+              );
             }
           },
         },
@@ -531,7 +540,7 @@ export default function BodyMeasurementsScreen() {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
             styles.scroll,
-            { paddingBottom: insets.bottom + 24 + (Platform.OS === "android" ? keyboardHeight : 0) },
+            { paddingBottom: Math.max(insets.bottom, 16) + 24 + (Platform.OS === "android" ? keyboardHeight : 0) },
           ]}
           showsVerticalScrollIndicator={false}
         >
@@ -789,7 +798,7 @@ export default function BodyMeasurementsScreen() {
       ) : (
         <ScrollView
           ref={scrollRef}
-          contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 28 }]}
+          contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
           showsVerticalScrollIndicator={false}
         >
           {isOffline && (
@@ -813,9 +822,20 @@ export default function BodyMeasurementsScreen() {
                 )}
                 <AppText style={[styles.summaryBarText, { color: colors.text }]} numberOfLines={1}>
                   {requestProgress
-                    ? `${requestProgress.completedCount}/${requestProgress.totalCount} ${CADENCE_LABELS[requestProgress.request.cadence].toLowerCase()} check-in logged`
+                    ? requestProgress.isCompleteForCycle &&
+                      (requestProgress.request.cadence === "weekly" ||
+                        requestProgress.request.cadence === "fortnightly" ||
+                        requestProgress.request.cadence === "monthly")
+                      ? `${CADENCE_LABELS[requestProgress.request.cadence]} check-in complete`
+                      : `${requestProgress.completedCount}/${requestProgress.totalCount} ${CADENCE_LABELS[requestProgress.request.cadence].toLowerCase()} check-in logged`
                     : `${progressSummary.trackedCount}/11 sites tracked`}
-                  {progressSummary.latest
+                  {progressSummary.latest &&
+                  !(
+                    requestProgress?.isCompleteForCycle &&
+                    (requestProgress.request.cadence === "weekly" ||
+                      requestProgress.request.cadence === "fortnightly" ||
+                      requestProgress.request.cadence === "monthly")
+                  )
                     ? ` · ${progressSummary.siteLabel} ${formatMeasurementValue(progressSummary.latest.value_cm, unit)}`
                     : ""}
                 </AppText>

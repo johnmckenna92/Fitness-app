@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
+  Modal,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -70,6 +71,7 @@ export function IngredientPickerModal({
   const [selectedHit, setSelectedHit] = useState<SearchFoodHit | null>(null);
   const [amountInput, setAmountInput] = useState("100");
   const [hasScanned, setHasScanned] = useState(false);
+  const [torchEnabled, setTorchEnabled] = useState(false);
 
   const [manualName, setManualName] = useState("");
   const [manualAmount, setManualAmount] = useState("");
@@ -84,6 +86,7 @@ export function IngredientPickerModal({
     setSearchError(null);
     setManualError(null);
     setHasScanned(false);
+    setTorchEnabled(false);
     if (mode === "barcode") setMode("search");
     onClose();
   };
@@ -91,6 +94,7 @@ export function IngredientPickerModal({
   useEffect(() => {
     if (!visible || mode !== "barcode") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setTorchEnabled(false);
       setMode("search");
       return true;
     });
@@ -195,6 +199,7 @@ export function IngredientPickerModal({
   const handleBarcodeScanned = async ({ data: barcodeData }: { data: string }) => {
     if (hasScanned || !barcodeData) return;
     setHasScanned(true);
+    setTorchEnabled(false);
     setMode("search");
     setIsSearching(true);
     setSearchError(null);
@@ -280,19 +285,19 @@ export function IngredientPickerModal({
   const previewFactor = selectedHit ? previewAmt / selectedHit.base_amount : 1;
 
   return (
-    <BottomSheetModal visible={visible} onClose={handleModalClose}>
-      <View
-        style={[
-          st.sheet,
-          {
-            backgroundColor: colors.surface,
-            borderColor: colors.cardBorder,
-            maxHeight: maxSheetHeight,
-            paddingBottom: Math.max(insets.bottom, 16) + 8,
-          },
-        ]}
-      >
-        <View style={[st.topChrome, { backgroundColor: colors.surface }]}>
+    <>
+      <BottomSheetModal visible={visible && mode !== "barcode"} onClose={handleModalClose}>
+        <View
+          style={[
+            st.sheet,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.cardBorder,
+              maxHeight: maxSheetHeight,
+              paddingBottom: Math.max(insets.bottom, 16) + 8,
+            },
+          ]}
+        >
           <View style={st.header}>
             <AppText style={[st.title, { color: colors.text }]}>Add Ingredient</AppText>
             <TouchableOpacity onPress={handleModalClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
@@ -322,13 +327,13 @@ export function IngredientPickerModal({
               style={[
                 st.modeTab,
                 {
-                  backgroundColor: mode === "barcode" ? colors.primarySoft : colors.surfaceSubtle,
-                  borderColor: mode === "barcode" ? colors.primaryBorder : colors.cardBorder,
+                  backgroundColor: colors.surfaceSubtle,
+                  borderColor: colors.cardBorder,
                 },
               ]}
             >
-              <Ionicons name="barcode-outline" size={14} color={mode === "barcode" ? colors.primaryText : colors.textSecondary} />
-              <AppText style={[st.modeText, { color: mode === "barcode" ? colors.primaryText : colors.textSecondary }]}>
+              <Ionicons name="barcode-outline" size={14} color={colors.textSecondary} />
+              <AppText style={[st.modeText, { color: colors.textSecondary }]}>
                 Barcode
               </AppText>
             </TouchableOpacity>
@@ -349,23 +354,7 @@ export function IngredientPickerModal({
               </AppText>
             </TouchableOpacity>
           </View>
-        </View>
-        {visible && mode === "barcode" ? (
-          <View style={st.cameraBox} collapsable={false}>
-            <CameraView
-              style={st.cameraPreview}
-              facing="back"
-              onBarcodeScanned={handleBarcodeScanned}
-              barcodeScannerSettings={{ barcodeTypes: ["ean13", "ean8", "upc_a", "upc_e"] }}
-            />
-            <TouchableOpacity
-              onPress={() => setMode("search")}
-              style={[st.cancelScanBtn, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}
-            >
-              <AppText style={{ fontSize: 12, fontWeight: "700", color: colors.text }}>Cancel Scan</AppText>
-            </TouchableOpacity>
-          </View>
-        ) : mode === "manual" ? (
+          {mode === "manual" ? (
           <ScrollView
             style={st.scrollBody}
             contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 20 }}
@@ -530,8 +519,77 @@ export function IngredientPickerModal({
             )}
           </ScrollView>
         )}
-      </View>
-    </BottomSheetModal>
+        </View>
+      </BottomSheetModal>
+
+      <Modal
+        visible={visible && mode === "barcode"}
+        animationType="fade"
+        presentationStyle="fullScreen"
+        onRequestClose={() => {
+          setTorchEnabled(false);
+          setMode("search");
+        }}
+      >
+        <View style={[st.scannerModal, { backgroundColor: colors.background }]}>
+          <View
+            style={[
+              st.scannerHeader,
+              {
+                paddingTop: Math.max(insets.top, 12) + 8,
+                backgroundColor: colors.surface,
+                borderBottomColor: colors.cardBorder,
+              },
+            ]}
+          >
+            <AppText style={[st.scannerTitle, { color: colors.text }]}>Scan Barcode</AppText>
+            <View style={st.scannerActions}>
+              <TouchableOpacity
+                onPress={() => setTorchEnabled((v) => !v)}
+                accessibilityLabel={torchEnabled ? "Turn torch off" : "Turn torch on"}
+                accessibilityRole="button"
+                style={[
+                  st.scannerIconBtn,
+                  {
+                    backgroundColor: torchEnabled ? colors.primarySoft : colors.surfaceSubtle,
+                    borderColor: torchEnabled ? colors.primaryBorder : colors.cardBorder,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={torchEnabled ? "flash" : "flash-off"}
+                  size={18}
+                  color={torchEnabled ? colors.primaryText : colors.text}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => {
+                  setTorchEnabled(false);
+                  setMode("search");
+                }}
+                accessibilityLabel="Close barcode scanner"
+                accessibilityRole="button"
+                style={[
+                  st.scannerIconBtn,
+                  { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder },
+                ]}
+              >
+                <Ionicons name="close" size={20} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+          </View>
+          <View style={[st.scannerBody, { backgroundColor: colors.background, paddingBottom: insets.bottom }]}>
+            <CameraView
+              style={st.scannerCamera}
+              facing="back"
+              enableTorch={torchEnabled}
+              onBarcodeScanned={handleBarcodeScanned}
+              barcodeScannerSettings={{ barcodeTypes: ["ean13", "ean8", "upc_a", "upc_e"] }}
+            />
+          </View>
+        </View>
+      </Modal>
+    </>
   );
 }
 
@@ -545,10 +603,6 @@ const st = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 16,
     overflow: "hidden",
-  },
-  topChrome: {
-    zIndex: 10,
-    elevation: 10,
   },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12 },
   title: { fontSize: 17, fontWeight: "800" },
@@ -565,24 +619,27 @@ const st = StyleSheet.create({
   },
   modeText: { fontSize: 12, fontWeight: "700" },
   scrollBody: { flexShrink: 1 },
-  cameraBox: {
-    width: "100%",
-    height: 240,
-    borderRadius: 14,
-    overflow: "hidden",
-    position: "relative",
-    justifyContent: "flex-end",
+  scannerModal: { flex: 1 },
+  scannerHeader: {
+    flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
     paddingBottom: 14,
+    borderBottomWidth: 1,
   },
-  cameraPreview: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    width: "100%",
-    height: 240,
+  scannerTitle: { fontSize: 17, fontWeight: "800" },
+  scannerActions: { flexDirection: "row", alignItems: "center", gap: 10 },
+  scannerIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  cancelScanBtn: { zIndex: 5, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1 },
+  scannerBody: { flex: 1, overflow: "hidden" },
+  scannerCamera: { flex: 1 },
   searchRow: { flexDirection: "row", gap: 8, marginBottom: 10 },
   searchInput: { flex: 1, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   searchBtn: { width: 44, borderRadius: 10, justifyContent: "center", alignItems: "center" },

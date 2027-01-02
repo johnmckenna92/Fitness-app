@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import React, { useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { setIsIntentionalBackground } from "../../utils/intentionalBackground";
 import { showAppAlert } from "../../components/CustomAlert";
 import { validateHttpsCertUrl } from "../../components/profile/CoachBioModal";
@@ -16,9 +17,11 @@ import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { buildAvatarCacheKey } from "../../lib/storage";
 import { supabase } from "../../lib/supabase";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 
 export default function MyCoachScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ returnTo?: string | string[] }>();
   const returnTo = Array.isArray(params.returnTo) ? params.returnTo[0] : params.returnTo;
   const { profile, session, refreshProfile, resolvedTrainerAvatarUrl } = useAuth();
@@ -62,8 +65,8 @@ export default function MyCoachScreen() {
               await refreshProfile();
               triggerSaveTick();
               router.replace("/profile" as any);
-            } catch (err: any) {
-              setUnlinkError(err?.message || "Could not unlink coach.");
+            } catch (err: unknown) {
+              setUnlinkError(sanitiseUserFacingError(err, "Could not unlink coach."));
             } finally {
               setIsUnlinking(false);
             }
@@ -101,7 +104,7 @@ export default function MyCoachScreen() {
   const credentials: string[] = Array.isArray(trainer.credentials)
     ? trainer.credentials.filter((c: unknown): c is string => typeof c === "string" && c.trim().length > 0)
     : [];
-  const certLinks: Array<{ label: string; url: string }> = Array.isArray(trainer.certification_links)
+  const certLinks: { label: string; url: string }[] = Array.isArray(trainer.certification_links)
     ? trainer.certification_links
         .map((item: any) => ({ label: item?.label?.trim() || "View Verification", url: validateHttpsCertUrl(item?.url) }))
         .filter((item: { label: string; url: string | null }): item is { label: string; url: string } => Boolean(item.url))
@@ -113,7 +116,10 @@ export default function MyCoachScreen() {
         title="My Coach"
         onBack={handleBack}
       />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           {avatarUri ? (
             <Image

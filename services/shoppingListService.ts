@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import { supabase } from "../lib/supabase";
 import { ChecklistSection } from "../types/database";
 import {
@@ -283,12 +284,21 @@ export async function loadShoppingList(userId?: string): Promise<{
     console.warn("[shoppingListService] Local read error:", err);
   }
 
+  if (await getIsDeviceOffline()) {
+    return { rawIngredients: localRaw, sections: localSections, fromCloud: false };
+  }
+
   try {
-    const { data, error } = await supabase
-      .from("shopping_lists")
-      .select("*")
-      .eq("user_id", userId)
-      .maybeSingle();
+    const { data, error } = await Promise.race([
+      supabase
+        .from("shopping_lists")
+        .select("*")
+        .eq("user_id", userId)
+        .maybeSingle(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("shopping_lists timeout")), 6000)
+      ),
+    ]);
 
     if (!error && data) {
       const cloudSections = Array.isArray(data.sections)

@@ -28,6 +28,7 @@ import { OfflineNoticeBanner } from "../../components/ui/OfflineNoticeBanner";
 import { getIsDeviceOffline, useNetworkStatus } from "../../hooks/useNetworkStatus";
 import {
   flushOfflineQueue,
+  sanitiseUserFacingError,
   subscribeOfflineQueueChanges,
 } from "../../services/offlineSyncEngine";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
@@ -77,7 +78,7 @@ function formatProgrammeExercisePrescription(item: {
 }
 
 function formatUkSessionDate(isoDate: string): string {
-  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || "—";
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || "-";
   const todayStr = getUkTodayIsoDate();
   if (isoDate === todayStr) return "Today";
 
@@ -176,33 +177,45 @@ export default function TrainingHubScreen() {
     if (!userId) return;
     setErrorMsg(null);
     try {
-      const [res, unread, draftRes, hcWorkouts] = await Promise.all([
+      const [res, draftRes] = await Promise.all([
         fetchUserTrainingOverview(userId, isActiveTrainerLinked),
-        getUnreadCount(userId).catch(() => 0),
         getActiveWorkoutDraft(userId).catch(() => null),
-        getWorkoutsRange(userId, 90).catch(() => []),
       ]);
       setOverview(res);
       setExtraAllCloudSessions([]);
       setHasMoreAllCloud(Boolean(res.hasMoreSessions));
       setActiveDraft(draftRes);
-      setWearableWorkouts(
-        hcWorkouts.map((w) => ({
-          id: w.id,
-          title: w.title,
-          date: toLocalHealthDateKey(w.start_time),
-          durationMins: w.duration_minutes,
-          activeKcal: w.active_kcal,
-          source: w.source,
-        }))
-      );
-      useAppStore.getState().setUnreadNotificationCount(unread);
-    } catch {
-      setErrorMsg("Could not load your training programmes.");
+    } catch (err: unknown) {
+      setErrorMsg(sanitiseUserFacingError(err, "Could not load your training programmes."));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
+
+    // Decouple non-critical badge & wearable queries from the skeleton gate
+    void getIsDeviceOffline().then((offline) => {
+      if (offline) return;
+      return getUnreadCount(userId)
+        .then((unread) => {
+          useAppStore.getState().setUnreadNotificationCount(unread);
+        })
+        .catch(() => {});
+    });
+
+    void getWorkoutsRange(userId, 90)
+      .then((hcWorkouts) => {
+        setWearableWorkouts(
+          hcWorkouts.map((w) => ({
+            id: w.id,
+            title: w.title,
+            date: toLocalHealthDateKey(w.start_time),
+            durationMins: w.duration_minutes,
+            activeKcal: w.active_kcal,
+            source: w.source,
+          }))
+        );
+      })
+      .catch(() => {});
   }, [userId, isActiveTrainerLinked]);
 
   useFocusEffect(
@@ -560,7 +573,10 @@ export default function TrainingHubScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 100 }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 132 },
+        ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
@@ -1314,8 +1330,10 @@ export default function TrainingHubScreen() {
                             setSelectedSession(null);
                             triggerSaveTick();
                             await loadData();
-                          } catch (err: any) {
-                            setErrorMsg(err?.message || "Could not delete workout session.");
+                          } catch (err: unknown) {
+                            setErrorMsg(
+                              sanitiseUserFacingError(err, "Could not delete workout session.")
+                            );
                           } finally {
                             setDeletingSession(false);
                           }

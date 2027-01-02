@@ -1,6 +1,10 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import { supabase } from "../lib/supabase";
 import { LookAlikeDictionary, Recipe, UnifiedRecipe, UserPreferences } from "../types/database";
+import { loadBookmarkedRecipes } from "./bookmarkService";
+import { getOfflineReadCache, setOfflineReadCache } from "./offlineStore";
+import { isNetworkOrTimeoutError } from "./offlineSyncEngine";
 
 const PREFERENCES_STORAGE_PREFIX = "@user_recipe_preferences_v1_";
 const RECIPE_CACHE_PREFIX = "@recipe_cache_";
@@ -256,6 +260,11 @@ export function normalizeRecipe(item: any): Recipe {
     image_url: images[0] || directImg || undefined,
     user_id: item?.user_id ?? null,
     similarity: typeof item?.similarity === "number" ? item.similarity : undefined,
+    is_coach_curated: Boolean(item?.is_coach_curated),
+    curated_mode:
+      item?.curated_mode === "boost" || item?.curated_mode === "restrict"
+        ? item.curated_mode
+        : null,
   };
 }
 
@@ -1014,30 +1023,134 @@ export async function fetchRecipesCatalog({
   }
 }
 
+const RECIPE_SNAPSHOT_CACHE_KEY = "recipe_snapshots";
+const MAX_RECIPE_SNAPSHOTS = 150;
+
+function isExpiringSignedImageUrl(url?: string | null): boolean {
+  if (typeof url !== "string") return false;
+  const lower = url.toLowerCase();
+  return lower.includes("/object/sign/") || lower.includes("token=");
+}
+
+function stripExpiringSignedImageUrls(recipe: Recipe): Recipe {
+  const safeImages = Array.isArray(recipe.images)
+    ? recipe.images.filter((u) => !isExpiringSignedImageUrl(u))
+    : [];
+  const safeImageUrl =
+    recipe.image_url && !isExpiringSignedImageUrl(recipe.image_url)
+      ? recipe.image_url
+      : safeImages[0];
+  return {
+    ...recipe,
+    images: safeImages,
+    image_url: safeImageUrl,
+  };
+}
+
+export async function saveOfflineRecipeSnapshot(
+  userId: string | null | undefined,
+  recipe: Recipe | null | undefined
+): Promise<void> {
+  if (!userId || !recipe || recipe.id === undefined || recipe.id === null) return;
+  try {
+    const clean = stripExpiringSignedImageUrls(recipe);
+    const existing =
+      (await getOfflineReadCache<Recipe[]>(userId, RECIPE_SNAPSHOT_CACHE_KEY)) ?? [];
+    const targetId = String(clean.id);
+    const next = [
+      clean,
+      ...existing.filter((r) => String(r.id) !== targetId),
+    ].slice(0, MAX_RECIPE_SNAPSHOTS);
+    await setOfflineReadCache(userId, RECIPE_SNAPSHOT_CACHE_KEY, next);
+  } catch {
+    // Non-blocking snapshot cache
+  }
+}
+
+async function lookupOfflineRecipeFallback(
+  id: string | number,
+  userId?: string | null
+): Promise<Recipe | null> {
+  if (!userId) return null;
+  const target = String(id).trim();
+  if (!target) return null;
+  const matches = (r: Recipe | null | undefined) =>
+    Boolean(r && (String(r.id) === target || (r.slug && String(r.slug) === target)));
+
+  try {
+    const snapshots = await getOfflineReadCache<Recipe[]>(userId, RECIPE_SNAPSHOT_CACHE_KEY);
+    const fromSnap = Array.isArray(snapshots) ? snapshots.find(matches) : undefined;
+    if (fromSnap) return fromSnap;
+  } catch {
+    // Continue fallback chain
+  }
+
+  try {
+    const cached = await getCachedRecipes(userId);
+    const fromCatalog = Array.isArray(cached) ? cached.find(matches) : undefined;
+    if (fromCatalog) return fromCatalog;
+  } catch {
+    // Continue fallback chain
+  }
+
+  try {
+    const bookmarks = await loadBookmarkedRecipes(userId);
+    const fromBookmarks = Array.isArray(bookmarks) ? bookmarks.find(matches) : undefined;
+    if (fromBookmarks) return fromBookmarks;
+  } catch {
+    // End of fallback chain
+  }
+
+  return null;
+}
+
 /**
  * Fetches full details for a single recipe by its numeric ID or slug via the 'get-recipes' Edge Function.
  */
-export async function fetchRecipeById(id: string | number): Promise<Recipe | null> {
+export async function fetchRecipeById(
+  id: string | number,
+  userId?: string | null
+): Promise<Recipe | null> {
+  if (await getIsDeviceOffline()) {
+    return lookupOfflineRecipeFallback(id, userId);
+  }
+
   try {
     const authHeaders = await getAuthHeaders();
-    const { data, error } = await supabase.functions.invoke("get-recipes", {
-      headers: authHeaders,
-      body: {
-        action: "get_recipe",
-        id: String(id),
-      },
-    });
+    const { data, error } = await Promise.race([
+      supabase.functions.invoke("get-recipes", {
+        headers: authHeaders,
+        body: {
+          action: "get_recipe",
+          id: String(id),
+        },
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("get_recipe timeout")), 6000)
+      ),
+    ]);
 
     if (error || !data) {
+      if (error && isNetworkOrTimeoutError(error)) {
+        return lookupOfflineRecipeFallback(id, userId);
+      }
       console.error("[recipeService] fetchRecipeById error:", error);
-      return null;
+      return lookupOfflineRecipeFallback(id, userId);
     }
 
     const item = data?.data || data?.recipe;
-    return item ? normalizeRecipe(item) : null;
-  } catch (err: any) {
+    if (!item) return lookupOfflineRecipeFallback(id, userId);
+    const normalized = normalizeRecipe(item);
+    if (userId) {
+      void saveOfflineRecipeSnapshot(userId, normalized);
+    }
+    return normalized;
+  } catch (err: unknown) {
+    if (isNetworkOrTimeoutError(err)) {
+      return lookupOfflineRecipeFallback(id, userId);
+    }
     console.error("[recipeService] fetchRecipeById exception:", err);
-    return null;
+    return lookupOfflineRecipeFallback(id, userId);
   }
 }
 

@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../../ctx/AuthContext";
 import { useTheme } from "../../ctx/ThemeContext";
 import { showAppAlert } from "../../components/CustomAlert";
@@ -22,6 +23,7 @@ const BIOMETRICS_STORAGE_KEY = "@app_prefs_biometrics_enabled";
 
 export default function AccountSecurityScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { session, profile, refreshProfile, signOut } = useAuth();
   const { colors } = useTheme();
   const [isDeleting, setIsDeleting] = useState(false);
@@ -172,7 +174,13 @@ export default function AccountSecurityScreen() {
         title="Account & Security"
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {/* BIOMETRICS & APP LOCK */}
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardHeader}>

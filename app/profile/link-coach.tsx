@@ -1,6 +1,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   CoachInviteCodeInput,
   formatFullCoachInviteCode,
@@ -17,6 +18,7 @@ import { supabase } from "../../lib/supabase";
 
 export default function LinkCoachScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ code?: string }>();
   const { session, refreshProfile } = useAuth();
   const { colors } = useTheme();
@@ -87,7 +89,11 @@ export default function LinkCoachScreen() {
         title="Link a Coach"
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={[styles.statusBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             <View style={[styles.statusDot, { backgroundColor: colors.textMuted }]} />

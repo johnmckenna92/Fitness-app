@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -85,6 +85,13 @@ export default function SubscriptionScreen() {
   const [isPurchasing, setIsPurchasing] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const [storePrice, setStorePrice] = useState<string>("£9.99");
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  useEffect(() => {
+    if (inlineError || inlineSuccess) {
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
+    }
+  }, [inlineError, inlineSuccess]);
 
   useEffect(() => {
     if (Platform.OS !== "android" || isActiveTrainerLinked) return;
@@ -162,7 +169,11 @@ export default function SubscriptionScreen() {
           <Ionicons name="close" size={20} color={colors.text} />
         </TouchableOpacity>
       </View>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.scrollBody, { paddingBottom: Math.max(insets.bottom, 24) + 32 }]}>
+      <ScrollView
+        ref={scrollRef}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.scrollBody, { paddingBottom: Math.max(insets.bottom, 24) + 32 }]}
+      >
         {featureHighlightText && !isActiveTrainerLinked && currentTier !== "pro" && (
           <View
             style={[
@@ -300,6 +311,17 @@ export default function SubscriptionScreen() {
                     </View>
                   ) : (
                     <View style={{ gap: 10 }}>
+                      {inlineError && (
+                        <View
+                          style={[
+                            styles.inlineErrorBanner,
+                            { backgroundColor: colors.destructiveBg, borderColor: colors.destructive },
+                          ]}
+                        >
+                          <Ionicons name="alert-circle-outline" size={18} color={colors.destructive} style={{ marginTop: 1 }} />
+                          <Text style={[styles.inlineErrorText, { color: colors.text }]}>{inlineError}</Text>
+                        </View>
+                      )}
                       <TouchableOpacity
                         style={[
                           styles.actionBtn,

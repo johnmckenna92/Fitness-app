@@ -36,7 +36,8 @@ import { titleCaseFirstName } from "../../utils/formatters";
 export default function CommandCenterScreen() {
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
-  const { profile } = useAuth();
+  const lastProfileRefreshRef = useRef<number>(0);
+  const { profile, refreshProfile } = useAuth();
   const { colors } = useTheme();
   const { isActiveTrainerLinked, hasProAccess, hasFeature } = useEntitlements();
   const showCoachChatIcon = !isActiveTrainerLinked || hasFeature("intelligent_coach_chat");
@@ -109,6 +110,11 @@ export default function CommandCenterScreen() {
   useFocusEffect(
     useCallback(() => {
       scrollRef.current?.scrollTo({ y: 0, animated: false });
+      const now = Date.now();
+      if (now - lastProfileRefreshRef.current >= 15000) {
+        lastProfileRefreshRef.current = now;
+        void refreshProfile();
+      }
       fetchDynamicConfig(trainerId);
       if (userId) {
         const currentSelectedDate = useAppStore.getState().selectedDate;
@@ -118,7 +124,7 @@ export default function CommandCenterScreen() {
         void checkWeighInStatus();
         setQuickStartRefresh((c) => c + 1);
       }
-    }, [userId, trainerId, stepGoal, fetchDynamicConfig, syncHealth, loadWeekWindow, fetchUnreadBadge, checkWeighInStatus]),
+    }, [userId, trainerId, stepGoal, refreshProfile, fetchDynamicConfig, syncHealth, loadWeekWindow, fetchUnreadBadge, checkWeighInStatus]),
   );
 
   useEffect(() => {
@@ -152,7 +158,9 @@ export default function CommandCenterScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
+    lastProfileRefreshRef.current = Date.now();
     await Promise.all([
+      refreshProfile(),
       fetchDynamicConfig(profile?.trainer_id),
       profile?.id
         ? syncHealth(profile.id, profile.step_goal ?? 10000, { interactive: false })

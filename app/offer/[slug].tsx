@@ -16,9 +16,20 @@ import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { supabase } from "../../lib/supabase";
 
 type OfferStatus = "eligible" | "already_claimed" | "sold_out" | "expired" | "ineligible";
+type OfferReason =
+  | "coach_linked"
+  | "not_found"
+  | "restricted"
+  | "already_pro"
+  | "active_trial"
+  | "cooldown"
+  | "draft"
+  | "expired"
+  | "already_redeemed";
 
 interface OfferStatusPayload {
   status: OfferStatus;
+  reason?: OfferReason;
   title?: string;
   headline?: string;
   body?: string;
@@ -45,10 +56,20 @@ export default function PromoOfferScreen() {
 
   useEffect(() => {
     let active = true;
-    if (isActiveTrainerLinked || !cleanSlug) {
+    if (isActiveTrainerLinked) {
       Promise.resolve().then(() => {
         if (!active) return;
-        setOffer({ status: "ineligible" });
+        setOffer({ status: "ineligible", reason: "coach_linked" });
+        setLoading(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    if (!cleanSlug) {
+      Promise.resolve().then(() => {
+        if (!active) return;
+        setOffer({ status: "ineligible", reason: "not_found" });
         setLoading(false);
       });
       return () => {
@@ -72,7 +93,7 @@ export default function PromoOfferScreen() {
         });
         if (!active) return;
         if (error || !data) {
-          setOffer({ status: "ineligible" });
+          setOffer({ status: "ineligible", reason: "not_found" });
         } else {
           setOffer(data as OfferStatusPayload);
         }
@@ -136,9 +157,27 @@ export default function PromoOfferScreen() {
     }
   };
 
-  if (isActiveTrainerLinked || (!loading && offer?.status === "ineligible")) {
+  if (isActiveTrainerLinked || (!loading && offer?.reason === "coach_linked")) {
     return <ToolUnavailableView title="Offer" />;
   }
+
+  const unavailableBody = (() => {
+    if (offer?.status === "sold_out") {
+      return "All spaces for this offer have now been claimed.";
+    }
+    if (offer?.reason === "already_pro" || offer?.reason === "active_trial") {
+      return "You already have Pro access on this account.";
+    }
+    if (
+      offer?.reason === "not_found" ||
+      offer?.reason === "restricted" ||
+      offer?.reason === "cooldown" ||
+      offer?.status === "ineligible"
+    ) {
+      return "This offer is not available for your account.";
+    }
+    return "This offer has ended or is no longer active.";
+  })();
 
   const trialDays = offer?.trial_days ?? 14;
   const effectiveClaimEnd = claimedEndsAt ?? offer?.redeemed_trial_ends_at ?? null;
@@ -254,9 +293,7 @@ export default function PromoOfferScreen() {
               {offer?.status === "sold_out" ? "Offer Fully Claimed" : "Offer Unavailable"}
             </AppText>
             <AppText style={[styles.bodyText, { color: colors.textSecondary }]}>
-              {offer?.status === "sold_out"
-                ? "All spaces for this offer have now been claimed."
-                : "This offer has ended or is no longer available."}
+              {unavailableBody}
             </AppText>
             <TouchableOpacity
               onPress={() => router.replace("/(tabs)" as any)}

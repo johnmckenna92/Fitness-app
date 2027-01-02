@@ -2,9 +2,10 @@ export type OfflineEntityType =
   | "shopping_list"
   | "body_measurement"
   | "workout_session"
-  | "weight_log";
+  | "weight_log"
+  | "daily_log";
 
-export type OfflineOperation = "upsert" | "delete";
+export type OfflineOperation = "insert" | "upsert" | "delete";
 
 export type OfflineMutationStatus =
   | "pending"
@@ -243,6 +244,32 @@ export async function deleteOfflineWorkoutMutation(
     );
   } catch (err) {
     console.warn("[offlineStore] deleteOfflineWorkoutMutation warning:", err);
+  }
+}
+
+export async function deleteOfflineDailyLogInsertMutation(
+  userId: string,
+  clientMutationId: string
+): Promise<boolean> {
+  const db = getOfflineDb();
+  if (!db || !userId || !clientMutationId) return false;
+  try {
+    const existing = await db.getFirstAsync(
+      `SELECT client_mutation_id FROM offline_mutation_queue
+       WHERE user_id = ? AND entity_type = 'daily_log' AND operation = 'insert' AND client_mutation_id = ?
+       LIMIT 1`,
+      [userId, clientMutationId]
+    );
+    if (!existing) return false;
+    await db.runAsync(
+      `DELETE FROM offline_mutation_queue
+       WHERE user_id = ? AND entity_type = 'daily_log' AND operation = 'insert' AND client_mutation_id = ?`,
+      [userId, clientMutationId]
+    );
+    return true;
+  } catch (err) {
+    console.warn("[offlineStore] deleteOfflineDailyLogInsertMutation warning:", err);
+    return false;
   }
 }
 

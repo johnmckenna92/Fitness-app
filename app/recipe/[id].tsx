@@ -35,7 +35,12 @@ import {
 } from "../../services/dailyLogsService";
 import { addMealsToPlanner, getWeekStartDate } from "../../services/mealPlannerService";
 import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
-import { fetchRecipeById, updateRecipe } from "../../services/recipeService";
+import {
+  fetchRecipeById,
+  saveOfflineRecipeSnapshot,
+  updateRecipe,
+} from "../../services/recipeService";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 import { appendAddedRecipeIngredients } from "../../services/shoppingListService";
 import { useAppStore } from "../../store/useAppStore";
 import { MealType, Recipe, UserMealSlot } from "../../types/database";
@@ -170,19 +175,22 @@ export default function RecipeDetailScreen() {
     if (!id) return;
     setIsLoading((prev) => (recipe ? prev : true));
     try {
-      const data = await fetchRecipeById(id);
+      const data = await fetchRecipeById(id, profile?.id);
       if (!data) throw new Error("Recipe not found.");
       setRecipe(data);
-    } catch (err: any) {
+      if (profile?.id) {
+        void saveOfflineRecipeSnapshot(profile.id, data);
+      }
+    } catch (err: unknown) {
       setAlert({
         visible: true,
         title: "RECIPE ERROR",
-        message: err?.message || "Unable to retrieve recipe details.",
+        message: sanitiseUserFacingError(err, "Unable to retrieve recipe details."),
       });
     } finally {
       setIsLoading(false);
     }
-  }, [id, recipe]);
+  }, [id, recipe, profile]);
 
   useFocusEffect(
     useCallback(() => {
@@ -314,8 +322,10 @@ export default function RecipeDetailScreen() {
       };
       setCustomSupercharge(result);
       setSuperchargeMode("supercharged");
-    } catch (err: any) {
-      setSuperchargeError(err?.message || "Could not optimise this recipe right now.");
+    } catch (err: unknown) {
+      setSuperchargeError(
+        sanitiseUserFacingError(err, "Could not optimise this recipe right now.")
+      );
     } finally {
       setIsSupercharging(false);
     }
@@ -352,7 +362,7 @@ export default function RecipeDetailScreen() {
     setActionError(null);
     setIsLoggingMeal(true);
     try {
-      await insertDailyLog(profile.id, {
+      const res = await insertDailyLog(profile.id, {
         meal_type: dbMealType,
         slot_id: slotId,
         slot_label: slot.name,
@@ -366,12 +376,16 @@ export default function RecipeDetailScreen() {
         serving_size: servingsCount,
         serving_unit: "serving",
       });
-      await useAppStore.getState().loadDailyLogsForDate(profile.id, getLocalDateString(), true);
+      if (!res.queuedOffline) {
+        await useAppStore.getState().loadDailyLogsForDate(profile.id, getLocalDateString(), true);
+      } else {
+        setActionError("Saved on device - waiting to sync");
+      }
       setIsLogSheetOpen(false);
       setLogServingsInput("1");
       triggerSaveTick();
-    } catch (err: any) {
-      setActionError(err?.message || "Could not log recipe.");
+    } catch (err: unknown) {
+      setActionError(sanitiseUserFacingError(err, "Could not log recipe."));
     } finally {
       setIsLoggingMeal(false);
     }
@@ -633,11 +647,11 @@ export default function RecipeDetailScreen() {
       setEditImagePreviewUri(null);
       setEditImageBase64(null);
       triggerSaveTick();
-    } catch (err: any) {
+    } catch (err: unknown) {
       setAlert({
         visible: true,
         title: "UPDATE ERROR",
-        message: err?.message || "Failed to save recipe edits.",
+        message: sanitiseUserFacingError(err, "Failed to save recipe edits."),
       });
     } finally {
       setIsSavingEdit(false);

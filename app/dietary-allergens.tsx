@@ -20,6 +20,7 @@ import { FONT_FAMILY } from "../constants/Typography";
 import { useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
 import { supabase } from "../lib/supabase";
+import { sanitiseUserFacingError } from "../services/offlineSyncEngine";
 import { invalidateRecipeCache } from "../services/recipeService";
 import { setProfileDirtyState } from "../utils/profileDirtyState";
 
@@ -121,7 +122,7 @@ export default function DietaryAllergensScreen() {
       await refreshProfile();
       triggerSaveTick();
     } catch (err: any) {
-      setSaveError(err?.message || "Could not save preferences. Please try again.");
+      setSaveError(sanitiseUserFacingError(err, "Could not save preferences. Please try again."));
     } finally {
       setIsSaving(false);
     }

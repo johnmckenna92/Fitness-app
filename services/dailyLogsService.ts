@@ -2,7 +2,9 @@ import { supabase } from "../lib/supabase";
 import { DailyLog, MealType } from "../types/database";
 import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import {
+  deleteOfflineDailyLogInsertMutation,
   enqueueOfflineMutation,
+  generateClientMutationId,
   getOfflineReadCache,
   getUkTodayIsoDate,
   setOfflineReadCache,
@@ -132,15 +134,94 @@ export async function fetchDailyLogsRange(
   return (data ?? []) as DailyLog[];
 }
 
-export async function deleteDailyLog(userId: string, logId: string): Promise<void> {
-  const { error } = await supabase
-    .from("daily_logs")
-    .delete()
-    .eq("id", logId)
-    .eq("user_id", userId);
+export async function deleteDailyLog(
+  userId: string,
+  logId: string
+): Promise<{ queuedOffline: boolean }> {
+  if (!userId || !logId) return { queuedOffline: false };
 
-  if (error) {
-    throw error;
+  const removeFromLocalCaches = async () => {
+    const todayStr = getLocalDateString();
+    try {
+      const cached = await getOfflineReadCache<{ date?: string; logs?: DailyLog[] }>(
+        userId,
+        "daily_logs_today"
+      );
+      if (cached && cached.date === todayStr && Array.isArray(cached.logs)) {
+        await setOfflineReadCache(userId, "daily_logs_today", {
+          date: todayStr,
+          logs: cached.logs.filter((l) => l.id !== logId),
+        });
+      }
+    } catch {
+      // Non-blocking
+    }
+    try {
+      const { useAppStore } = await import("../store/useAppStore");
+      const store = useAppStore.getState();
+      const prev = store.dailyLogsByDate[todayStr];
+      if (Array.isArray(prev)) {
+        useAppStore.setState((state) => ({
+          dailyLogsByDate: {
+            ...state.dailyLogsByDate,
+            [todayStr]: prev.filter((l) => l.id !== logId),
+          },
+        }));
+      }
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  const queueDeleteLocally = async (): Promise<{ queuedOffline: boolean }> => {
+    if (logId.startsWith("local_")) {
+      const mutationId = logId.slice("local_".length);
+      await deleteOfflineDailyLogInsertMutation(userId, mutationId);
+    } else {
+      await enqueueOfflineMutation({
+        userId,
+        entityType: "daily_log",
+        operation: "delete",
+        capturedDateUk: getUkTodayIsoDate(),
+        payload: { log_id: logId },
+      });
+    }
+    await removeFromLocalCaches();
+    notifyOfflineQueueChanged();
+    return { queuedOffline: true };
+  };
+
+  if (logId.startsWith("local_")) {
+    return queueDeleteLocally();
+  }
+
+  if (await getIsDeviceOffline()) {
+    return queueDeleteLocally();
+  }
+
+  try {
+    const { error } = await supabase
+      .from("daily_logs")
+      .delete()
+      .eq("id", logId)
+      .eq("user_id", userId);
+
+    if (error) {
+      if (isAuthRevocationError(error)) throw error;
+      if (isNetworkOrTimeoutError(error)) {
+        return queueDeleteLocally();
+      }
+      throw error;
+    }
+
+    await removeFromLocalCaches();
+    return { queuedOffline: false };
+  } catch (err) {
+    if (isAuthRevocationError(err)) throw err;
+    if (isNetworkOrTimeoutError(err)) {
+      return queueDeleteLocally();
+    }
+    throw err;
   }
 }
 
@@ -182,42 +263,171 @@ export async function insertDailyLog(
     slot_id?: string | null;
     slot_label?: string | null;
     food_name: string;
+    barcode?: string | null;
     calories: number;
     protein: number;
     carbs: number;
     fats: number;
     serving_size?: number;
-    serving_unit?: "g" | "serving";
+    serving_unit?: "g" | "ml" | "serving";
     logged_at?: string;
   }
-): Promise<void> {
+): Promise<{ queuedOffline: boolean; id?: string }> {
+  const mutationId = generateClientMutationId();
+  const loggedAt = entry.logged_at ?? new Date().toISOString();
+  const loggedDate = new Date(loggedAt);
+  const ukDay = getUkTodayIsoDate(loggedDate);
+  const localDateStr = getLocalDateString(loggedDate);
+
+  const safeCalories = Math.round(entry.calories);
+  const safeProtein = Math.round(entry.protein);
+  const safeCarbs = Math.round(entry.carbs);
+  const safeFats = Math.round(entry.fats);
+  const safeServingSize = entry.serving_size ?? 1;
+  const safeSlotId = entry.slot_id && !entry.slot_id.startsWith("default-") ? entry.slot_id : null;
+  const safeSlotLabel = entry.slot_label ?? null;
+  const safeBarcode = entry.barcode ?? null;
+
   const basePayload = {
     user_id: userId,
     meal_type: entry.meal_type,
     food_name: entry.food_name,
-    calories: Math.round(entry.calories),
-    protein: Math.round(entry.protein),
-    carbs: Math.round(entry.carbs),
-    fats: Math.round(entry.fats),
-    serving_size: entry.serving_size ?? 1,
-    logged_at: entry.logged_at ?? new Date().toISOString(),
+    barcode: safeBarcode,
+    calories: safeCalories,
+    protein: safeProtein,
+    carbs: safeCarbs,
+    fats: safeFats,
+    serving_size: safeServingSize,
+    logged_at: loggedAt,
+    client_mutation_id: mutationId,
   };
 
   const extendedPayload: Record<string, any> = { ...basePayload };
   if (entry.serving_unit) extendedPayload.serving_unit = entry.serving_unit;
-  if (entry.slot_id && !entry.slot_id.startsWith("default-")) extendedPayload.slot_id = entry.slot_id;
-  if (entry.slot_label) extendedPayload.slot_label = entry.slot_label;
+  if (safeSlotId) extendedPayload.slot_id = safeSlotId;
+  if (safeSlotLabel) extendedPayload.slot_label = safeSlotLabel;
 
-  const { error } = await (supabase as any).from("daily_logs").insert(extendedPayload);
+  const queueLocally = async (): Promise<{ queuedOffline: boolean; id: string }> => {
+    const localId = `local_${mutationId}`;
+    await enqueueOfflineMutation({
+      userId,
+      entityType: "daily_log",
+      operation: "insert",
+      capturedDateUk: ukDay,
+      clientMutationId: mutationId,
+      payload: {
+        user_id: userId,
+        meal_type: entry.meal_type,
+        food_name: entry.food_name,
+        barcode: safeBarcode,
+        calories: safeCalories,
+        protein: safeProtein,
+        carbs: safeCarbs,
+        fats: safeFats,
+        serving_size: safeServingSize,
+        serving_unit: entry.serving_unit ?? null,
+        slot_id: safeSlotId,
+        slot_label: safeSlotLabel,
+        logged_at: loggedAt,
+        client_mutation_id: mutationId,
+      },
+    });
 
-  if (error) {
-    const msg = error.message?.toLowerCase() || "";
-    if (msg.includes("serving_unit") || msg.includes("slot_id") || msg.includes("slot_label")) {
-      const fallback = await supabase.from("daily_logs").insert(basePayload);
-      if (fallback.error) throw fallback.error;
-      return;
+    const optimisticLog: DailyLog = {
+      id: localId,
+      user_id: userId,
+      meal_type: entry.meal_type,
+      slot_id: safeSlotId,
+      slot_label: safeSlotLabel,
+      food_name: entry.food_name,
+      barcode: safeBarcode,
+      calories: safeCalories,
+      protein: safeProtein,
+      carbs: safeCarbs,
+      fats: safeFats,
+      serving_size: safeServingSize,
+      serving_unit: entry.serving_unit ?? null,
+      logged_at: loggedAt,
+      client_mutation_id: mutationId,
+    };
+
+    try {
+      const todayStr = getLocalDateString();
+      if (localDateStr === todayStr) {
+        const cached = await getOfflineReadCache<{ date?: string; logs?: DailyLog[] }>(
+          userId,
+          "daily_logs_today"
+        );
+        const existingLogs =
+          cached && cached.date === todayStr && Array.isArray(cached.logs) ? cached.logs : [];
+        await setOfflineReadCache(userId, "daily_logs_today", {
+          date: todayStr,
+          logs: [...existingLogs, optimisticLog],
+        });
+      }
+    } catch {
+      // Non-blocking
     }
-    throw error;
+
+    try {
+      const { useAppStore } = await import("../store/useAppStore");
+      const store = useAppStore.getState();
+      const prev = store.dailyLogsByDate[localDateStr] ?? [];
+      useAppStore.setState((state) => ({
+        dailyLogsByDate: {
+          ...state.dailyLogsByDate,
+          [localDateStr]: [...prev, optimisticLog],
+        },
+        loadedLogDates: {
+          ...state.loadedLogDates,
+          [localDateStr]: true,
+        },
+      }));
+    } catch {
+      // Non-blocking
+    }
+
+    notifyOfflineQueueChanged();
+    return { queuedOffline: true, id: localId };
+  };
+
+  if (await getIsDeviceOffline()) {
+    return queueLocally();
+  }
+
+  try {
+    const { error } = await (supabase as any).from("daily_logs").insert(extendedPayload);
+
+    if (error) {
+      if (isAuthRevocationError(error)) throw error;
+      if ((error as { code?: string }).code === "23505") {
+        return { queuedOffline: false };
+      }
+      if (isNetworkOrTimeoutError(error)) {
+        return queueLocally();
+      }
+      const msg = error.message?.toLowerCase() || "";
+      if (msg.includes("serving_unit") || msg.includes("slot_id") || msg.includes("slot_label") || msg.includes("client_mutation_id")) {
+        const { client_mutation_id: _omit, ...legacyBase } = basePayload;
+        const fallback = await supabase.from("daily_logs").insert(legacyBase);
+        if (fallback.error) {
+          if (isNetworkOrTimeoutError(fallback.error)) {
+            return queueLocally();
+          }
+          throw fallback.error;
+        }
+        return { queuedOffline: false };
+      }
+      throw error;
+    }
+
+    return { queuedOffline: false };
+  } catch (err) {
+    if (isAuthRevocationError(err)) throw err;
+    if (isNetworkOrTimeoutError(err)) {
+      return queueLocally();
+    }
+    throw err;
   }
 }
 

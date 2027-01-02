@@ -1,6 +1,9 @@
 import * as FileSystem from "expo-file-system/legacy";
+import { getIsDeviceOffline } from "../hooks/useNetworkStatus";
 import { supabase } from "../lib/supabase";
 import { CoachDocument, CoachQaMessage } from "../types/database";
+import { getOfflineReadCache, setOfflineReadCache } from "./offlineStore";
+import { isNetworkOrTimeoutError } from "./offlineSyncEngine";
 
 export interface CoachHubUnreadSummary {
   unreadQaCount: number;
@@ -67,17 +70,45 @@ export async function fetchCoachDocuments(
   trainerId: string
 ): Promise<CoachDocument[]> {
   if (!clientId || !trainerId) return [];
-  const { data, error } = await (supabase as any)
-    .from("coach_documents")
-    .select("*")
-    .eq("client_id", clientId)
-    .eq("trainer_id", trainerId)
-    .order("created_at", { ascending: false });
 
-  if (error) {
-    throw error;
+  const readCachedDocs = async (): Promise<CoachDocument[]> => {
+    const cached = await getOfflineReadCache<CoachDocument[]>(clientId, "coach_documents");
+    if (!Array.isArray(cached)) return [];
+    return cached.filter(
+      (doc) => doc.client_id === clientId && doc.trainer_id === trainerId
+    );
+  };
+
+  if (await getIsDeviceOffline()) {
+    return readCachedDocs();
   }
-  return (data ?? []) as CoachDocument[];
+
+  try {
+    const { data, error } = await Promise.race([
+      (supabase as any)
+        .from("coach_documents")
+        .select("*")
+        .eq("client_id", clientId)
+        .eq("trainer_id", trainerId)
+        .order("created_at", { ascending: false }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("coach_documents timeout")), 6000)
+      ),
+    ]);
+
+    if (error) {
+      throw error;
+    }
+
+    const rows = (data ?? []) as CoachDocument[];
+    void setOfflineReadCache(clientId, "coach_documents", rows);
+    return rows;
+  } catch (err) {
+    if (isNetworkOrTimeoutError(err)) {
+      return readCachedDocs();
+    }
+    throw err;
+  }
 }
 
 export async function getSignedCoachDocumentUrl(

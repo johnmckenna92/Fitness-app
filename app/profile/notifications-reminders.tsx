@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { router } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { AppState, Linking, ScrollView, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText } from "../../components/ui/AppText";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
@@ -27,6 +28,7 @@ import {
 const NOTIF_STORAGE_PREFIX = "@app_notif_prefs_";
 
 export default function NotificationsRemindersScreen() {
+  const insets = useSafeAreaInsets();
   const { colors, isDark } = useTheme();
   const { session, profile, refreshProfile } = useAuth();
   const { isActiveTrainerLinked, hasProAccess } = useEntitlements();
@@ -293,7 +295,10 @@ export default function NotificationsRemindersScreen() {
         title="Notifications & Reminders"
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.scroll, { paddingBottom: Math.max(insets.bottom, 16) + 24 }]}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>ALERTS &amp; REMINDERS</AppText>
 

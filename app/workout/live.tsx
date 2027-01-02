@@ -61,7 +61,9 @@ import {
 import { generateClientMutationId, getUkTodayIsoDate } from "../../services/offlineStore";
 import {
   cancelWorkoutRestNotification,
+  dismissOngoingWorkoutNotification,
   scheduleWorkoutRestNotification,
+  syncOngoingWorkoutFromDraft,
 } from "../../services/pushNotificationService";
 import { fetchUserTrainingOverview, isValidExternalFormUrl } from "../../services/trainingService";
 import type { Exercise, WorkoutSessionSetInput, WorkoutSetType } from "../../types/training";
@@ -187,6 +189,7 @@ export default function LiveWorkoutScreen() {
   }, []);
 
   const prevRestRemainingRef = useRef<number>(0);
+  const activeExerciseNameRef = useRef<string>("");
 
   const syncTimers = useCallback(() => {
     const cur = draftRef.current;
@@ -203,6 +206,14 @@ export default function LiveWorkoutScreen() {
     }
     if (prevRestRemainingRef.current > 0 && nextRest === 0 && !cur.rest_paused_remaining_seconds) {
       void cancelWorkoutRestNotification();
+      syncOngoingWorkoutFromDraft(
+        {
+          ...cur,
+          rest_end_timestamp_ms: null,
+          rest_paused_remaining_seconds: null,
+        },
+        activeExerciseNameRef.current
+      );
     }
     prevRestRemainingRef.current = nextRest;
     setRestRemaining(nextRest);
@@ -211,7 +222,12 @@ export default function LiveWorkoutScreen() {
   useEffect(() => {
     const interval = setInterval(syncTimers, 1000);
     const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") syncTimers();
+      if (state === "active") {
+        syncTimers();
+        if (draftRef.current) {
+          syncOngoingWorkoutFromDraft(draftRef.current, activeExerciseNameRef.current);
+        }
+      }
     });
     return () => {
       clearInterval(interval);
@@ -299,7 +315,9 @@ export default function LiveWorkoutScreen() {
         if (initialEx) {
           setActiveExerciseLocalId(initialEx.local_id);
           setFocusedSetId(findNextIncompleteSetId(initialEx) || initialEx.sets[0]?.id || null);
+          activeExerciseNameRef.current = initialEx.exercise_name;
         }
+        syncOngoingWorkoutFromDraft(nextDraft, initialEx?.exercise_name);
         const exIds = Array.from(new Set(nextDraft.exercises.map((e) => e.exercise_id)));
         const ghosts = await getExerciseGhostHistory(userId, exIds);
         if (active) setGhostMap(ghosts);
@@ -336,6 +354,10 @@ export default function LiveWorkoutScreen() {
     return draft.exercises[0];
   }, [draft, activeExerciseLocalId]);
 
+  useEffect(() => {
+    activeExerciseNameRef.current = activeExercise?.exercise_name || "";
+  }, [activeExercise]);
+
   const activeCatalogueExercise = useMemo(() => {
     if (!activeExercise) return null;
     return catalogue.find((c) => c.id === activeExercise.exercise_id) || null;
@@ -371,6 +393,10 @@ export default function LiveWorkoutScreen() {
     setValidationError(null);
     setActiveExerciseLocalId(ex.local_id);
     setFocusedSetId(findNextIncompleteSetId(ex));
+    activeExerciseNameRef.current = ex.exercise_name;
+    if (draftRef.current) {
+      syncOngoingWorkoutFromDraft(draftRef.current, ex.exercise_name);
+    }
     scrollRef.current?.scrollTo({ y: 0, animated: true });
   };
 
@@ -408,6 +434,7 @@ export default function LiveWorkoutScreen() {
     const isWorking = activeSet.set_type !== "warmup";
     let nextFocusId: string | null = null;
 
+    const restEndMs = Date.now() + safeRest * 1000;
     updateDraft((prev) => {
       const exercises = prev.exercises.map((ex) => {
         if (ex.local_id !== targetExId) return ex;
@@ -442,7 +469,7 @@ export default function LiveWorkoutScreen() {
       return {
         ...prev,
         exercises,
-        rest_end_timestamp_ms: Date.now() + safeRest * 1000,
+        rest_end_timestamp_ms: restEndMs,
         rest_paused_remaining_seconds: null,
         rest_total_seconds: safeRest,
       };
@@ -452,6 +479,16 @@ export default function LiveWorkoutScreen() {
     setRestCardMinimised(false);
     Keyboard.dismiss();
     void scheduleWorkoutRestNotification(safeRest, activeExercise.exercise_name);
+    if (draft) {
+      syncOngoingWorkoutFromDraft(
+        {
+          ...draft,
+          rest_end_timestamp_ms: restEndMs,
+          rest_paused_remaining_seconds: null,
+        },
+        activeExercise.exercise_name
+      );
+    }
     setTimeout(syncTimers, 20);
   };
 
@@ -467,6 +504,7 @@ export default function LiveWorkoutScreen() {
 
   const handleAdjustRest = (deltaSeconds: number) => {
     if (!draft) return;
+    const notifExercise = activeExercise?.exercise_name || activeRestExerciseName;
     if (isRestPaused) {
       const nextRem = Math.max(0, (draft.rest_paused_remaining_seconds || 0) + deltaSeconds);
       if (nextRem <= 0) {
@@ -477,12 +515,20 @@ export default function LiveWorkoutScreen() {
         }));
         setRestRemaining(0);
         void cancelWorkoutRestNotification();
+        syncOngoingWorkoutFromDraft(
+          { ...draft, rest_end_timestamp_ms: null, rest_paused_remaining_seconds: null },
+          notifExercise
+        );
       } else {
         updateDraft((prev) => ({
           ...prev,
           rest_paused_remaining_seconds: nextRem,
         }));
         setRestRemaining(nextRem);
+        syncOngoingWorkoutFromDraft(
+          { ...draft, rest_end_timestamp_ms: null, rest_paused_remaining_seconds: nextRem },
+          notifExercise
+        );
       }
       return;
     }
@@ -499,28 +545,43 @@ export default function LiveWorkoutScreen() {
       }));
       setRestRemaining(0);
       void cancelWorkoutRestNotification();
+      syncOngoingWorkoutFromDraft(
+        { ...draft, rest_end_timestamp_ms: null, rest_paused_remaining_seconds: null },
+        notifExercise
+      );
     } else {
+      const nextEndMs = Date.now() + nextRem * 1000;
       updateDraft((prev) => ({
         ...prev,
-        rest_end_timestamp_ms: Date.now() + nextRem * 1000,
+        rest_end_timestamp_ms: nextEndMs,
         rest_paused_remaining_seconds: null,
       }));
       setRestRemaining(nextRem);
       void scheduleWorkoutRestNotification(nextRem, activeRestExerciseName);
+      syncOngoingWorkoutFromDraft(
+        { ...draft, rest_end_timestamp_ms: nextEndMs, rest_paused_remaining_seconds: null },
+        notifExercise
+      );
     }
   };
 
   const handleTogglePauseRest = () => {
     if (!draft) return;
+    const notifExercise = activeExercise?.exercise_name || activeRestExerciseName;
     if (isRestPaused) {
       const rem = Math.max(1, draft.rest_paused_remaining_seconds || restRemaining || 90);
+      const nextEndMs = Date.now() + rem * 1000;
       updateDraft((prev) => ({
         ...prev,
-        rest_end_timestamp_ms: Date.now() + rem * 1000,
+        rest_end_timestamp_ms: nextEndMs,
         rest_paused_remaining_seconds: null,
       }));
       setRestRemaining(rem);
       void scheduleWorkoutRestNotification(rem, activeRestExerciseName);
+      syncOngoingWorkoutFromDraft(
+        { ...draft, rest_end_timestamp_ms: nextEndMs, rest_paused_remaining_seconds: null },
+        notifExercise
+      );
     } else if (restRemaining > 0) {
       updateDraft((prev) => ({
         ...prev,
@@ -528,6 +589,10 @@ export default function LiveWorkoutScreen() {
         rest_paused_remaining_seconds: restRemaining,
       }));
       void cancelWorkoutRestNotification();
+      syncOngoingWorkoutFromDraft(
+        { ...draft, rest_end_timestamp_ms: null, rest_paused_remaining_seconds: restRemaining },
+        notifExercise
+      );
     }
   };
 
@@ -539,6 +604,12 @@ export default function LiveWorkoutScreen() {
     }));
     setRestRemaining(0);
     void cancelWorkoutRestNotification();
+    if (draft) {
+      syncOngoingWorkoutFromDraft(
+        { ...draft, rest_end_timestamp_ms: null, rest_paused_remaining_seconds: null },
+        activeExercise?.exercise_name || activeRestExerciseName
+      );
+    }
   };
 
   const handleUpdateActiveSetField = (field: "weight" | "reps", raw: string) => {
@@ -668,9 +739,10 @@ export default function LiveWorkoutScreen() {
   };
 
   const handleStartManualRest = (seconds: number = 90) => {
+    const restEndMs = Date.now() + seconds * 1000;
     updateDraft((prev) => ({
       ...prev,
-      rest_end_timestamp_ms: Date.now() + seconds * 1000,
+      rest_end_timestamp_ms: restEndMs,
       rest_paused_remaining_seconds: null,
       rest_total_seconds: seconds,
     }));
@@ -678,6 +750,16 @@ export default function LiveWorkoutScreen() {
     Keyboard.dismiss();
     setRestRemaining(seconds);
     void scheduleWorkoutRestNotification(seconds, activeRestExerciseName);
+    if (draft) {
+      syncOngoingWorkoutFromDraft(
+        {
+          ...draft,
+          rest_end_timestamp_ms: restEndMs,
+          rest_paused_remaining_seconds: null,
+        },
+        activeExercise?.exercise_name || activeRestExerciseName
+      );
+    }
   };
 
   const handleAddSet = (ex: ActiveWorkoutExerciseDraft) => {
@@ -966,6 +1048,7 @@ export default function LiveWorkoutScreen() {
   };
 
   const executeDiscardWorkout = useCallback(async () => {
+    dismissOngoingWorkoutNotification();
     await cancelWorkoutRestNotification();
     if (userId) await clearActiveWorkoutDraft(userId);
     router.back();
@@ -975,6 +1058,7 @@ export default function LiveWorkoutScreen() {
     if (!draft || !userId || finishing) return;
     setFinishing(true);
     try {
+      dismissOngoingWorkoutNotification();
       await cancelWorkoutRestNotification();
       const completedAt = new Date().toISOString();
       const durationSeconds = Math.max(
@@ -1081,7 +1165,10 @@ export default function LiveWorkoutScreen() {
       ]);
       return;
     }
-    void executeFinishWorkout();
+    showAppAlert("Finish Workout?", "Save this session and complete your workout?", [
+      { text: "Keep Training", style: "cancel" },
+      { text: "Finish Workout", onPress: () => void executeFinishWorkout() },
+    ]);
   };
 
   const handleDiscardWorkout = () => {
@@ -1198,7 +1285,8 @@ export default function LiveWorkoutScreen() {
 
   const showExpandedRestCard = restRemaining > 0 && !restCardMinimised;
 
-  const stickyBottomOffset = keyboardHeight > 0 ? keyboardHeight : insets.bottom;
+  const stickyBottomOffset =
+    Platform.OS === "ios" ? (keyboardHeight > 0 ? keyboardHeight : insets.bottom) : insets.bottom;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, backgroundColor: colors.background }]}>
@@ -1399,8 +1487,8 @@ export default function LiveWorkoutScreen() {
                 const wLabel =
                   isBodyweightExercise && (!activeSet.weight_kg.trim() || wNum === 0)
                     ? "Bodyweight"
-                    : `${activeSet.weight_kg || "—"} kg`;
-                const rLabel = activeSet.reps.trim() || "—";
+                    : `${activeSet.weight_kg || "-"} kg`;
+                const rLabel = activeSet.reps.trim() || "-";
                 const base = `Up next: Set ${activeSetIdx + 1} of ${ex.sets.length}`;
                 return hasPreview ? `${base} · ${wLabel} × ${rLabel}` : base;
               }
@@ -1680,7 +1768,7 @@ export default function LiveWorkoutScreen() {
                           onChangeText={(val) => handleUpdateActiveSetField("weight", val)}
                           keyboardType="decimal-pad"
                           maxLength={6}
-                          placeholder={isBodyweightExercise ? "Bodyweight" : "—"}
+                          placeholder={isBodyweightExercise ? "Bodyweight" : "-"}
                           placeholderTextColor={colors.textMuted}
                           style={[
                             styles.focusInput,
@@ -1719,7 +1807,7 @@ export default function LiveWorkoutScreen() {
                           onChangeText={(val) => handleUpdateActiveSetField("reps", val)}
                           keyboardType="number-pad"
                           maxLength={3}
-                          placeholder="—"
+                          placeholder="-"
                           placeholderTextColor={colors.textMuted}
                           style={[
                             styles.focusInput,
@@ -1766,8 +1854,8 @@ export default function LiveWorkoutScreen() {
                   ? `Up next · ${
                       isBodyweightExercise && (!s.weight_kg.trim() || wNum === 0)
                         ? "Bodyweight"
-                        : `${s.weight_kg || "—"} kg`
-                    } × ${s.reps || "—"}`
+                        : `${s.weight_kg || "-"} kg`
+                    } × ${s.reps || "-"}`
                   : "Up next · Not logged";
 
                 return (
@@ -2251,7 +2339,7 @@ export default function LiveWorkoutScreen() {
                         onChangeText={(val) => handleUpdateEditModalField("weight", val)}
                         keyboardType="decimal-pad"
                         maxLength={6}
-                        placeholder={isBw ? "Bodyweight" : "—"}
+                        placeholder={isBw ? "Bodyweight" : "-"}
                         placeholderTextColor={colors.textMuted}
                         style={[
                           styles.focusInput,
@@ -2289,7 +2377,7 @@ export default function LiveWorkoutScreen() {
                         onChangeText={(val) => handleUpdateEditModalField("reps", val)}
                         keyboardType="number-pad"
                         maxLength={3}
-                        placeholder="—"
+                        placeholder="-"
                         placeholderTextColor={colors.textMuted}
                         style={[
                           styles.focusInput,

@@ -1,0 +1,22 @@
+[
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout/notification_template_part_time.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout/notification_template_part_time.xml"
+    },
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout/custom_dialog.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout/custom_dialog.xml"
+    },
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout/ime_base_split_test_activity.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout/ime_base_split_test_activity.xml"
+    },
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout/ime_secondary_split_test_activity.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout/ime_secondary_split_test_activity.xml"
+    },
+    {
+        "merged": "uk.co.macrostack.workouttimernotification.workout-timer-notification-release-11:/layout/notification_template_part_chronometer.xml",
+        "source": "uk.co.macrostack.workouttimernotification.workout-timer-notification-core-1.17.0-5:/layout/notification_template_part_chronometer.xml"
+    }
+]

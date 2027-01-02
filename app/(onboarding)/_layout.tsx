@@ -4,7 +4,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Stack, usePathname } from "expo-router";
 import { AppText } from "../../components/ui/AppText";
 import { FONT_FAMILY } from "../../constants/Typography";
-import { OnboardingProvider } from "../../ctx/OnboardingContext";
+import { OnboardingProvider, useOnboarding } from "../../ctx/OnboardingContext";
 import { useTheme } from "../../ctx/ThemeContext";
 
 function ProgressBar() {
@@ -52,36 +52,43 @@ function ProgressBar() {
   );
 }
 
-export default function OnboardingLayout() {
+function OnboardingShell() {
   const { colors } = useTheme();
+  const { hideStepBar } = useOnboarding();
   const pathname = usePathname();
   const isTasteProfile = pathname.includes("taste-profile");
-  const hideProgressBar = isTasteProfile || pathname.includes("permissions");
+  const hideProgressBar = isTasteProfile || pathname.includes("permissions") || hideStepBar;
 
   return (
+    <SafeAreaView
+      edges={isTasteProfile ? [] : ["top"]}
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
+      {!hideProgressBar && <ProgressBar />}
+      <View style={[styles.stackContainer, { backgroundColor: colors.background }]}>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            animation: "slide_from_right",
+            contentStyle: { backgroundColor: colors.background },
+          }}
+        >
+          <Stack.Screen name="index" />
+          <Stack.Screen name="metrics" />
+          <Stack.Screen name="dietary" />
+          <Stack.Screen name="targets" />
+          <Stack.Screen name="taste-profile" />
+          <Stack.Screen name="permissions" />
+        </Stack>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+export default function OnboardingLayout() {
+  return (
     <OnboardingProvider>
-      <SafeAreaView
-        edges={isTasteProfile ? [] : ["top"]}
-        style={[styles.safeArea, { backgroundColor: colors.background }]}
-      >
-        {!hideProgressBar && <ProgressBar />}
-        <View style={[styles.stackContainer, { backgroundColor: colors.background }]}>
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              animation: "slide_from_right",
-              contentStyle: { backgroundColor: colors.background },
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="metrics" />
-            <Stack.Screen name="dietary" />
-            <Stack.Screen name="targets" />
-            <Stack.Screen name="taste-profile" />
-            <Stack.Screen name="permissions" />
-          </Stack>
-        </View>
-      </SafeAreaView>
+      <OnboardingShell />
     </OnboardingProvider>
   );
 }

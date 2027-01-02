@@ -283,7 +283,7 @@ export default function ProgressPhotosScreen() {
       if (existing) {
         showAppAlert(
           "Replace Existing Photo?",
-          `You already have a ${angle} check-in photo for ${formatUkDate(checkInDate)}. Replacing it resets sharing to Private — Just Me.`,
+          `You already have a ${angle} check-in photo for ${formatUkDate(checkInDate)}. Replacing it resets sharing to Private - Just Me.`,
           [
             { text: "Cancel", style: "cancel" },
             {
@@ -631,7 +631,7 @@ export default function ProgressPhotosScreen() {
               <View style={styles.consentTitleRow}>
                 <Lock size={15} color={colors.textMuted} />
                 <AppText style={[styles.consentTitle, { color: colors.text }]}>
-                  Private — Just Me (Default)
+                  Private - Just Me (Default)
                 </AppText>
               </View>
               <AppText style={[styles.consentDesc, { color: colors.textSecondary }]}>
@@ -752,7 +752,7 @@ export default function ProgressPhotosScreen() {
                                   >
                                     {isActiveTrainerLinked && photo.shared_with_trainer
                                       ? "Shared with Coach"
-                                      : "Private — Just Me"}
+                                      : "Private - Just Me"}
                                   </AppText>
                                 </View>
 
@@ -904,7 +904,7 @@ export default function ProgressPhotosScreen() {
                   : "Review Photo"}
               </AppText>
               <AppText style={[styles.reviewSub, { color: colors.textSecondary }]}>
-                Saved as Private — Just Me by default
+                Saved as Private - Just Me by default
               </AppText>
             </View>
             <TouchableOpacity

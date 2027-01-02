@@ -227,7 +227,7 @@ export function GhostCameraModal({
               ) : (
                 <View style={[styles.ghostHintPill, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
                   <AppText style={[styles.ghostHintText, { color: colors.textSecondary }]}>
-                    First {ANGLE_LABELS[angle].toLowerCase()} photo — sets your future guide
+                    First {ANGLE_LABELS[angle].toLowerCase()} photo - sets your future guide
                   </AppText>
                 </View>
               )}

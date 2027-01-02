@@ -232,6 +232,7 @@ export type Database = {
           barcode: string | null
           calories: number
           carbs: number
+          client_mutation_id: string | null
           fats: number
           food_name: string
           id: string
@@ -245,6 +246,7 @@ export type Database = {
           barcode?: string | null
           calories: number
           carbs: number
+          client_mutation_id?: string | null
           fats: number
           food_name: string
           id?: string
@@ -258,6 +260,7 @@ export type Database = {
           barcode?: string | null
           calories?: number
           carbs?: number
+          client_mutation_id?: string | null
           fats?: number
           food_name?: string
           id?: string

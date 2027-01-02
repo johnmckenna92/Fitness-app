@@ -47,7 +47,7 @@ export default function TargetsAndTasteScreen() {
   const insets = useSafeAreaInsets();
   const { session, profile, refreshProfile } = useAuth();
   const { isActiveTrainerLinked } = useEntitlements();
-  const { data } = useOnboarding();
+  const { data, setHideStepBar } = useOnboarding();
   const { colors } = useTheme();
 
   const isCoachLocked = Boolean(isActiveTrainerLinked && !profile?.self_managed_macros);
@@ -92,6 +92,11 @@ export default function TargetsAndTasteScreen() {
     fats?: string;
   }>({});
   const [phase, setPhase] = useState<"targets" | "taste">("targets");
+
+  useEffect(() => {
+    setHideStepBar(phase === "taste");
+    return () => setHideStepBar(false);
+  }, [phase, setHideStepBar]);
 
   const [deckLoading, setDeckLoading] = useState(false);
   const [deckRecipes, setDeckRecipes] = useState<UnifiedRecipe[]>([]);

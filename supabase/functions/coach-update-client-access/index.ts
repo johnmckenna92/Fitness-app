@@ -191,26 +191,11 @@ Deno.serve(async (req: Request) => {
         .map((r) => String(r.client_id || "").trim())
         .filter((id) => UUID_RE.test(id));
 
-      const tenMinutesAgoIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-
-      const [{ data: recentNotifs }, { data: activeTokenRows }] = await Promise.all([
-        adminDb
-          .from("notifications")
-          .select("user_id, deep_link")
-          .in("user_id", clientIds)
-          .eq("type", "coach_tools_unlocked")
-          .gte("created_at", tenMinutesAgoIso),
-        adminDb
-          .from("push_tokens")
-          .select("user_id, token")
-          .in("user_id", clientIds)
-          .eq("is_active", true),
-      ]);
-
-      const recentSet = new Set<string>();
-      for (const row of recentNotifs || []) {
-        recentSet.add(`${row.user_id}:${row.deep_link || ""}`);
-      }
+      const { data: activeTokenRows } = await adminDb
+        .from("push_tokens")
+        .select("user_id, token")
+        .in("user_id", clientIds)
+        .eq("is_active", true);
 
       const tokensByClient = new Map<string, Set<string>>();
       for (const row of activeTokenRows || []) {
@@ -235,7 +220,22 @@ Deno.serve(async (req: Request) => {
         if (!UUID_RE.test(clientId) || unlockedSuites.length === 0) continue;
 
         const copy = buildUnlockNotificationCopy(unlockedSuites, callerProfile?.full_name);
-        if (recentSet.has(`${clientId}:${copy.route}`)) {
+        const { data: notifAllowed, error: notifLimitErr } = await adminDb.rpc(
+          "increment_rate_limit",
+          {
+            p_user_id: clientId,
+            p_endpoint: `coach_unlock_notif:${copy.route}`,
+            p_limit: 1,
+            p_window_seconds: 600,
+          }
+        );
+        if (notifLimitErr || notifAllowed === false) {
+          if (notifLimitErr) {
+            console.warn(
+              "[coach-update-client-access] Notification rate limit check failed:",
+              notifLimitErr.message
+            );
+          }
           continue;
         }
 

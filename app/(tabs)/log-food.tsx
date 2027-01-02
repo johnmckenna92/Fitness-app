@@ -24,15 +24,23 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
+import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { showAppAlert } from "../../components/CustomAlert";
 import { EditFoodLogSheet } from "../../components/home/EditFoodLogSheet";
 import { AppText, AppText as Text } from "../../components/ui/AppText";
 import { OfflineNoticeBanner } from "../../components/ui/OfflineNoticeBanner";
+import { PendingSyncPill } from "../../components/ui/PendingSyncPill";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { getOfflineReadCache, setOfflineReadCache } from "../../services/offlineStore";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 import { useAppStore } from "../../store/useAppStore";
-import { getLocalDateString, updateDailyLog } from "../../services/dailyLogsService";
+import {
+  deleteDailyLog,
+  getLocalDateString,
+  insertDailyLog,
+  updateDailyLog,
+} from "../../services/dailyLogsService";
 import { capitalizeBaseCategory, DEFAULT_USER_MEAL_SLOTS } from "../../services/mealSlotsService";
 import { loadBookmarkedRecipes } from "../../services/bookmarkService";
 import {
@@ -216,6 +224,17 @@ export default function LogFoodScreen({
   const [editingLogItem, setEditingLogItem] = useState<DailyLog | null>(null);
   const [isScannerActive, setIsScannerActive] = useState(false);
   const [isTorchOn, setIsTorchOn] = useState(false);
+  const [unknownBarcode, setUnknownBarcode] = useState<string | null>(null);
+  const [manualBarcodeModalOpen, setManualBarcodeModalOpen] = useState(false);
+  const [manualName, setManualName] = useState("");
+  const [manualCalories, setManualCalories] = useState("");
+  const [manualProtein, setManualProtein] = useState("");
+  const [manualCarbs, setManualCarbs] = useState("");
+  const [manualFats, setManualFats] = useState("");
+  const [manualServingSize, setManualServingSize] = useState("100");
+  const [manualServingUnit, setManualServingUnit] = useState<"g" | "ml" | "serving">("g");
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [isSavingManual, setIsSavingManual] = useState(false);
 
   useEffect(() => {
     navigation.setOptions({
@@ -425,19 +444,20 @@ export default function LogFoodScreen({
       triggerHaptic("light");
 
       try {
-        const { error } = await supabase
-          .from("daily_logs")
-          .delete()
-          .eq("id", item.id)
-          .eq("user_id", session.user.id);
-
-        if (error) throw error;
-        useAppStore.getState().invalidateDateCache(getLocalDateString());
-      } catch (err: any) {
+        const res = await deleteDailyLog(session.user.id, item.id);
+        if (!res.queuedOffline) {
+          useAppStore.getState().invalidateDateCache(getLocalDateString());
+        } else {
+          setSearchNotice("Removed on device - waiting to sync");
+        }
+      } catch (err: unknown) {
         console.error("Failed to delete log item:", err);
         setTodayLogs(previousLogs);
         setDailyConsumed(previousConsumed);
-        showAppAlert("Delete Failed", "Could not remove food log. Please try again.");
+        showAppAlert(
+          "Could Not Remove",
+          sanitiseUserFacingError(err, "Could not remove food log. Please try again.")
+        );
       }
     },
     [session, todayLogs, dailyConsumed],
@@ -711,6 +731,7 @@ export default function LogFoodScreen({
       if (!isScannerActive) return;
       setIsScannerActive(false);
       setSearchNotice(null);
+      setUnknownBarcode(null);
 
       if (isOffline) {
         setSearchNotice("Barcode scanning requires an internet connection.");
@@ -740,18 +761,30 @@ export default function LogFoodScreen({
         if (error) {
           const status = extractHttpStatus(error);
           recordCircuitFailure("food-lookup", error, { status });
-          setSearchNotice(getFoodSearchNotice(error, status));
+          if (status === 404) {
+            setUnknownBarcode(cleanBarcode);
+            setSearchNotice("No product found for that barcode.");
+          } else {
+            setSearchNotice(getFoodSearchNotice(error, status));
+          }
           return;
         }
 
         if (result?.error) {
           recordCircuitFailure("food-lookup", result);
-          setSearchNotice(getFoodSearchNotice(result));
+          const errStr = String(result.error).toLowerCase();
+          if (errStr.includes("not found") || errStr.includes("no food found")) {
+            setUnknownBarcode(cleanBarcode);
+            setSearchNotice("No product found for that barcode.");
+          } else {
+            setSearchNotice(getFoodSearchNotice(result));
+          }
           return;
         }
 
         if (!result) {
-          setSearchNotice("No product found for that barcode. Try searching by name instead.");
+          setUnknownBarcode(cleanBarcode);
+          setSearchNotice("No product found for that barcode.");
           return;
         }
 
@@ -759,7 +792,8 @@ export default function LogFoodScreen({
 
         const food = result.food;
         if (!food || (!food.food_name && !food.name)) {
-          setSearchNotice("No product found for that barcode. Try searching by name instead.");
+          setUnknownBarcode(cleanBarcode);
+          setSearchNotice("No product found for that barcode.");
           return;
         }
 
@@ -817,10 +851,11 @@ export default function LogFoodScreen({
         setCustomAmountInput("");
         setSheetError(null);
         setIsSheetOpen(true);
-      } catch (err: any) {
+      } catch (err: unknown) {
         recordCircuitFailure("food-lookup", err);
         console.warn("Barcode lookup failed:", err);
-        setSearchNotice("No match found for that barcode. Try searching by name instead.");
+        setUnknownBarcode(cleanBarcode);
+        setSearchNotice("No product found for that barcode.");
       }
     },
     [isScannerActive, isOffline, getFoodSearchNotice],
@@ -1065,35 +1100,19 @@ export default function LogFoodScreen({
           ? Math.max(1, Math.round(parsedCustomAmount))
           : Math.max(1, Math.round(metricAmount * quantity));
 
-      const baseInsert = {
-        user_id: session.user.id,
-        meal_type: dbMealType,
+      const insertResult = await insertDailyLog(session.user.id, {
+        meal_type: dbMealType as "Breakfast" | "Lunch" | "Dinner" | "Snack",
+        slot_id: slotId,
+        slot_label: slotLabel,
         food_name: selectedFood.name,
+        barcode: selectedFood.barcode || null,
         calories,
         protein,
         carbs,
         fats,
         serving_size: servingSize,
-        barcode: selectedFood.barcode || null,
-      };
-      const extendedInsert: Record<string, any> = {
-        ...baseInsert,
         serving_unit: servingUnit,
-        ...(slotId ? { slot_id: slotId } : {}),
-        ...(slotLabel ? { slot_label: slotLabel } : {}),
-      };
-
-      const { error } = await (supabase as any).from("daily_logs").insert(extendedInsert);
-
-      if (error) {
-        const msg = error.message?.toLowerCase() || "";
-        if (msg.includes("slot_id") || msg.includes("slot_label") || msg.includes("serving_unit")) {
-          const fallback = await supabase.from("daily_logs").insert(baseInsert);
-          if (fallback.error) throw fallback.error;
-        } else {
-          throw error;
-        }
-      }
+      });
 
       triggerHaptic("success");
 
@@ -1102,14 +1121,96 @@ export default function LogFoodScreen({
       handleCloseSheet();
       setSearchQuery("");
       setSearchResults([]);
-      useAppStore.getState().invalidateDateCache(getLocalDateString());
+      if (insertResult.queuedOffline) {
+        setSearchNotice("Saved on device - waiting to sync");
+      } else {
+        useAppStore.getState().invalidateDateCache(getLocalDateString());
+      }
       await fetchTodayLogs();
       // NOTE: Persistent logging flow: no router.back() redirect
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Save meal error:", err);
-      setSheetError("Could not save food log. Please try again.");
+      setSheetError(sanitiseUserFacingError(err, "Could not save food log. Please try again."));
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleOpenManualBarcodeEntry = () => {
+    setManualName("");
+    setManualCalories("");
+    setManualProtein("");
+    setManualCarbs("");
+    setManualFats("");
+    setManualServingSize("100");
+    setManualServingUnit("g");
+    setManualError(null);
+    setManualBarcodeModalOpen(true);
+  };
+
+  const handleSaveManualBarcodeFood = async () => {
+    if (!session?.user?.id || !unknownBarcode) return;
+    const cleanName = manualName.trim().slice(0, 120);
+    if (!cleanName) {
+      setManualError("Please enter a food name.");
+      return;
+    }
+    const cal = Number(manualCalories.replace(",", "."));
+    const prot = Number((manualProtein || "0").replace(",", "."));
+    const carb = Number((manualCarbs || "0").replace(",", "."));
+    const fat = Number((manualFats || "0").replace(",", "."));
+    const srv = Number((manualServingSize || "1").replace(",", "."));
+
+    if (!Number.isFinite(cal) || cal < 0 || cal > 20000) {
+      setManualError("Please enter valid calories.");
+      return;
+    }
+    if (!Number.isFinite(prot) || prot < 0 || !Number.isFinite(carb) || carb < 0 || !Number.isFinite(fat) || fat < 0) {
+      setManualError("Macros must be 0 or greater.");
+      return;
+    }
+
+    const matchedSlot =
+      activeMealSlots.find(
+        (s) => s.id === selectedMealCategory || s.name === selectedMealCategory
+      ) || activeMealSlots[0] || null;
+    const dbMealType = matchedSlot
+      ? capitalizeBaseCategory(matchedSlot.base_category)
+      : "Snack";
+    const slotId = matchedSlot && !matchedSlot.id.startsWith("default-") ? matchedSlot.id : null;
+    const slotLabel = matchedSlot ? matchedSlot.name : dbMealType;
+
+    setManualError(null);
+    setIsSavingManual(true);
+    try {
+      const res = await insertDailyLog(session.user.id, {
+        meal_type: dbMealType as "Breakfast" | "Lunch" | "Dinner" | "Snack",
+        slot_id: slotId,
+        slot_label: slotLabel,
+        food_name: cleanName,
+        barcode: unknownBarcode,
+        calories: Math.round(cal),
+        protein: Math.round(prot),
+        carbs: Math.round(carb),
+        fats: Math.round(fat),
+        serving_size: Number.isFinite(srv) && srv > 0 ? srv : 1,
+        serving_unit: manualServingUnit,
+      });
+      triggerHaptic("success");
+      triggerSaveTick();
+      setManualBarcodeModalOpen(false);
+      setUnknownBarcode(null);
+      if (res.queuedOffline) {
+        setSearchNotice("Saved on device - waiting to sync");
+      } else {
+        setSearchNotice(null);
+        useAppStore.getState().invalidateDateCache(getLocalDateString());
+      }
+      await fetchTodayLogs();
+    } catch (err: unknown) {
+      setManualError(sanitiseUserFacingError(err, "Could not save food log. Please try again."));
+    } finally {
+      setIsSavingManual(false);
     }
   };
 
@@ -1475,6 +1576,11 @@ export default function LogFoodScreen({
               </View>
             </View>
 
+            {/* Pending Offline Sync Pill */}
+            <View style={{ marginHorizontal: 20, marginTop: 10 }}>
+              <PendingSyncPill userId={session?.user?.id} />
+            </View>
+
             {/* Offline Notice for Food Search & Barcode */}
             {sourceTab === "foods" && isOffline && !isSheetOpen ? (
               <View style={{ marginHorizontal: 20, marginTop: 12 }}>
@@ -1486,7 +1592,7 @@ export default function LogFoodScreen({
             ) : null}
 
             {/* Inline Food Search Notice */}
-            {sourceTab === "foods" && !isOffline && searchNotice && !isSheetOpen ? (
+            {sourceTab === "foods" && (!isOffline || Boolean(searchNotice)) && searchNotice && !isSheetOpen ? (
               <View
                 style={{
                   marginHorizontal: 20,
@@ -1497,15 +1603,51 @@ export default function LogFoodScreen({
                   borderWidth: 1,
                   backgroundColor: colors.surfaceSubtle,
                   borderColor: colors.borderSubtle,
-                  flexDirection: "row",
-                  alignItems: "center",
                   gap: 10,
                 }}
               >
-                <Ionicons name="information-circle-outline" size={18} color={colors.primaryText} />
-                <AppText style={{ flex: 1, fontSize: 13, lineHeight: 18, color: colors.textSecondary }}>
-                  {searchNotice}
-                </AppText>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                  <Ionicons name="information-circle-outline" size={18} color={colors.primaryText} />
+                  <AppText style={{ flex: 1, fontSize: 13, lineHeight: 18, color: colors.textSecondary }}>
+                    {searchNotice}
+                  </AppText>
+                </View>
+                {unknownBarcode && !isOffline ? (
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    <TouchableOpacity
+                      onPress={handleOpenManualBarcodeEntry}
+                      activeOpacity={0.85}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                        borderRadius: 10,
+                        backgroundColor: colors.primary,
+                      }}
+                    >
+                      <AppText style={{ fontSize: 12.5, fontWeight: "700", color: colors.onPrimary }}>
+                        Enter Nutrition Manually
+                      </AppText>
+                    </TouchableOpacity>
+                    {hasFeature("smart_label_scanner") ? (
+                      <TouchableOpacity
+                        onPress={() => router.push("/recipe/import-ocr" as any)}
+                        activeOpacity={0.85}
+                        style={{
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: colors.primaryBorder,
+                          backgroundColor: colors.primarySoft,
+                        }}
+                      >
+                        <AppText style={{ fontSize: 12.5, fontWeight: "700", color: colors.primaryText }}>
+                          Scan Nutrition Label
+                        </AppText>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ) : null}
               </View>
             ) : null}
 
@@ -2302,6 +2444,137 @@ export default function LogFoodScreen({
             </View>
           </View>
         </Modal>
+
+        {/* Private Manual Barcode Entry Sheet */}
+        <BottomSheetModal
+          visible={manualBarcodeModalOpen}
+          onClose={() => setManualBarcodeModalOpen(false)}
+        >
+          <View
+            style={{
+              backgroundColor: colors.surface,
+              borderTopLeftRadius: 24,
+              borderTopRightRadius: 24,
+              borderWidth: 1,
+              borderColor: colors.cardBorder,
+              padding: 20,
+              paddingBottom: Math.max(insets.bottom, 16) + 12,
+              gap: 12,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <View style={{ flex: 1 }}>
+                <AppText style={{ fontSize: 16, fontWeight: "800", color: colors.text }}>
+                  Enter Nutrition Manually
+                </AppText>
+                {unknownBarcode ? (
+                  <AppText style={{ fontSize: 12, color: colors.textMuted, fontVariant: ["tabular-nums"], marginTop: 2 }}>
+                    Barcode: {unknownBarcode} (private to your diary)
+                  </AppText>
+                ) : null}
+              </View>
+              <TouchableOpacity onPress={() => setManualBarcodeModalOpen(false)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            {manualError ? <AppText style={{ fontSize: 12.5, color: colors.destructive }}>{manualError}</AppText> : null}
+            <TextInput
+              value={manualName}
+              onChangeText={(t) => { setManualName(t); setManualError(null); }}
+              placeholder="Food name (e.g. Protein Bar)"
+              placeholderTextColor={colors.textMuted}
+              maxLength={120}
+              style={{ borderWidth: 1, borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle, color: colors.text, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 }}
+            />
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <AppText style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>Calories (kcal)</AppText>
+                <TextInput
+                  value={manualCalories}
+                  onChangeText={(t) => { setManualCalories(t); setManualError(null); }}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={6}
+                  style={{ borderWidth: 1, borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle, color: colors.text, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontVariant: ["tabular-nums"] }}
+                />
+              </View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <AppText style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>Protein (g)</AppText>
+                <TextInput
+                  value={manualProtein}
+                  onChangeText={setManualProtein}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={5}
+                  style={{ borderWidth: 1, borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle, color: colors.text, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontVariant: ["tabular-nums"] }}
+                />
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <AppText style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>Carbs (g)</AppText>
+                <TextInput
+                  value={manualCarbs}
+                  onChangeText={setManualCarbs}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={5}
+                  style={{ borderWidth: 1, borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle, color: colors.text, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontVariant: ["tabular-nums"] }}
+                />
+              </View>
+              <View style={{ flex: 1, gap: 4 }}>
+                <AppText style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>Fat (g)</AppText>
+                <TextInput
+                  value={manualFats}
+                  onChangeText={setManualFats}
+                  keyboardType="numeric"
+                  placeholder="0"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={5}
+                  style={{ borderWidth: 1, borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle, color: colors.text, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontVariant: ["tabular-nums"] }}
+                />
+              </View>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <AppText style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>Serving Size</AppText>
+                <TextInput
+                  value={manualServingSize}
+                  onChangeText={setManualServingSize}
+                  keyboardType="numeric"
+                  placeholder="100"
+                  placeholderTextColor={colors.textMuted}
+                  maxLength={6}
+                  style={{ borderWidth: 1, borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle, color: colors.text, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14, fontVariant: ["tabular-nums"] }}
+                />
+              </View>
+              {(["g", "ml", "serving"] as const).map((unit) => {
+                const active = manualServingUnit === unit;
+                return (
+                  <TouchableOpacity
+                    key={unit}
+                    onPress={() => setManualServingUnit(unit)}
+                    activeOpacity={0.8}
+                    style={{ paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: active ? colors.primary : colors.borderSubtle, backgroundColor: active ? colors.primary : colors.surfaceSubtle }}
+                  >
+                    <AppText style={{ fontSize: 12, fontWeight: "700", color: active ? colors.onPrimary : colors.textSecondary }}>{unit}</AppText>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <TouchableOpacity
+              onPress={() => void handleSaveManualBarcodeFood()}
+              disabled={isSavingManual}
+              activeOpacity={0.85}
+              style={{ marginTop: 4, paddingVertical: 13, borderRadius: 14, backgroundColor: colors.primary, alignItems: "center", justifyContent: "center" }}
+            >
+              {isSavingManual ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <AppText style={{ fontSize: 14, fontWeight: "800", color: colors.onPrimary }}>Save to Food Diary</AppText>}
+            </TouchableOpacity>
+          </View>
+        </BottomSheetModal>
 
         {/* Removed nested Serving Size BottomSheetModal */}
         <EditFoodLogSheet

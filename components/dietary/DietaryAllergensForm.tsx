@@ -45,9 +45,13 @@ export const UK_TOP_14_ALLERGENS: UkAllergenDef[] = [
 export function extractIngredientTokens(recipes: Recipe[]): string[] {
   const counts = new Map<string, number>();
   const skipWords = new Set([
-    "fresh", "chopped", "diced", "sliced", "minced", "large", "small", "medium",
+    "fresh", "freshly", "chopped", "diced", "sliced", "minced", "large", "small", "medium",
     "tbsp", "tsp", "cup", "cups", "pack", "tinned", "tin", "grams", "gram",
     "pinch", "taste", "optional", "to", "of", "and", "or", "with", "in", "for",
+    "scottish", "british", "english", "welsh", "irish", "organic", "free-range",
+    "lean", "extra", "virgin", "unsweetened", "plain", "raw", "cooked", "grilled",
+    "roasted", "smoked", "dried", "frozen", "ripe", "baby", "mini", "whole",
+    "skinless", "boneless", "trimmed", "low-fat", "fat-free",
   ]);
   for (const r of recipes) {
     for (const rawIng of r.ingredients || []) {

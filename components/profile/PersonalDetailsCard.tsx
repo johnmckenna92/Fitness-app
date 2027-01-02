@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   StyleSheet,
-  Text,
   TextInput,
   TouchableOpacity,
   View,
@@ -37,6 +36,7 @@ interface PersonalDetailsCardProps {
   email: string;
   age: string;
   onAgeChange: (val: string) => void;
+  ageError?: string | null;
   sex: string;
   onSexChange: (val: string) => void;
   height: string;
@@ -60,6 +60,7 @@ export function PersonalDetailsCard({
   email,
   age,
   onAgeChange,
+  ageError,
   sex,
   onSexChange,
   height,
@@ -69,7 +70,7 @@ export function PersonalDetailsCard({
   activityLevel,
   onOpenActivitySelector,
 }: PersonalDetailsCardProps) {
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const [weightUnit, setWeightUnit] = useState<WeightUnit>("kg");
   const [heightUnit, setHeightUnit] = useState<HeightUnit>("cm");
   const [weightDisplay, setWeightDisplay] = useState("");
@@ -180,12 +181,12 @@ export function PersonalDetailsCard({
   return (
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
       <View style={[styles.headerRow, { justifyContent: "space-between" }]}>
-        <Text style={[styles.eyebrow, { color: colors.primaryText }]}>PROFILE &amp; METRICS</Text>
+        <AppText style={[styles.eyebrow, { color: colors.primaryText }]}>PROFILE &amp; METRICS</AppText>
 
         {!isActiveTrainerLinked && (
           <View style={[styles.tierPill, { backgroundColor: isPaidTier ? colors.primaryMuted : colors.surfaceSubtle, borderColor: isPaidTier ? colors.primary : colors.borderSubtle }]}>
             <Ionicons name={isPaidTier ? "flash" : "shield-checkmark-outline"} size={11} color={isPaidTier ? colors.primaryText : colors.textSecondary} style={{ marginRight: 4 }} />
-            <Text style={[styles.tierPillText, { color: isPaidTier ? colors.primaryText : colors.textSecondary }]}>{tierLabel}</Text>
+            <AppText style={[styles.tierPillText, { color: isPaidTier ? colors.primaryText : colors.textSecondary }]}>{tierLabel}</AppText>
           </View>
         )}
       </View>
@@ -204,39 +205,39 @@ export function PersonalDetailsCard({
               transition={0}
             />
           ) : (
-            <View style={[styles.avatarPlaceholder, { backgroundColor: isDark ? "#262626" : "#e2e8f0" }]}>
+            <View style={[styles.avatarPlaceholder, { backgroundColor: colors.surfaceSubtle }]}>
               <Ionicons name="person" size={32} color={colors.textSecondary} />
             </View>
           )}
           <TouchableOpacity style={[styles.avatarBadge, { backgroundColor: colors.primary, borderColor: colors.card }]} onPress={onEditAvatar} disabled={isUpdatingAvatar} activeOpacity={0.8}>
-            {isUpdatingAvatar ? <ActivityIndicator size="small" color="#ffffff" /> : <Ionicons name="camera" size={12} color="#ffffff" />}
+            {isUpdatingAvatar ? <ActivityIndicator size="small" color={colors.onPrimary} /> : <Ionicons name="camera" size={12} color={colors.onPrimary} />}
           </TouchableOpacity>
         </View>
 
         <View style={styles.identityDetails}>
-          <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>DISPLAY NAME</Text>
+          <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>DISPLAY NAME</AppText>
           <TextInput
-            style={[styles.input, { backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]}
+            style={[styles.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]}
             value={fullName}
             onChangeText={onFullNameChange}
             placeholder="Your name"
             placeholderTextColor={colors.textMuted}
           />
-          <Text style={[styles.emailText, { color: colors.textMuted }]} numberOfLines={1}>{email}</Text>
+          <AppText style={[styles.emailText, { color: colors.textMuted }]} numberOfLines={1}>{email}</AppText>
         </View>
       </View>
-      <View style={styles.divider} />
+      <View style={[styles.divider, { backgroundColor: colors.borderSubtle }]} />
 
       {/* Body Weight with inline kg | lbs | st switcher */}
       <View style={styles.metricBlock}>
         <View style={styles.metricHeaderRow}>
-          <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>BODY WEIGHT</Text>
-          <View style={[styles.unitPills, { backgroundColor: isDark ? colors.background : "#f1f5f9", borderColor: colors.borderSubtle }]}>
+          <AppText style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>BODY WEIGHT</AppText>
+          <View style={[styles.unitPills, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             {(["kg", "lbs", "st"] as WeightUnit[]).map((u) => {
               const active = weightUnit === u;
               return (
                 <TouchableOpacity key={u} onPress={() => setWeightUnit(u)} activeOpacity={0.75} style={[styles.unitPill, active && { backgroundColor: colors.primary }]}>
-                  <Text style={[styles.unitPillText, { color: active ? "#0a0a0a" : colors.textSecondary }]}>{u}</Text>
+                  <AppText style={[styles.unitPillText, { color: active ? colors.onPrimary : colors.textSecondary }]}>{u}</AppText>
                 </TouchableOpacity>
               );
             })}
@@ -245,18 +246,18 @@ export function PersonalDetailsCard({
         {weightUnit === "st" ? (
           <View style={styles.rowInputs}>
             <View style={[styles.inputCol, styles.dualInputWrap]}>
-              <TextInput style={[styles.input, { flex: 1, backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]} value={stoneVal} onChangeText={(t) => handleStoneChange(t, stoneLbsVal)} keyboardType="numeric" placeholder="11" placeholderTextColor={colors.textMuted} />
-              <Text style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>st</Text>
+              <TextInput style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]} value={stoneVal} onChangeText={(t) => handleStoneChange(t, stoneLbsVal)} keyboardType="numeric" placeholder="11" placeholderTextColor={colors.textMuted} />
+              <AppText style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>st</AppText>
             </View>
             <View style={[styles.inputCol, styles.dualInputWrap]}>
-              <TextInput style={[styles.input, { flex: 1, backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]} value={stoneLbsVal} onChangeText={(t) => handleStoneChange(stoneVal, t)} keyboardType="decimal-pad" placeholder="11" placeholderTextColor={colors.textMuted} />
-              <Text style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>lbs</Text>
+              <TextInput style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]} value={stoneLbsVal} onChangeText={(t) => handleStoneChange(stoneVal, t)} keyboardType="decimal-pad" placeholder="11" placeholderTextColor={colors.textMuted} />
+              <AppText style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>lbs</AppText>
             </View>
           </View>
         ) : (
           <View style={styles.dualInputWrap}>
-            <TextInput style={[styles.input, { flex: 1, backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]} value={weightDisplay} onChangeText={handleWeightTextChange} keyboardType="decimal-pad" placeholder={weightUnit === "lbs" ? "165" : "75"} placeholderTextColor={colors.textMuted} />
-            <Text style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>{weightUnit}</Text>
+            <TextInput style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]} value={weightDisplay} onChangeText={handleWeightTextChange} keyboardType="decimal-pad" placeholder={weightUnit === "lbs" ? "165" : "75"} placeholderTextColor={colors.textMuted} />
+            <AppText style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>{weightUnit}</AppText>
           </View>
         )}
       </View>
@@ -264,13 +265,13 @@ export function PersonalDetailsCard({
       {/* Height with inline cm | ft switcher */}
       <View style={[styles.metricBlock, { marginTop: 12 }]}>
         <View style={styles.metricHeaderRow}>
-          <Text style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>HEIGHT</Text>
-          <View style={[styles.unitPills, { backgroundColor: isDark ? colors.background : "#f1f5f9", borderColor: colors.borderSubtle }]}>
+          <AppText style={[styles.inputLabel, { color: colors.textSecondary, marginBottom: 0 }]}>HEIGHT</AppText>
+          <View style={[styles.unitPills, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             {(["cm", "ft"] as HeightUnit[]).map((u) => {
               const active = heightUnit === u;
               return (
                 <TouchableOpacity key={u} onPress={() => setHeightUnit(u)} activeOpacity={0.75} style={[styles.unitPill, active && { backgroundColor: colors.primary }]}>
-                  <Text style={[styles.unitPillText, { color: active ? "#0a0a0a" : colors.textSecondary }]}>{u}</Text>
+                  <AppText style={[styles.unitPillText, { color: active ? colors.onPrimary : colors.textSecondary }]}>{u}</AppText>
                 </TouchableOpacity>
               );
             })}
@@ -279,27 +280,34 @@ export function PersonalDetailsCard({
         {heightUnit === "ft" ? (
           <View style={styles.rowInputs}>
             <View style={[styles.inputCol, styles.dualInputWrap]}>
-              <TextInput style={[styles.input, { flex: 1, backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]} value={feetVal} onChangeText={(t) => handleFeetInchesChange(t, inchesVal)} keyboardType="numeric" placeholder="5" placeholderTextColor={colors.textMuted} />
-              <Text style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>ft</Text>
+              <TextInput style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]} value={feetVal} onChangeText={(t) => handleFeetInchesChange(t, inchesVal)} keyboardType="numeric" placeholder="5" placeholderTextColor={colors.textMuted} />
+              <AppText style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>ft</AppText>
             </View>
             <View style={[styles.inputCol, styles.dualInputWrap]}>
-              <TextInput style={[styles.input, { flex: 1, backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]} value={inchesVal} onChangeText={(t) => handleFeetInchesChange(feetVal, t)} keyboardType="decimal-pad" placeholder="9" placeholderTextColor={colors.textMuted} />
-              <Text style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>in</Text>
+              <TextInput style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]} value={inchesVal} onChangeText={(t) => handleFeetInchesChange(feetVal, t)} keyboardType="decimal-pad" placeholder="9" placeholderTextColor={colors.textMuted} />
+              <AppText style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>in</AppText>
             </View>
           </View>
         ) : (
           <View style={styles.dualInputWrap}>
-            <TextInput style={[styles.input, { flex: 1, backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]} value={heightDisplay} onChangeText={handleHeightTextChange} keyboardType="decimal-pad" placeholder="175" placeholderTextColor={colors.textMuted} />
-            <Text style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>cm</Text>
+            <TextInput style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]} value={heightDisplay} onChangeText={handleHeightTextChange} keyboardType="decimal-pad" placeholder="175" placeholderTextColor={colors.textMuted} />
+            <AppText style={[styles.inlineUnitLabel, { color: colors.textMuted }]}>cm</AppText>
           </View>
         )}
       </View>
 
       <View style={[styles.rowInputs, { marginTop: 12 }]}>
         <View style={{ width: 104 }}>
-          <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>AGE</Text>
+          <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>AGE</AppText>
           <TextInput
-            style={[styles.input, { backgroundColor: isDark ? "#18181b" : "#f4f4f5", borderColor: isDark ? "#27272a" : "#e4e4e7", color: colors.text }]}
+            style={[
+              styles.input,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: ageError ? colors.destructive : colors.cardBorder,
+                color: colors.text,
+              },
+            ]}
             value={age}
             onChangeText={onAgeChange}
             keyboardType="numeric"
@@ -309,8 +317,8 @@ export function PersonalDetailsCard({
           />
         </View>
         <View style={styles.inputCol}>
-          <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>SEX / GENDER</Text>
-          <View style={[styles.genderRow, { backgroundColor: isDark ? colors.background : "#f8fafc", borderColor: colors.borderSubtle }]}>
+          <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>SEX / GENDER</AppText>
+          <View style={[styles.genderRow, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
             {(["male", "female", "other"] as const).map((opt) => {
               const isSelected = (sex || "").toLowerCase() === opt;
               const label = opt === "male" ? "Male" : opt === "female" ? "Female" : "Other";
@@ -319,12 +327,12 @@ export function PersonalDetailsCard({
                   key={opt}
                   style={[
                     styles.genderBtn,
-                    isSelected && [styles.genderBtnActive, { backgroundColor: isDark ? "#262626" : "#ffffff" }],
+                    isSelected && [styles.genderBtnActive, { backgroundColor: colors.surface }],
                   ]}
                   onPress={() => onSexChange(opt)}
                   activeOpacity={0.7}
                 >
-                  <Text
+                  <AppText
                     style={[
                       styles.genderBtnText,
                       {
@@ -334,16 +342,19 @@ export function PersonalDetailsCard({
                     ]}
                   >
                     {label}
-                  </Text>
+                  </AppText>
                 </TouchableOpacity>
               );
             })}
           </View>
         </View>
       </View>
+      {ageError ? (
+        <AppText style={[styles.inlineError, { color: colors.destructive }]}>{ageError}</AppText>
+      ) : null}
 
       <View style={styles.activitySection}>
-        <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>ACTIVITY LEVEL</Text>
+        <AppText style={[styles.inputLabel, { color: colors.textSecondary }]}>ACTIVITY LEVEL</AppText>
         <TouchableOpacity
           style={[styles.activitySelectorBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primary }]}
           onPress={onOpenActivitySelector}
@@ -351,10 +362,10 @@ export function PersonalDetailsCard({
         >
           <View style={styles.activityInfo}>
             <Ionicons name="flash-outline" size={16} color={colors.primaryText} />
-            <Text style={[styles.activityValue, { color: colors.text }]}>{formatActivity(activityLevel)}</Text>
+            <AppText style={[styles.activityValue, { color: colors.text }]}>{formatActivity(activityLevel)}</AppText>
           </View>
           <View style={styles.changeBadge}>
-            <Text style={[styles.changeText, { color: colors.primaryText }]}>Change</Text>
+            <AppText style={[styles.changeText, { color: colors.primaryText }]}>Change</AppText>
             <Ionicons name="chevron-forward" size={14} color={colors.primaryText} />
           </View>
         </TouchableOpacity>
@@ -401,4 +412,5 @@ const styles = StyleSheet.create({
   genderBtn: { flex: 1, height: "100%", justifyContent: "center", alignItems: "center", borderRadius: 10 },
   genderBtnActive: { shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.1, shadowRadius: 2, elevation: 1 },
   genderBtnText: { fontFamily: FONT_FAMILY.semibold, fontSize: 13 },
+  inlineError: { fontFamily: FONT_FAMILY.semibold, fontSize: 12, marginTop: 6 },
 });

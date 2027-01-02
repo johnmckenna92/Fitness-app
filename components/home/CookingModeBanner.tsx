@@ -8,7 +8,7 @@ import { useEntitlements } from "../../hooks/useEntitlements";
 
 export default function CookingModeBanner() {
   const { hasFeature, isActiveTrainerLinked } = useEntitlements();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
 
   const isUnlocked = hasFeature("cooking_mode");
 
@@ -39,7 +39,7 @@ export default function CookingModeBanner() {
                 <Ionicons name="flame-outline" size={16} color={colors.primaryText} />
               </View>
               <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>
-                INTERACTIVE COOKING MODE
+                INTERACTIVE COOK MODE
               </Text>
             </View>
 
@@ -95,7 +95,7 @@ export default function CookingModeBanner() {
             <Ionicons name="restaurant-outline" size={16} color={colors.primaryText} />
           </View>
           <Text style={[styles.eyebrow, { color: colors.textSecondary }]}>
-            INTERACTIVE COOKING MODE
+            INTERACTIVE COOK MODE
           </Text>
         </View>
       </View>

@@ -10,6 +10,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { showAppAlert } from "../../components/CustomAlert";
 import { AppText } from "../../components/ui/AppText";
 import { useAuth } from "../../ctx/AuthContext";
@@ -18,6 +19,7 @@ import { useEntitlements } from "../../hooks/useEntitlements";
 import { validateImageSafety } from "../../lib/gemini";
 import { uploadAvatar } from "../../lib/storage";
 import { supabase } from "../../lib/supabase";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 import { prepareImageForUpload } from "../../utils/mediaUpload";
 import { setProfileDirtyState } from "../../utils/profileDirtyState";
 import { ActivityLevelSelector } from "../../components/ActivityLevelSelector";
@@ -30,6 +32,7 @@ import { setIsIntentionalBackground } from "../_layout";
 export default function PersonalDetailsScreen() {
   const router = useRouter();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const { profile, session, refreshProfile, suppressLockForPicker, resolvedAvatarUrl, setResolvedAvatarUrl } = useAuth();
   const { colors, isDark } = useTheme();
   const { hasFeature, isActiveTrainerLinked, hasProAccess } = useEntitlements();
@@ -51,6 +54,7 @@ export default function PersonalDetailsScreen() {
   const [activitySelectorVisible, setActivitySelectorVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [ageError, setAgeError] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const canUseDynamicActivity = hasFeature("dynamic_activity_level");
@@ -65,6 +69,7 @@ export default function PersonalDetailsScreen() {
     setWeight(profile.weight != null ? profile.weight.toString() : "");
     setActivityLevel(profile.activity_level || "sedentary");
     setDynamicActivityEnabled(Boolean(profile.dynamic_activity_enabled));
+    setAgeError(null);
   }, [profile]);
 
   if (profile !== prevProfile) {
@@ -184,7 +189,7 @@ export default function PersonalDetailsScreen() {
       }
     } catch (err: any) {
       console.error("Avatar upload error:", err);
-      setAvatarError(err?.message || "Could not update avatar.");
+      setAvatarError(sanitiseUserFacingError(err, "Could not update avatar."));
     } finally {
       setIsUpdatingAvatar(false);
       setAvatarPickerVisible(false);
@@ -195,11 +200,12 @@ export default function PersonalDetailsScreen() {
     const userId = session?.user?.id;
     if (!userId) return;
     setSaveError(null);
+    setAgeError(null);
 
     try {
       const parsedAge = age.trim() ? parseInt(age.trim(), 10) : null;
       if (parsedAge !== null && (!Number.isFinite(parsedAge) || parsedAge < 18 || parsedAge > 120)) {
-        setSaveError("Enter an age between 18 and 120.");
+        setAgeError("Please enter a valid age (18 or over).");
         return;
       }
       setIsSaving(true);
@@ -227,7 +233,7 @@ export default function PersonalDetailsScreen() {
       triggerSaveTick();
     } catch (err: any) {
       console.error("Error saving personal details:", err);
-      setSaveError(err?.message || "Could not save details.");
+      setSaveError(sanitiseUserFacingError(err, "Could not save details."));
     } finally {
       setIsSaving(false);
     }
@@ -240,7 +246,13 @@ export default function PersonalDetailsScreen() {
         title="Personal Details"
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         <PersonalDetailsCard
           userId={profile?.id}
           rawAvatarPath={profile?.avatar_url}
@@ -253,7 +265,11 @@ export default function PersonalDetailsScreen() {
           onFullNameChange={setFullName}
           email={session?.user?.email || ""}
           age={age}
-          onAgeChange={setAge}
+          onAgeChange={(val) => {
+            setAge(val);
+            setAgeError(null);
+          }}
+          ageError={ageError}
           sex={sex}
           onSexChange={setSex}
           height={height}
@@ -371,7 +387,16 @@ export default function PersonalDetailsScreen() {
       />
 
       <BottomSheetModal visible={avatarPickerVisible} onClose={() => setAvatarPickerVisible(false)}>
-        <View style={[styles.pickerSheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <View
+          style={[
+            styles.pickerSheet,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.cardBorder,
+              paddingBottom: Math.max(insets.bottom, 16) + 16,
+            },
+          ]}
+        >
           <AppText style={[styles.pickerTitle, { color: colors.text }]}>Change Profile Picture</AppText>
           <TouchableOpacity style={styles.pickerOpt} onPress={() => handleUpdateAvatar("camera")}>
             <Ionicons name="camera-outline" size={22} color={colors.primary} />

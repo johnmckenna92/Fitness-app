@@ -6,7 +6,7 @@ import * as Sharing from "expo-sharing";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { Ruler } from "lucide-react-native";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Linking,
@@ -25,8 +25,11 @@ import { showAppAlert } from "../components/CustomAlert";
 import { ConsentDisclosureModal } from "../components/health/ConsentDisclosureModal";
 import { validateHttpsCertUrl } from "../components/profile/CoachBioModal";
 import { AppText } from "../components/ui/AppText";
+import { OfflineNoticeBanner } from "../components/ui/OfflineNoticeBanner";
 import { ScreenHeader } from "../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../components/ui/SaveTickOverlay";
+import { useNetworkStatus } from "../hooks/useNetworkStatus";
+import { sanitiseUserFacingError } from "../services/offlineSyncEngine";
 import { FONT_FAMILY } from "../constants/Typography";
 import { getDailyTargets, useAuth } from "../ctx/AuthContext";
 import { useTheme } from "../ctx/ThemeContext";
@@ -153,6 +156,8 @@ export default function CoachHubScreen() {
   const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const { profile, resolvedTrainerAvatarUrl, refreshProfile } = useAuth();
   const { colors } = useTheme();
+  const { isOffline } = useNetworkStatus();
+  const lastProfileRefreshRef = useRef<number>(0);
   const { isActiveTrainerLinked, hasFeature } = useEntitlements();
   const { isTrainingDay } = useDailyBlueprint();
 
@@ -181,6 +186,7 @@ export default function CoachHubScreen() {
 
   const [documents, setDocuments] = useState<CoachDocument[]>([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
+  const [docsError, setDocsError] = useState<string | null>(null);
   const [openingDocId, setOpeningDocId] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<{ title: string; url: string } | null>(null);
   const [docCategoryFilter, setDocCategoryFilter] = useState<CoachDocumentCategory | "all">("all");
@@ -226,11 +232,14 @@ export default function CoachHubScreen() {
   const loadDocuments = useCallback(async () => {
     if (!isActiveTrainerLinked || !userId || !trainerId) return;
     setLoadingDocs(true);
+    setDocsError(null);
     try {
       const list = await fetchCoachDocuments(userId, trainerId);
       setDocuments(list);
-    } catch {
-      showAppAlert("Could Not Load Documents", "Please pull down to try again.");
+    } catch (err: unknown) {
+      setDocsError(
+        sanitiseUserFacingError(err, "Could not load documents. Pull down to try again.")
+      );
     } finally {
       setLoadingDocs(false);
     }
@@ -314,6 +323,11 @@ export default function CoachHubScreen() {
     useCallback(() => {
       if (!isActiveTrainerLinked || !userId || !trainerId) return;
       let active = true;
+      const now = Date.now();
+      if (now - lastProfileRefreshRef.current >= 15000) {
+        lastProfileRefreshRef.current = now;
+        void refreshProfile();
+      }
       void Promise.all([
         loadDocuments(),
         loadContactDetails(),
@@ -340,7 +354,7 @@ export default function CoachHubScreen() {
       return () => {
         active = false;
       };
-    }, [isActiveTrainerLinked, userId, trainerId, profile, loadDocuments, loadContactDetails, loadReadiness])
+    }, [isActiveTrainerLinked, userId, trainerId, profile, refreshProfile, loadDocuments, loadContactDetails, loadReadiness])
   );
 
   useFocusEffect(
@@ -778,6 +792,25 @@ function verifyMagicBytes(bytes: number[], ext: string): boolean {
       </View>
 
 
+
+      {isOffline && (
+        <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
+          <OfflineNoticeBanner
+            title="You're offline"
+            message="Showing cached coach details and document list. Connect to download unopened files."
+          />
+        </View>
+      )}
+      {docsError && (
+        <View style={{ paddingHorizontal: 16, paddingTop: 10 }}>
+          <View style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.borderSubtle, backgroundColor: colors.surfaceSubtle, padding: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+            <AppText style={{ flex: 1, fontSize: 12.5, color: colors.textSecondary }}>{docsError}</AppText>
+            <TouchableOpacity onPress={() => void loadDocuments()} activeOpacity={0.8}>
+              <AppText style={{ fontSize: 12.5, fontWeight: "700", color: colors.primaryText }}>Retry</AppText>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
 
       {!hasHydrated ? (
         <View style={styles.centerState}>

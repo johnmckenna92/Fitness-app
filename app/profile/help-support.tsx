@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
@@ -33,11 +34,13 @@ import { useTheme } from "../../ctx/ThemeContext";
 import { useEntitlements } from "../../hooks/useEntitlements";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus";
 import { askHelpAssistant } from "../../lib/gemini";
+import { sanitiseUserFacingError } from "../../services/offlineSyncEngine";
 import { EdgeFunctionError } from "../../utils/edgeFunctionError";
 import { setIsIntentionalBackground } from "../../utils/intentionalBackground";
 
 export default function HelpSupportScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const { colors } = useTheme();
   const { isActiveTrainerLinked } = useEntitlements();
@@ -100,7 +103,9 @@ export default function HelpSupportScreen() {
           "Smart features are temporarily paused for maintenance. Your question has been kept below."
         );
       } else {
-        setInlineError(err?.message || "Unable to reach support right now. Please try again.");
+        setInlineError(
+          sanitiseUserFacingError(err, "Unable to reach support right now. Please try again.")
+        );
       }
     } finally {
       setIsAsking(false);
@@ -120,7 +125,10 @@ export default function HelpSupportScreen() {
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+        ]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -175,7 +183,7 @@ export default function HelpSupportScreen() {
               No matching help articles
             </AppText>
             <AppText style={[styles.cardSub, { color: colors.textSecondary }]}>
-              Try another keyword or open &quot;Other — Ask a Question&quot; below.
+              Try another keyword or open &quot;Other - Ask a Question&quot; below.
             </AppText>
           </View>
         ) : (
@@ -228,7 +236,7 @@ export default function HelpSupportScreen() {
             How Your Data Is Used
           </AppText>
           <AppText style={[styles.legalText, { color: colors.textSecondary }]}>
-            Biometric unlock stays strictly on-device. Progress photos strip EXIF location metadata on-device before upload and default to Private — Just Me, with separate revocable opt-in toggles for coach sharing and testimonial export.
+            Biometric unlock stays strictly on-device. Progress photos strip EXIF location metadata on-device before upload and default to Private - Just Me, with separate revocable opt-in toggles for coach sharing and testimonial export.
           </AppText>
 
           <View style={styles.linkRow}>
@@ -321,7 +329,7 @@ export default function HelpSupportScreen() {
             activeOpacity={0.75}
           >
             <AppText style={[styles.collapseToggleText, { color: colors.text }]}>
-              Other — Ask a Question
+              Other - Ask a Question
             </AppText>
             <Ionicons
               name={assistantOpen ? "chevron-up" : "chevron-down"}

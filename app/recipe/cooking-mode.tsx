@@ -52,7 +52,10 @@ export default function CookingModeScreen() {
 
   useEffect(() => {
     async function loadRecipe() {
-      if (!id) return;
+      if (!id) {
+        setIsLoading(false);
+        return;
+      }
       setIsLoading(true);
       try {
         const data = await fetchRecipeById(id);

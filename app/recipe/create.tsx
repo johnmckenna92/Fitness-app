@@ -118,6 +118,7 @@ export default function CreateRecipeScreen() {
   } | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const finalTranscriptRef = useRef("");
@@ -250,6 +251,7 @@ export default function CreateRecipeScreen() {
     setPhotoRemoved(false);
     setDraftRestored(false);
     setFormError(null);
+    setTitleError(null);
     if (profile?.id) {
       await AsyncStorage.removeItem(`${CREATE_DRAFT_PREFIX}${profile.id}`).catch(() => {});
     }
@@ -570,9 +572,12 @@ export default function CreateRecipeScreen() {
     }
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
-      setFormError("Please enter a recipe title.");
+      setTitleError("Please enter a recipe title.");
+      setFormError(null);
+      scrollViewRef.current?.scrollTo({ y: 0, animated: true });
       return;
     }
+    setTitleError(null);
     if (ingredients.length === 0) {
       setFormError("Please add at least one ingredient.");
       return;
@@ -768,13 +773,24 @@ export default function CreateRecipeScreen() {
             value={title}
             onChangeText={(t) => {
               setTitle(t);
+              setTitleError(null);
               setFormError(null);
             }}
             placeholder="e.g. High-Protein Chicken Rice Bowl"
             placeholderTextColor={colors.textMuted}
             maxLength={120}
-            style={[st.input, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]}
+            style={[
+              st.input,
+              {
+                backgroundColor: colors.surfaceSubtle,
+                borderColor: titleError ? colors.destructive : colors.cardBorder,
+                color: colors.text,
+              },
+            ]}
           />
+          {titleError ? (
+            <AppText style={[st.inlineError, { color: colors.destructive }]}>{titleError}</AppText>
+          ) : null}
 
           <View style={st.rowThree}>
             <View style={{ flex: 1.2 }}>
@@ -1029,11 +1045,13 @@ export default function CreateRecipeScreen() {
                   >
                     {isListening && listeningTarget === "ingredients" ? "Stop" : "Voice"}
                   </AppText>
-                  {!hasVoiceFeature && !isActiveTrainerLinked && (
-                    <View style={[st.proPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
-                      <AppText style={[st.proPillText, { color: colors.primaryText }]}>PRO</AppText>
-                    </View>
-                  )}
+                  {!hasVoiceFeature &&
+                    !isActiveTrainerLinked &&
+                    !(isListening && listeningTarget === "ingredients") && (
+                      <View style={[st.proPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                        <AppText style={[st.proPillText, { color: colors.primaryText }]}>PRO</AppText>
+                      </View>
+                    )}
                 </TouchableOpacity>
               )}
               <TouchableOpacity
@@ -1107,9 +1125,77 @@ export default function CreateRecipeScreen() {
 
         {/* Optional Method Steps Card */}
         <View style={[st.card, { backgroundColor: colors.surface, borderColor: colors.cardBorder }]}>
-          <AppText style={[st.cardTitle, { color: colors.text, marginBottom: 8 }]}>
-            Method Steps (Optional)
-          </AppText>
+          <View style={st.sectionHeaderRow}>
+            <AppText style={[st.cardTitle, { color: colors.text }]}>
+              Method Steps (Optional)
+            </AppText>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {(!isActiveTrainerLinked || hasVoiceFeature) && (
+                <TouchableOpacity
+                  onPress={() => void handleMicPress("steps")}
+                  activeOpacity={0.8}
+                  style={[
+                    st.addSmallBtn,
+                    {
+                      backgroundColor:
+                        isListening && listeningTarget === "steps"
+                          ? colors.destructiveBg
+                          : colors.surfaceSubtle,
+                      borderColor:
+                        isListening && listeningTarget === "steps"
+                          ? colors.destructive
+                          : colors.cardBorder,
+                    },
+                  ]}
+                  accessibilityLabel={
+                    isListening && listeningTarget === "steps"
+                      ? "Stop step voice dictation"
+                      : "Dictate cooking step"
+                  }
+                >
+                  <Ionicons
+                    name={isListening && listeningTarget === "steps" ? "stop" : "mic-outline"}
+                    size={14}
+                    color={
+                      isListening && listeningTarget === "steps"
+                        ? colors.destructive
+                        : colors.primaryText
+                    }
+                  />
+                  <AppText
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "700",
+                      color:
+                        isListening && listeningTarget === "steps"
+                          ? colors.destructive
+                          : colors.text,
+                    }}
+                  >
+                    {isListening && listeningTarget === "steps" ? "Stop" : "Voice"}
+                  </AppText>
+                  {!hasVoiceFeature &&
+                    !isActiveTrainerLinked &&
+                    !(isListening && listeningTarget === "steps") && (
+                      <View style={[st.proPill, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}>
+                        <AppText style={[st.proPillText, { color: colors.primaryText }]}>PRO</AppText>
+                      </View>
+                    )}
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                onPress={() => {
+                  const s = newStepInput.trim();
+                  if (!s) return;
+                  setSteps((prev) => [...prev, s]);
+                  setNewStepInput("");
+                }}
+                style={[st.addSmallBtn, { backgroundColor: colors.primarySoft, borderColor: colors.primaryBorder }]}
+              >
+                <AppText style={{ fontSize: 12, fontWeight: "700", color: colors.primaryText }}>Add</AppText>
+              </TouchableOpacity>
+            </View>
+          </View>
           {steps.map((step, idx) => (
             <View key={`step-${idx}`} style={[st.stepRow, { borderBottomColor: colors.borderSubtle }]}>
               <AppText style={[st.stepNum, { color: colors.primaryText }]}>{idx + 1}.</AppText>
@@ -1134,6 +1220,13 @@ export default function CreateRecipeScreen() {
             <TextInput
               value={newStepInput}
               onChangeText={setNewStepInput}
+              onSubmitEditing={() => {
+                const s = newStepInput.trim();
+                if (!s) return;
+                setSteps((prev) => [...prev, s]);
+                setNewStepInput("");
+              }}
+              returnKeyType="done"
               onFocus={() => {
                 setTimeout(() => {
                   scrollViewRef.current?.scrollToEnd({ animated: true });
@@ -1144,42 +1237,6 @@ export default function CreateRecipeScreen() {
               maxLength={300}
               style={[st.input, { flex: 1, backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder, color: colors.text }]}
             />
-            {(!isActiveTrainerLinked || hasVoiceFeature) && (
-              <TouchableOpacity
-                onPress={() => void handleMicPress("steps")}
-                style={[
-                  st.addStepBtn,
-                  {
-                    backgroundColor:
-                      isListening && listeningTarget === "steps" ? colors.destructive : colors.primarySoft,
-                    borderColor:
-                      isListening && listeningTarget === "steps" ? colors.destructive : colors.primaryBorder,
-                  },
-                ]}
-                accessibilityLabel={
-                  isListening && listeningTarget === "steps"
-                    ? "Stop step voice dictation"
-                    : "Dictate cooking step"
-                }
-              >
-                <Ionicons
-                  name={isListening && listeningTarget === "steps" ? "stop" : "mic-outline"}
-                  size={18}
-                  color={isListening && listeningTarget === "steps" ? colors.onPrimary : colors.primaryText}
-                />
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              onPress={() => {
-                const s = newStepInput.trim();
-                if (!s) return;
-                setSteps((prev) => [...prev, s]);
-                setNewStepInput("");
-              }}
-              style={[st.addStepBtn, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}
-            >
-              <Ionicons name="add" size={20} color={colors.primaryText} />
-            </TouchableOpacity>
           </View>
           {(isListening && listeningTarget === "steps") || (voiceTranscript && listeningTarget === "steps") ? (
             <View style={[st.transcriptBox, { backgroundColor: colors.surfaceSubtle, borderColor: colors.cardBorder }]}>

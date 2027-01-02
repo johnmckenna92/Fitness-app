@@ -1207,8 +1207,20 @@ Deno.serve(async (req: Request) => {
       }
 
       const [signedRecipe] = await signPrivateRecipeImages(supabase, [recipe], userId);
+      const recipeIdStr = String(signedRecipe.id);
+      const isRestrict =
+        curatedLists.restrictGlobal.has(recipeIdStr) ||
+        Object.values(curatedLists.restrictByCategory).some((set) => set.has(recipeIdStr));
+      const isBoost =
+        curatedLists.boostGlobal.has(recipeIdStr) ||
+        Object.values(curatedLists.boostByCategory).some((set) => set.has(recipeIdStr));
+      const annotatedRecipe = {
+        ...signedRecipe,
+        is_coach_curated: curatedLists.allCuratedRecipeIds.has(recipeIdStr),
+        curated_mode: isRestrict ? ("restrict" as const) : isBoost ? ("boost" as const) : null,
+      };
       return new Response(
-        JSON.stringify({ data: signedRecipe, recipe: signedRecipe }),
+        JSON.stringify({ data: annotatedRecipe, recipe: annotatedRecipe }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }

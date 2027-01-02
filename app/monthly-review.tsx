@@ -78,7 +78,7 @@ const CARD_TITLES = [
 
 function formatWeightValue(kg: number | null | undefined, unit: WeightUnit): string {
   if (kg === null || kg === undefined || !Number.isFinite(Number(kg)) || Number(kg) <= 0) {
-    return "—";
+    return "-";
   }
   const num = Number(kg);
   if (unit === "lbs") return `${kgToLbs(num).toFixed(1)} lbs`;
@@ -91,7 +91,7 @@ function formatWeightValue(kg: number | null | undefined, unit: WeightUnit): str
 
 function formatWeightDelta(deltaKg: number | null | undefined, unit: WeightUnit): string {
   if (deltaKg === null || deltaKg === undefined || !Number.isFinite(Number(deltaKg))) {
-    return "—";
+    return "-";
   }
   const num = Number(deltaKg);
   if (num === 0) {
@@ -321,7 +321,7 @@ export default function MonthlyReviewScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <ScreenHeader title="Monthly Statement" />
+      <ScreenHeader title="Monthly Review" />
 
       <View style={styles.monthBarWrap}>
         <View style={[styles.monthNavBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -361,7 +361,7 @@ export default function MonthlyReviewScreen() {
       ) : loadError ? (
         <View style={styles.centerBox}>
           <AppText style={[styles.emptyTitle, { color: colors.text }]}>
-            Unable to Load Statement
+            Unable to Load Review
           </AppText>
           <AppText style={[styles.emptySub, { color: colors.textSecondary }]}>
             {loadError}
@@ -397,7 +397,7 @@ export default function MonthlyReviewScreen() {
                     <CheckCircle2 size={26} color={colors.primaryText} />
                   </View>
                   <AppText style={[styles.lockedTitle, { color: colors.text }]}>
-                    {monthLabel} Statement Qualified
+                    {monthLabel} Review Qualified
                   </AppText>
                   <AppText style={[styles.lockedSub, { color: colors.primaryText, fontFamily: FONT_FAMILY.bold }]}>
                     {daysLogged} logged days recorded
@@ -429,7 +429,7 @@ export default function MonthlyReviewScreen() {
                   <AppText style={[styles.lockedSub, { color: colors.textSecondary }]}>
                     {cannotQualifyThisMonth
                       ? `Fewer than ${requiredDays - daysLogged} days remain in ${monthLabel}, so this month won't reach ${requiredDays} logged days. Keep logging and your next full completed month will unlock your review automatically on the 1st.`
-                      : `Log meals on at least ${requiredDays} days in ${monthLabel} to qualify. Statement ready in ${daysUntilRelease} ${dayWord} (${releaseFormatted}).`}
+                      : `Log meals on at least ${requiredDays} days in ${monthLabel} to qualify. Review ready in ${daysUntilRelease} ${dayWord} (${releaseFormatted}).`}
                   </AppText>
                   <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle, borderColor: colors.borderSubtle }]}>
                     <View style={[styles.progressFill, { width: `${unlockPct}%`, backgroundColor: colors.primary }]} />

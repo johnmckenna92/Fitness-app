@@ -2,6 +2,7 @@ import React from "react";
 import { ScrollView, StyleSheet, Switch, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText } from "../../components/ui/AppText";
 import { ScreenHeader } from "../../components/ui/ScreenHeader";
 import { triggerSaveTick } from "../../components/ui/SaveTickOverlay";
@@ -23,6 +24,7 @@ const TEXT_SCALE_OPTIONS: { id: TextScaleMode; label: string; sample: string }[]
 ];
 
 export default function DisplayAccessibilityScreen() {
+  const insets = useSafeAreaInsets();
   const {
     theme,
     setTheme,
@@ -60,7 +62,10 @@ export default function DisplayAccessibilityScreen() {
         onBack={() => (router.canGoBack() ? router.back() : router.replace("/profile" as any))}
       />
       <ScrollView
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={[
+          styles.scroll,
+          { paddingBottom: Math.max(insets.bottom, 16) + 24 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
